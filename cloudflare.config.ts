@@ -9,7 +9,7 @@ export default defineConfig({
     workersDev: false,
     previewUrls: false,
     observability: {
-      enabled: true,
+      enabled: false,
     },
     domains: ["amas.dev"],
     triggers: [
