@@ -837,7 +837,7 @@ describe("MCP route", () => {
       status: 400,
     });
     // 申告された長さが上限を超えるときは本文を読まずに断る。
-    const declared = route("{}", { "Content-Length": "560001" });
+    const declared = route("{}", { "Content-Length": "1680001" });
     expect(await rejection(() => onPost(declared.event))).toMatchObject({ status: 400 });
     expect(declared.event.request.bodyUsed).toBe(false);
     expect(
@@ -867,6 +867,10 @@ describe("MCP route", () => {
     await onPost(notification.event);
     expect(notification.sent).toEqual([{ status: 202, body: "" }]);
     expect(notification.headers.get("Cache-Control")).toBe("private, no-store");
+    // 日本語の本文は UTF-8 で文字数の約3倍のバイト数になる。文字数が上限内なら申告のバイト数で断らない。
+    const japanese = route(JSON.stringify(rpc(1, "ping")), { "Content-Length": "1680000" });
+    await onPost(japanese.event);
+    expect(japanese.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     // 境界の長さは受け付ける。
     const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000));
     await onPost(limit.event);

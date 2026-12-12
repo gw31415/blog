@@ -18,8 +18,8 @@ export type Scope = keyof typeof scopeLevels;
 export function requiredScope(name: string): Scope {
   const definition = catalog.find((entry) => entry.name === name);
   if (!definition) throw new ToolError("UNKNOWN_TOOL", "未対応のツールです");
-  if (definition.scope === "public") return "read";
-  if (definition.annotations.readOnlyHint) return "draft-read";
+  if (definition.annotations.readOnlyHint)
+    return definition.scope === "public" ? "read" : "draft-read";
   return definition.annotations.consequentialHint ? "publish" : "draft-write";
 }
 function isScope(value: unknown): value is Scope {
