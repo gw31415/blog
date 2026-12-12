@@ -46,8 +46,10 @@ export const onPost: RequestHandler = async (event) => {
   event.headers.set("Cache-Control", "private, no-store");
   const origin = event.request.headers.get("Origin");
   if (origin && origin !== event.url.origin) throw event.error(403, "送信元が不正です");
-  if (event.request.headers.get("Sec-Fetch-Site") === "cross-site")
-    throw event.error(403, "送信元が不正です");
+  // ブラウザーは Sec-Fetch-Site を必ず付ける。別のサイト（同じ登録ドメインの別ホストも含む）からの
+  // 要求は、Origin を伏せる経路でも /auth/login の Cookie で動かせないように弾く。
+  const site = event.request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin" && site !== "none") throw event.error(403, "送信元が不正です");
   // Cookie の資格情報はブラウザーが自動で送るため、同一生成元から送られたことを Origin で確かめる。
   // ヘッダーの資格情報（Access の Service Auth）はページから付けられないので、Origin を持たないクライアントも受け付ける。
   if (accessToken(event.request)?.source === "cookie" && origin !== event.url.origin)

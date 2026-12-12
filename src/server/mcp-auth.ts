@@ -138,6 +138,10 @@ export async function authorizeMcp(
   if (isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1")
     return { clientId: "access", owner: true, level: scopeLevels.admin, manager: true };
   const caller = await identifyCaller(event, getKey);
+  // サービストークンを送ったのに検証済みのトークンが無いときは、期限切れや取り消しを匿名の読み取りに
+  // すり替えず認証の失敗として伝える。Access がヘッダーを取り除く構成では何もしない。
+  if (!caller && event.request.headers.has("CF-Access-Client-Id"))
+    throw new ToolError("UNAUTHORIZED", "サービストークンを確認できません");
   let level: number = scopeLevels.read;
   if (caller?.origin === "login") {
     // /auth/login の利用者はサイトの管理画面と同じく管理者として扱う。MCP だけを狭めても同じ Cookie で

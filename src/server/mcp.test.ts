@@ -670,6 +670,19 @@ describe("MCP authorization", () => {
       expect(data(await call(tool(2, "search_posts", { query }))).items).toEqual([]);
   });
 
+  it("reports a service token that Access did not accept instead of answering anonymously", async () => {
+    const { authorize, call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    insert(sql, postId(1), "published", "公開された記事");
+    const sent = { "CF-Access-Client-Id": "writer", "CF-Access-Client-Secret": "expired" };
+    await expect(authorize("search_posts", sent)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const denied = await call(tool(1, "search_posts", {}), sent);
+    expect(denied.status).toBe(401);
+    // Access が受け付けて JWT を付けたなら、トークンの持ち主で決める。
+    expect(
+      await authorize("get_post", { ...sent, ...assertion(await serviceToken("writer")) }),
+    ).toMatchObject({ clientId: "writer", level: scopeLevels["draft-write"] });
+  });
+
   it("pages a search whose filter is all quotes and backslashes", async () => {
     const { call, sql } = setup();
     const query = '"'.repeat(200);
@@ -1093,9 +1106,14 @@ describe("MCP route", () => {
     expect(await rejection(() => onPost(route(ping, { ...json, ...cookie }).event))).toMatchObject({
       status: 403,
     });
-    expect(
-      await rejection(() => onPost(route(ping, { ...json, "Sec-Fetch-Site": "cross-site" }).event)),
-    ).toMatchObject({ status: 403 });
+    // ブラウザーの別サイト（同じ登録ドメインの別ホストも含む）からの要求は、Origin が無くても弾く。
+    for (const site of ["cross-site", "same-site"])
+      expect(
+        await rejection(() => onPost(route(ping, { ...json, "Sec-Fetch-Site": site }).event)),
+      ).toMatchObject({ status: 403 });
+    const direct = route(ping, { ...json, "Sec-Fetch-Site": "none" });
+    await onPost(direct.event);
+    expect(direct.sent).toHaveLength(1);
     const allowed = route(ping, { ...sameOrigin, ...cookie, "Sec-Fetch-Site": "same-origin" });
     await onPost(allowed.event);
     expect(allowed.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
