@@ -9,19 +9,28 @@ type AuthEvent = Pick<RequestEventCommon, "request" | "env"> & {
   cookie: { get(name: string): { value: string } | null | undefined };
 };
 /** 弱い順のスコープ。上の段階は下の段階の権限を含む。 */
-export const scopeLevels = { read: 0, "draft-read": 1, "draft-write": 2, publish: 3 } as const;
+export const scopeLevels = {
+  read: 0,
+  "draft-read": 1,
+  "draft-write": 2,
+  publish: 3,
+  admin: 4,
+} as const;
 export type Scope = keyof typeof scopeLevels;
 /**
- * catalog の定義から必要なスコープを導出する。公開ツールは read、取り消しの効かない操作（consequential）は公開と同格、
- * それ以外は readOnly なら draft-read、書き込みなら draft-write。
+ * catalog の定義から必要なスコープを導出する。公開ツールは read、消すと戻せない操作（記事の削除と画像の掃除）は admin、
+ * それ以外の取り消しの効かない操作（consequential）は publish、残りは readOnly なら draft-read、書き込みなら draft-write。
  */
 export function requiredScope(name: string): Scope {
   const definition = catalog.find((entry) => entry.name === name);
   if (!definition) throw new ToolError("UNKNOWN_TOOL", "未対応のツールです");
   if (definition.scope === "public") return "read";
+  if (irreversible.has(name)) return "admin";
   if (definition.annotations.consequentialHint) return "publish";
   return definition.annotations.readOnlyHint ? "draft-read" : "draft-write";
 }
+/** ブラウザーでは確認ダイアログを挟む、消すと戻せない操作。エージェントには既定で許さない。 */
+const irreversible = new Set(["delete_post", "cleanup_unused_images"]);
 function isScope(value: unknown): value is Scope {
   return typeof value === "string" && Object.hasOwn(scopeLevels, value);
 }
@@ -63,6 +72,16 @@ interface Caller {
  * 署名は両方の AUD を許して一度だけ検証し、出所は aud で決める。両方に当てはまるときはヘッダーなら mcp、Cookie なら login。
  * login はサイトの管理画面と同じく利用者（email と sub）だけを認め、サービストークンは mcp からだけ認める。
  */
+const identified = new WeakMap<Request, Promise<Caller | null>>();
+/** 同じ要求のトークンは一度だけ検証する（本文の上限を決めるときと、ツールを認可するときで共有する）。 */
+export function identifyCaller(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Caller | null> {
+  let found = identified.get(event.request);
+  if (!found) {
+    found = identify(event, getKey);
+    identified.set(event.request, found);
+  }
+  return found;
+}
 async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Caller | null> {
   const token = accessToken(event.request);
   if (!token) return null;
@@ -100,6 +119,8 @@ async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Cal
 }
 export interface McpAccess {
   clientId: string | null;
+  /** /auth/login の利用者（サイトの管理者本人）か。内部の失敗の文言はこの呼び出し元にだけ返す。 */
+  owner: boolean;
   level: number;
   manager: boolean;
 }
@@ -115,13 +136,13 @@ export async function authorizeMcp(
   const required = scopeLevels[requiredScope(name)];
   // dev の管理者 Cookie はすべてのスコープを持つ。本番の Access セッションは以下のアイデンティティ解決で扱う。
   if (isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1")
-    return { clientId: "access", level: scopeLevels.publish, manager: true };
-  const caller = await identify(event, getKey);
+    return { clientId: "access", owner: true, level: scopeLevels.admin, manager: true };
+  const caller = await identifyCaller(event, getKey);
   let level: number = scopeLevels.read;
   if (caller?.origin === "login") {
     // /auth/login の利用者はサイトの管理画面と同じく管理者として扱う。MCP だけを狭めても同じ Cookie で
     // 管理画面を使えるため、対応付けは /mcp 用アプリのトークンにだけ当てる。
-    level = scopeLevels.publish;
+    level = scopeLevels.admin;
   } else if (caller) {
     const identity = normalizeIdentity(caller.identity);
     for (const grant of grants(event))
@@ -135,6 +156,7 @@ export async function authorizeMcp(
   // 公開ツールは認証なしで許す。認証済みなら可視範囲とidに反映する。
   return {
     clientId: caller?.identity ?? null,
+    owner: caller?.origin === "login",
     level,
     manager: level >= scopeLevels["draft-read"],
   };

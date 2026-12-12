@@ -126,14 +126,19 @@ function setup(mcpScopes?: string) {
   return { ...test, call, authorize, config };
 }
 /** ルートの疑似 event。send / json の引数を記録し、error は status を持つ Error を返す。 */
-function route(payload?: string, headers: Record<string, string> = {}, method = "POST") {
+function route(
+  payload?: string,
+  headers: Record<string, string> = {},
+  method = "POST",
+  config: Record<string, string> = {},
+) {
   const test = testDatabase();
   opened.push(test);
   const sent: { status: number; body: unknown }[] = [];
   const options = payload === undefined ? { method, headers } : { method, headers, body: payload };
   const fake = {
     platform: { env: { DB: test.db } },
-    env: { get: () => undefined },
+    env: { get: (name: string) => (Object.hasOwn(config, name) ? config[name] : undefined) },
     url: new URL("https://blog.example/mcp"),
     request: new Request("https://blog.example/mcp", options),
     sharedMap: new Map(),
@@ -329,7 +334,13 @@ describe("MCP protocol", () => {
 
 describe("MCP authorization", () => {
   it("derives the required scope from the catalog", () => {
-    expect(scopeLevels).toEqual({ read: 0, "draft-read": 1, "draft-write": 2, publish: 3 });
+    expect(scopeLevels).toEqual({
+      read: 0,
+      "draft-read": 1,
+      "draft-write": 2,
+      publish: 3,
+      admin: 4,
+    });
     // MCP で出すツールはすべてここに段階を書く。新しいツールは注釈の既定に任せず、ここで段階を決めてから出す。
     const expected: Record<string, string> = {
       search_posts: "read",
@@ -345,9 +356,9 @@ describe("MCP authorization", () => {
       save_draft: "draft-write",
       create_draft: "draft-write",
       publish_saved_post: "publish",
-      delete_post: "publish",
-      // 配信画像を消すため、取り消しの効かない操作として公開と同格にする。
-      cleanup_unused_images: "publish",
+      // 消すと戻せない操作は、公開できるトークンにも既定では許さない。
+      delete_post: "admin",
+      cleanup_unused_images: "admin",
     };
     expect(mcpToolNames.toSorted()).toEqual(Object.keys(expected).toSorted());
     for (const [name, scope] of Object.entries(expected)) expect(requiredScope(name)).toBe(scope);
@@ -440,8 +451,13 @@ describe("MCP authorization", () => {
     });
   });
 
-  it("publishes a saved draft and deletes the post with a publish identity", async () => {
-    const { call, sql } = setup(scopes({ identity: "publisher", scopes: ["publish"] }));
+  it("publishes a saved draft with a publish identity and deletes the post only with admin", async () => {
+    const { call, sql } = setup(
+      scopes(
+        { identity: "publisher", scopes: ["publish"] },
+        { identity: "administrator", scopes: ["admin"] },
+      ),
+    );
     const headers = assertion(await serviceToken("publisher"));
     const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
     const id = text(data(await run(1, "create_draft", { requestId: "publish" })).id);
@@ -469,9 +485,11 @@ describe("MCP authorization", () => {
     // 公開後は匿名でも読める。
     const published = data(await call(tool(5, "get_post", { identifier: id })));
     expect(published).toMatchObject({ id, title: "公開する題名" });
+    const remove = { identifier: id, expectedVersion: text(published.version) };
+    expect(errorOf(await run(6, "delete_post", remove))).toMatchObject(forbidden);
     expect(
       data(
-        await run(6, "delete_post", { identifier: id, expectedVersion: text(published.version) }),
+        await call(tool(7, "delete_post", remove), assertion(await serviceToken("administrator"))),
       ),
     ).toEqual({ deleted: id, originalsPreserved: true });
     expect(statusOf(sql, id)).toBeUndefined();
@@ -652,6 +670,28 @@ describe("MCP authorization", () => {
       expect(data(await call(tool(2, "search_posts", { query }))).items).toEqual([]);
   });
 
+  it("pages a search whose filter is all quotes and backslashes", async () => {
+    const { call, sql } = setup();
+    const query = '"'.repeat(200);
+    const tag = "\\".repeat(100);
+    for (let index = 1; index <= 21; index += 1)
+      sql
+        .prepare(
+          "INSERT INTO posts(id,status,title,tags,created_at,updated_at,published_at,body_json) VALUES(?,?,?,?,'2026-09-01','2026-09-01','2026-09-01',?)",
+        )
+        .run(
+          postId(index),
+          "published",
+          query,
+          JSON.stringify([tag]),
+          JSON.stringify(EMPTY_DOCUMENT),
+        );
+    const first = data(await call(tool(1, "search_posts", { query, tag })));
+    expect(first.items).toHaveLength(20);
+    const next = data(await call(tool(2, "search_posts", { query, tag, cursor: first.next })));
+    expect(next.items).toHaveLength(1);
+  });
+
   it("treats null arguments as none and reports the published URL after an alias change", async () => {
     const { call } = setup(scopes({ identity: "publisher", scopes: ["publish"] }));
     expect(
@@ -740,7 +780,7 @@ describe("MCP authorization", () => {
         { identity: 12, scopes: ["publish"] },
         { identity: "reader" },
         { identity: "narrow", scopes: "draft-write" },
-        { identity: "writer", scopes: ["draft-write", "admin", 3] },
+        { identity: "writer", scopes: ["draft-write", "superuser", 3] },
       ),
     );
     const run = async (id: unknown, name: string, args: unknown, clientId: string) =>
@@ -786,22 +826,25 @@ describe("MCP authorization", () => {
 
   it("resolves the caller and its level from the verified token", async () => {
     const { authorize } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
-    const anonymous = { clientId: null, level: scopeLevels.read, manager: false };
+    const anonymous = { clientId: null, owner: false, level: scopeLevels.read, manager: false };
     // /mcp 用アプリのサービストークンは common_name が id で、対応付けした段階を持つ。
     expect(await authorize("get_post", assertion(await serviceToken("writer")))).toEqual({
       clientId: "writer",
+      owner: false,
       level: scopeLevels["draft-write"],
       manager: true,
     });
     // 対応付けのない /mcp 用トークンは読み取りだけ。/auth/login のセッションは email で全スコープ。
     expect(await authorize("get_post", assertion(await serviceToken("unknown")))).toEqual({
       clientId: "unknown",
+      owner: false,
       level: scopeLevels.read,
       manager: false,
     });
     expect(await authorize("get_post", session(await userToken("owner@example.test")))).toEqual({
       clientId: "owner@example.test",
-      level: scopeLevels.publish,
+      owner: true,
+      level: scopeLevels.admin,
       manager: true,
     });
     expect(await authorize("get_post")).toEqual(anonymous);
@@ -815,7 +858,7 @@ describe("MCP authorization", () => {
   it("verifies the header before the cookie, by audience, and only for configured audiences", async () => {
     const { authorize, config } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     const owner = await userToken("owner@example.test");
-    const readOnly = { level: scopeLevels.read, manager: false };
+    const readOnly = { owner: false, level: scopeLevels.read, manager: false };
     // ヘッダーがあるときは Cookie にフォールバックせず、ヘッダーの持ち主で決める。
     expect(
       await authorize("get_post", {
@@ -826,7 +869,7 @@ describe("MCP authorization", () => {
     // ヘッダーでも Cookie でも、どちらのアプリのトークンかは AUD で決まる。
     expect(await authorize("get_post", assertion(owner))).toMatchObject({
       clientId: "owner@example.test",
-      level: scopeLevels.publish,
+      level: scopeLevels.admin,
     });
     expect(await authorize("get_post", session(await serviceToken("writer")))).toMatchObject({
       clientId: "writer",
@@ -853,7 +896,7 @@ describe("MCP authorization", () => {
     });
     expect(await authorize("get_post", session(owner))).toMatchObject({
       clientId: "owner@example.test",
-      level: scopeLevels.publish,
+      level: scopeLevels.admin,
     });
   });
 
@@ -1007,11 +1050,24 @@ describe("MCP route", () => {
     await onPost(notification.event);
     expect(notification.sent).toEqual([{ status: 202, body: "" }]);
     expect(notification.headers.get("Cache-Control")).toBe("private, no-store");
-    // 資格情報がある要求は、境界の長さまで受け付ける。
-    const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000), {
-      ...json,
-      "Cf-Access-Jwt-Assertion": "token",
-    });
+    // 検証できない資格情報は、付けていても小さな本文の上限のまま。
+    expect(
+      await rejection(() =>
+        onPost(
+          route(JSON.stringify(rpc(1, "ping")).padEnd(16_385), {
+            ...json,
+            "Cf-Access-Jwt-Assertion": "token",
+          }).event,
+        ),
+      ),
+    ).toMatchObject({ status: 413 });
+    // 検証できた資格情報がある要求は、境界の長さまで受け付ける。
+    const limit = route(
+      JSON.stringify(rpc(1, "ping")).padEnd(560_000),
+      { ...json, ...assertion(await serviceToken("anyone")) },
+      "POST",
+      { ACCESS_TEAM_DOMAIN: team, MCP_ACCESS_AUD: mcpAudience },
+    );
     await onPost(limit.event);
     expect(limit.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     expect(limit.headers.get("Cache-Control")).toBe("private, no-store");

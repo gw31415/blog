@@ -60,7 +60,7 @@ async function callTool(
   let trusted = false;
   try {
     const access = await authorizeMcp(event, name);
-    trusted = access.manager;
+    trusted = access.owner;
     // arguments を省いたものと null は、引数なしとして扱う。
     const args =
       params.arguments === undefined || params.arguments === null ? {} : params.arguments;
@@ -89,7 +89,7 @@ async function callTool(
     if (error instanceof ToolError && (error.code === "UNAUTHORIZED" || error.code === "FORBIDDEN"))
       return rpcError(id, -32001, error.message, error.code === "UNAUTHORIZED" ? 401 : 403);
     // ToolError の文言は利用者向け。それ以外（D1 の失敗など）は内部の文言を含みうるため、
-    // 下書きを扱える呼び出し元にだけそのまま返し、匿名や読み取りだけの呼び出し元には一般的な文言にする。
+    // サイトの管理者本人にだけそのまま返し、サービストークンや匿名の呼び出し元には一般的な文言にする。
     const { code, message } = failure(error).error;
     if (!(error instanceof ToolError) && !trusted) {
       console.error("MCP tool failed", name, error);

@@ -73,7 +73,8 @@ export const catalog = [
       tag: string("完全一致タグ", 100),
       from: string("公開日の下限 YYYY-MM-DD", 10),
       to: string("公開日の上限 YYYY-MM-DD", 10),
-      cursor: string("前の検索結果のnext", 1000),
+      // next は検索条件をJSONとして二重に含むため、引用符やバックスラッシュだけの条件でも収まる長さにする。
+      cursor: string("前の検索結果のnext", 2000),
     },
   ),
   tool("list_posts", "公開記事の一覧。cursorで続きを取得。", "public", "server", {
@@ -83,6 +84,7 @@ export const catalog = [
     "get_post",
     {
       common: "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。",
+      mcp: "記事と正規URL、版、Markdown、Tiptap JSONを取得。draft-read 以上では未公開の保存済み下書きを返す（公開中の本文と違うことがある）。",
       webmcp:
         "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。編集中の内容はget_editor_stateを使う。",
     },

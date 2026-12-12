@@ -188,7 +188,9 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
     if (error instanceof ToolError) throw error;
     if (error instanceof Error && error.message.startsWith("CONFLICT"))
       throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
-    if (error instanceof Error) throw new ToolError("REJECTED", error.message);
+    // D1・R2 の失敗は内部の文言を含むため、検証の拒否として返さない。
+    if (error instanceof Error && !/D1_|SQLITE|R2/.test(error.message))
+      throw new ToolError("REJECTED", error.message);
     throw error;
   }
 }

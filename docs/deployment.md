@@ -67,17 +67,19 @@ Workerは注入されたJWTの署名、issuer、audience、有効期限を検証
 ]
 ```
 
-スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。取り消しの効かない `publish_saved_post`・`delete_post`・`cleanup_unused_images` には `publish` が必要です。
+スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` < `admin` で、上の段階は下の段階を含みます。`publish_saved_post` には `publish`、消すと戻せない `delete_post`・`cleanup_unused_images` には `admin` が必要です。ブラウザーでは削除の前に確認を挟みますが、MCP には確認がないため、エージェントのトークンには `admin` を渡さないでおきます。
 
 対応付けは `/mcp` 用アプリのトークン（サービストークンの Client ID、または利用者の email）にだけ当てます。email は大文字小文字を区別しません。対応付けのない `/mcp` 用トークン、未設定や解析できないJSONは読み取りだけになります。形式が不正な要素と未知のスコープは無視します。
 
-`/auth/login` のセッションは、サイトの管理画面と同じく email を持つ利用者だけを管理者として扱い、常に全スコープを許します。同じCookieで管理画面を使えるため、MCPだけを狭める対応付けは置きません。`/auth/login` のアプリに Service Auth を加えても、サービストークンは管理者になりません。
+`/auth/login` のセッションは、サイトの管理画面と同じく email を持つ利用者だけを管理者として扱い、常に全スコープ（`admin` まで）を許します。同じCookieで管理画面を使えるため、MCPだけを狭める対応付けは置きません。`/auth/login` のアプリに Service Auth を加えても、サービストークンは管理者になりません。
 
 Workerは対応付けを要求ごとに読むため、値を差し替えればWorkerの再デプロイなしで反映されます。ただし deploy の正本は `cloudflare.config.ts` なので、恒久的な対応付けは設定ファイルに書きます。ダッシュボードだけで変えた値は次の `pnpm deploy` で設定ファイルの値に戻ります。
 
 認証のない書き込みには401、スコープが足りない呼び出しには403を返します。認証済みでも対応付けのないサービストークンの書き込みは403です。
 
-`/mcp` は `Content-Type: application/json` の要求だけを受け付けます。Originヘッダーがある要求は同一生成元だけを受け付け、`Sec-Fetch-Site: cross-site` も拒否します。`/auth/login` のCookieで認証する要求は、同一生成元のOriginを必須にします。ブラウザー外のMCPクライアントはヘッダー（Service Auth）で認証するため、Originを送らなくてかまいません。本文は資格情報（Access のヘッダーか Cookie）があれば560,000バイトまで、なければ公開ツールに足りる16,384バイトまでで、`Content-Length` が超えていれば読まずに断ります。匿名の呼び出しを数で抑えるには、Cloudflare の WAF で `POST /mcp` にレート制限を設定します（コードでは持ちません）。
+`/mcp` は `Content-Type: application/json` の要求だけを受け付けます。Originヘッダーがある要求は同一生成元だけを受け付け、`Sec-Fetch-Site: cross-site` も拒否します。`/auth/login` のCookieで認証する要求は、同一生成元のOriginを必須にします。ブラウザー外のMCPクライアントはヘッダー（Service Auth）で認証するため、Originを送らなくてかまいません。CORS には応じないため、別のサイトのページから動くMCPクライアントは公開ツールも使えません。本文は署名を検証できた資格情報（Access のヘッダーか Cookie）があれば560,000バイトまで、なければ公開ツールに足りる16,384バイトまでで、`Content-Length` が超えていれば読まずに断ります。匿名でも `search_posts` は公開記事の本文全体を走査するため、Cloudflare の WAF で `POST /mcp` と `POST /api/webmcp` にレート制限を設定します（コードでは持ちません）。
+
+ツールが内部の理由（D1 や R2 の失敗など）で失敗したとき、その文言は `/auth/login` の利用者にだけ返し、サービストークンと匿名の呼び出しには `FAILED: 処理できませんでした` を返します。
 
 書き込み以上の操作は `{"event":"mcp.write",...}` の1行をログに出します。Workers Logs を切っているため、見るときは `wrangler tail` などで受けます。
 
