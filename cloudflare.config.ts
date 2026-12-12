@@ -28,7 +28,7 @@ export default defineConfig({
       // 認証済みアイデンティティ（email またはサービストークンの Client ID）へのスコープ対応付け。
       // JSON配列 [{ "identity": "...", "scopes": ["draft-write"] }]。秘密は含まない。
       MCP_ACCESS_SCOPES: bindings.text(
-        '[{"identity":"f4586339670ce64156dcbb0eed96a8e3.access","scopes":["publish"]}]',
+        '[{"identity":"f4586339670ce64156dcbb0eed96a8e3.access","scopes":["draft-write"]}]',
       ),
       DB: bindings.d1({
         name: "blog-posts",

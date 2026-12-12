@@ -1,7 +1,7 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
 import type { JWTVerifyGetKey } from "jose";
 import { verifyAccessIdentity } from "./access";
-import { catalog, ToolError, type ToolName } from "../webmcp/catalog";
+import { catalog, ToolError } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -11,23 +11,16 @@ type AuthEvent = Pick<RequestEventCommon, "request" | "env"> & {
 /** 弱い順のスコープ。上の段階は下の段階の権限を含む。 */
 export const scopeLevels = { read: 0, "draft-read": 1, "draft-write": 2, publish: 3 } as const;
 export type Scope = keyof typeof scopeLevels;
-/** 注釈からは決まらない必要スコープ。破壊的な操作は公開と同格にする。 */
-const scopeOverrides: Partial<Record<ToolName, Scope>> = {
-  publish_saved_post: "publish",
-  delete_post: "publish",
-};
-/** catalog の定義から必要なスコープを導出する。 */
+/**
+ * catalog の定義から必要なスコープを導出する。取り消せない・外に見える操作（consequentialHint）は
+ * 公開と同格にし、新しいツールも既定で publish を要求させる。
+ */
 export function requiredScope(name: string): Scope {
   const definition = catalog.find((entry) => entry.name === name);
   if (!definition) throw new ToolError("UNKNOWN_TOOL", "未対応のツールです");
-  return (
-    scopeOverrides[definition.name] ??
-    (definition.scope === "public"
-      ? "read"
-      : definition.annotations.readOnlyHint
-        ? "draft-read"
-        : "draft-write")
-  );
+  if (definition.annotations.readOnlyHint)
+    return definition.scope === "public" ? "read" : "draft-read";
+  return definition.annotations.consequentialHint ? "publish" : "draft-write";
 }
 function isScope(value: unknown): value is Scope {
   return typeof value === "string" && Object.hasOwn(scopeLevels, value);
@@ -85,7 +78,10 @@ async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Cal
       { ACCESS_TEAM_DOMAIN, ACCESS_AUD },
       getKey,
     );
-    const identity = verified?.email ?? verified?.commonName;
+    // /auth/login のセッションは利用者（email と sub）だけを認める。common_name だけのトークンは
+    // サービストークンなので、/mcp 用アプリのトークンとしてだけ受け付ける。
+    const identity =
+      origin === "login" ? verified?.email : (verified?.email ?? verified?.commonName);
     if (identity) return { identity, origin };
   }
   return null;
@@ -109,6 +105,10 @@ export async function authorizeMcp(
   if (isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1")
     return { clientId: "access", level: scopeLevels.publish, manager: true };
   const caller = await identify(event, getKey);
+  // サービストークンを送ったのに検証済みのトークンが無いときは、期限切れや取り消しを匿名の読み取りに
+  // すり替えず認証の失敗として伝える。Access がヘッダーを取り除く構成では何もしない。
+  if (!caller && event.request.headers.has("CF-Access-Client-Id"))
+    throw new ToolError("UNAUTHORIZED", "サービストークンを確認できません");
   let level: number = scopeLevels.read;
   if (caller) {
     const granted = grants(event).filter((grant) => grant.identity === caller.identity);

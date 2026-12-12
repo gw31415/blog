@@ -321,8 +321,28 @@ describe("MCP authorization", () => {
       ["create_draft", "draft-write"],
       ["publish_saved_post", "publish"],
       ["delete_post", "publish"],
+      ["cleanup_unused_images", "publish"],
     ] as const)
       expect(requiredScope(name)).toBe(scope);
+    // サーバーで実行できるツールはすべて段階を固定する。新しいツールはここで分類するまで落ちる。
+    expect(Object.fromEntries(serverToolNames.map((name) => [name, requiredScope(name)]))).toEqual({
+      search_posts: "read",
+      list_posts: "read",
+      get_post: "read",
+      get_post_outline: "read",
+      list_tags: "read",
+      export_post: "read",
+      list_images: "draft-read",
+      export_original_image: "draft-read",
+      list_drafts: "draft-read",
+      get_draft: "draft-read",
+      create_draft: "draft-write",
+      save_draft: "draft-write",
+      attach_image: "draft-write",
+      publish_saved_post: "publish",
+      delete_post: "publish",
+      cleanup_unused_images: "publish",
+    });
     expect(() => requiredScope("unknown")).toThrow(
       expect.objectContaining({ code: "UNKNOWN_TOOL" }),
     );
@@ -649,6 +669,35 @@ describe("MCP authorization", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("accepts a service token only as an /mcp token, never as a login session", async () => {
+    const { authorize } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const anonymous = { clientId: null, level: scopeLevels.read, manager: false };
+    // /auth/login の AUD で common_name だけを持つトークンは利用者ではないため、全スコープを渡さない。
+    const loginServiceToken = await token(loginAudience, { sub: "", common_name: "unmapped" });
+    expect(await authorize("get_post", session(loginServiceToken))).toEqual(anonymous);
+    expect(await authorize("get_post", assertion(loginServiceToken))).toEqual(anonymous);
+    await expect(authorize("create_draft", session(loginServiceToken))).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    // 利用者のトークンは /auth/login のセッションとして従来どおり全スコープ。
+    expect(await authorize("delete_post", session(await userToken("owner@example.test")))).toEqual(
+      { clientId: "owner@example.test", level: scopeLevels.publish, manager: true },
+    );
+  });
+
+  it("reports a service token that Access did not accept instead of answering anonymously", async () => {
+    const { authorize, call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    insert(sql, postId(1), "published", "公開された記事");
+    const sent = { "CF-Access-Client-Id": "writer", "CF-Access-Client-Secret": "expired" };
+    await expect(authorize("search_posts", sent)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const denied = await call(tool(1, "search_posts", {}), sent);
+    expect(denied.status).toBe(401);
+    // Access が受け付けて JWT を付けたなら、トークンの持ち主で決める。
+    expect(
+      await authorize("get_post", { ...sent, ...assertion(await serviceToken("writer")) }),
+    ).toMatchObject({ clientId: "writer", level: scopeLevels["draft-write"] });
+  });
+
   it("verifies the header before the cookie, by audience, and only for configured audiences", async () => {
     const { authorize, config } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     const owner = await userToken("owner@example.test");
@@ -787,6 +836,10 @@ describe("MCP route", () => {
     expect(await rejection(() => onPost(route(" ".repeat(560_001)).event))).toMatchObject({
       status: 400,
     });
+    // 申告された長さが上限を超えるときは本文を読まずに断る。
+    const declared = route("{}", { "Content-Length": "1680001" });
+    expect(await rejection(() => onPost(declared.event))).toMatchObject({ status: 400 });
+    expect(declared.event.request.bodyUsed).toBe(false);
     expect(
       await rejection(() => onPost(route("{}", { Origin: "https://evil.example" }).event)),
     ).toMatchObject({ status: 403, message: "送信元が不正です" });
@@ -797,6 +850,16 @@ describe("MCP route", () => {
       expect(await rejection(() => handler(route(undefined, {}, method).event))).toMatchObject({
         status: 405,
       });
+    // ブラウザーの別サイトからの要求は、Origin が無くても Sec-Fetch-Site で弾く。
+    for (const site of ["cross-site", "same-site"])
+      expect(
+        await rejection(() => onPost(route("{}", { "Sec-Fetch-Site": site }).event)),
+      ).toMatchObject({ status: 403, message: "送信元が不正です" });
+    for (const site of ["same-origin", "none"]) {
+      const allowed = route(JSON.stringify(rpc(1, "ping")), { "Sec-Fetch-Site": site });
+      await onPost(allowed.event);
+      expect(allowed.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
+    }
     // 同一生成元と、Origin を送らないサーバー間のクライアントを受け付ける。
     const notification = route(JSON.stringify(rpc(undefined, "notifications/initialized")), {
       Origin: "https://blog.example",
@@ -804,6 +867,10 @@ describe("MCP route", () => {
     await onPost(notification.event);
     expect(notification.sent).toEqual([{ status: 202, body: "" }]);
     expect(notification.headers.get("Cache-Control")).toBe("private, no-store");
+    // 日本語の本文は UTF-8 で文字数の約3倍のバイト数になる。文字数が上限内なら申告のバイト数で断らない。
+    const japanese = route(JSON.stringify(rpc(1, "ping")), { "Content-Length": "1680000" });
+    await onPost(japanese.event);
+    expect(japanese.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     // 境界の長さは受け付ける。
     const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000));
     await onPost(limit.event);
