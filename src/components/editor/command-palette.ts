@@ -1277,13 +1277,11 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       if (!dialog) return null;
       const values: Record<string, string> = {};
       dialog.querySelectorAll("input[name],textarea[name],select[name]").forEach((element) => {
-        if (
-          !(
-            element instanceof HTMLInputElement ||
-            element instanceof HTMLTextAreaElement ||
-            element instanceof HTMLSelectElement
-          )
-        )
+        if (!(
+          element instanceof HTMLInputElement ||
+          element instanceof HTMLTextAreaElement ||
+          element instanceof HTMLSelectElement
+        ))
           return;
         const input = element;
         if (input.type !== "file")

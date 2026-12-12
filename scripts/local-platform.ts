@@ -1,4 +1,4 @@
-import { Miniflare } from "miniflare";
+import { Miniflare, Response } from "miniflare";
 import config from "../cloudflare.config";
 
 // Shared by dev, preview and local data tools. Never connects to Cloudflare.

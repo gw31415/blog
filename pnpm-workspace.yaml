@@ -1,5 +1,5 @@
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@1.0.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
   # Tiptap 3.31.3 uses the Marked instance API that remains compatible in v18.
   # Keep its types aligned with the app's direct Marked dependency.
   "@tiptap/markdown@3.31.3>marked": 18.0.14
@@ -15,10 +15,10 @@ overrides:
 # Vite peers to that implementation and accept its own package version.
 peerDependencyRules:
   allowedVersions:
-    vite: 1.0.0
+    vite: 8.4.2000
     # Upstream peer ranges lag these verified toolchain releases.
     typescript: 7.0.2
-    vitest: 5.0.1
+    vitest: 5.1.2
 
 allowBuilds:
   "@parcel/watcher": true
@@ -31,25 +31,25 @@ minimumReleaseAgeExclude:
   - "@qstyle/inspector@0.1.1"
   - "@qstyle/qwik@0.2.0"
   - "@qstyle/vite@0.2.0"
-  - "@cloudflare/vite-plugin@1.61.0"
-  - miniflare@5.20260926.0-alpha
+  - "@cloudflare/vite-plugin@2.0.3"
+  - miniflare@5.20261208.1
   - wrangler@4.142.0
-  - "@voidzero-dev/vite-plus-core@1.0.0"
-  - "@voidzero-dev/vite-plus-darwin-arm64@1.0.0"
-  - "@voidzero-dev/vite-plus-darwin-x64@1.0.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.0.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.0.0"
-  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.0.0"
-  - "@voidzero-dev/vite-plus-linux-x64-musl@1.0.0"
-  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.0.0"
-  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.0.0"
-  - vite-plus@1.0.0
+  - "@voidzero-dev/vite-plus-core@8.4.2000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@8.4.2000"
+  - "@voidzero-dev/vite-plus-darwin-x64@8.4.2000"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@8.4.2000"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@8.4.2000"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@8.4.2000"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@8.4.2000"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@8.4.2000"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@8.4.2000"
+  - vite-plus@1.10.0
   - "@cloudflare/codemods@0.2.1"
-  - cf@1.0.0-beta.5
+  - cf@1.1.0
 patchedDependencies:
   "@qstyle/vite@0.2.0": patches/@qstyle__vite@0.2.0.patch
   "@qwik.dev/core@2.0.0-beta.45": patches/@qwik.dev__core@2.0.0-beta.45.patch
   "@qwik.dev/router@2.0.0-beta.45": patches/@qwik.dev__router-prefetch@2.0.0-beta.45.patch
   "@tiptap/static-renderer@3.31.3": patches/@tiptap__static-renderer@3.31.3.patch
   # Registry watchers must not keep completed local cf commands alive.
-  miniflare@5.20260926.0-alpha: patches/miniflare@5.20260926.0-alpha.patch
+  miniflare@5.20261208.1: patches/miniflare@5.20261208.1.patch

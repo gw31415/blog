@@ -1,5 +1,8 @@
 import { AssistiveMmlHandler } from "@mathjax/src/js/a11y/assistive-mml.js";
 import { liteAdaptor } from "@mathjax/src/js/adaptors/liteAdaptor.js";
+import type { LiteDocument } from "@mathjax/src/js/adaptors/lite/Document.js";
+import type { LiteNode } from "@mathjax/src/js/adaptors/lite/Element.js";
+import type { LiteText } from "@mathjax/src/js/adaptors/lite/Text.js";
 import { RegisterHTMLHandler } from "@mathjax/src/js/handlers/html.js";
 import { MathJaxTexFont } from "@mathjax/mathjax-tex-font/js/svg.js";
 import { ConfigurationHandler } from "@mathjax/src/js/input/tex/Configuration.js";
@@ -10,7 +13,8 @@ import { SVG } from "@mathjax/src/js/output/svg.js";
 import { SafeHandler } from "@mathjax/src/js/ui/safe/SafeHandler.js";
 
 const adaptor = liteAdaptor();
-AssistiveMmlHandler(SafeHandler(RegisterHTMLHandler(adaptor)));
+const handler = RegisterHTMLHandler(adaptor);
+AssistiveMmlHandler(SafeHandler<LiteNode, LiteText, LiteDocument>(handler));
 
 let renderIndex = 0;
 const createMathDocument = () =>

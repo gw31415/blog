@@ -122,6 +122,10 @@ export default defineConfig(async ({ command, mode }) => {
         "qwik/no-async-prevent-default": "warn",
         "qwik/no-await-navigate-in-use-task": "warn",
         "typescript/no-explicit-any": "error",
+        // ProseMirror の schema.nodes 等はコンストラクタ経由でない正規のインスタンス取得のため無効化
+        "typescript/no-unsafe-class-instance-assignment": "off",
+        // コマンド実行関数は分岐ごとに return / 早期 return が混在する既存設計のため無効化
+        "typescript/consistent-return": "off",
       },
       categories: { correctness: "warn", suspicious: "warn" },
     },
