@@ -109,14 +109,22 @@ export async function canManagePosts(event: AccessEvent) {
   }
   return !!(await accessIdentity(event));
 }
-export async function requireManager(
-  event: AccessEvent & { url: URL; error(status: 403, message: string): unknown },
-) {
+/** 管理操作を拒否する理由。許可するときは null。 */
+export async function managerDenial(
+  event: AccessEvent & { url: URL },
+): Promise<{ code: "AUTH" | "ORIGIN"; message: string } | null> {
   if (!(await canManagePosts(event)))
-    throw event.error(403, "Cloudflare Accessへのログインが必要です");
+    return { code: "AUTH", message: "Cloudflare Accessへのログインが必要です" };
   if (
     !["GET", "HEAD", "OPTIONS"].includes(event.request.method) &&
     event.request.headers.get("Origin") !== event.url.origin
   )
-    throw event.error(403, "送信元が不正です");
+    return { code: "ORIGIN", message: "送信元が不正です" };
+  return null;
+}
+export async function requireManager(
+  event: AccessEvent & { url: URL; error(status: 403, message: string): unknown },
+) {
+  const denial = await managerDenial(event);
+  if (denial) throw event.error(403, denial.message);
 }

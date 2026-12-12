@@ -29,6 +29,7 @@ function setup() {
     "0006_media_lease_grace.sql",
     "0007_retire_legacy_media.sql",
     "0008_post_drafts.sql",
+    "0009_post_save_token.sql",
   ])
     sql.exec(readFileSync("migrations/" + file, "utf8"));
   class Statement {

@@ -1,6 +1,6 @@
 import { normalizeDocument } from "../content/document";
 import type { JSONContent } from "@tiptap/core";
-import { renderEntries, type RenderKind } from "../content/render-contract";
+import { renderEntries, type RenderEntry, type RenderKind } from "../content/render-contract";
 import {
   classifyMedia,
   FOLD_POLICY,
@@ -29,6 +29,7 @@ export interface MediaRow {
   layout_json: string;
   state: string;
   original_id: string | null;
+  unreferenced_at?: number | null;
 }
 export const mediaHash = async (s: string) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))))
@@ -52,17 +53,49 @@ export function imageVariantId(node: JSONContent): string | null {
     null
   );
 }
+/** 1回の保存で共有する本文の派生値。body は正規化済みであること。 */
+export interface PreparedBody {
+  normalized: JSONContent;
+  json: string;
+  entries: RenderEntry[];
+  /** 描画キーと画像IDで読んだ生成物。読む前は undefined。 */
+  media?: MediaRow[];
+}
+/** 正規化済みの本文から、保存処理で繰り返し使う値を1回だけ求める。 */
+export async function prepareBody(normalized: JSONContent): Promise<PreparedBody> {
+  return { normalized, json: JSON.stringify(normalized), entries: await renderEntries(normalized) };
+}
+/** 本文が参照する生成物の描画キーと配信画像ID。 */
+export function mediaKeys(prepared: PreparedBody): string[] {
+  const images = mediaOccurrences(prepared.normalized)
+    .filter((o) => o.node.type === "image" || o.node.type === "figure")
+    .map((o) => imageVariantId(o.node))
+    .filter((id): id is string => !!id);
+  return [...new Set([...prepared.entries.map((e) => e.key), ...images])];
+}
+/** 本文の描画キーのうち、準備済みの生成物があるもの。 */
+export function readyRenderKeys(prepared: PreparedBody, media: MediaRow[] = []): string[] {
+  const ready = new Set(media.flatMap((row) => (row.render_key ? [row.render_key] : [])));
+  return [...new Set(prepared.entries.map((e) => e.key).filter((key) => ready.has(key)))];
+}
 export async function acceptMedia(
   db: D1Database,
   objects: MediaStore,
   postId: string,
   body: JSONContent,
   raw: unknown,
+  prepared?: PreparedBody,
 ) {
-  const entries = await renderEntries(body);
+  const entries = prepared?.entries ?? (await renderEntries(body));
   const allowed = new Map(entries.map((e) => [e.key, e]));
-  const existing = await readMedia(db, [...allowed.keys()]);
-  const rows = new Map(existing.map((v) => [v.render_key!, v]));
+  const existing = prepared?.media ?? (await readMedia(db, [...allowed.keys()]));
+  const rows = new Map(
+    existing
+      .filter((v) => v.render_key && allowed.has(v.render_key))
+      .map((v) => [v.render_key!, v]),
+  );
+  // 新たに作った生成物。参照が付くまでGCから守るためにleaseを取る。
+  const uploaded = new Set<string>();
   const values: unknown = typeof raw === "string" ? JSON.parse(raw) : (raw ?? []);
   if (!Array.isArray(values) || values.length > allowed.size)
     throw new Error("描画データが不正です");
@@ -76,8 +109,9 @@ export async function acceptMedia(
       throw new Error("本文と描画が一致しません");
     seen.add(entry.key);
     if (rows.has(entry.key)) continue;
-    if (typeof value.svg !== "string")
-      throw new Error("描画データが不足しています。再生成して保存してください");
+    // 受理済みとしてキーだけ届いたが生成物が残っていない。参照は診断付きになり、
+    // 応答の renderKeys に含まれないため、クライアントは次の保存で生成物を送り直す。
+    if (typeof value.svg !== "string") continue;
     bytes += new TextEncoder().encode(value.svg).length;
     if (bytes > 5_000_000) throw new Error("描画データは5MB以内にしてください");
     const artifact = parseSvgArtifact(
@@ -126,17 +160,25 @@ export async function acceptMedia(
       throw new Error("描画保存を再試行してください");
     }
     rows.set(entry.key, saved);
+    uploaded.add(saved.id);
   }
-  // Acquire one bounded lease per save and artifact, including reuse.
-  const lease = crypto.randomUUID();
-  if (rows.size)
+  // 参照中の生成物（unreferenced_at が NULL）は回収されないため lease は不要。新規の生成物と
+  // 参照を失って回収待ちのものだけを、保存のbatchまで1時間のleaseで守る。
+  const guarded = [...rows.values()].filter((v) => uploaded.has(v.id) || v.unreferenced_at != null);
+  const lease = guarded.length ? crypto.randomUUID() : "";
+  if (guarded.length)
     await db.batch(
-      [...rows.values()].map((v) =>
+      guarded.map((v) =>
         db
           .prepare("INSERT INTO media_upload_leases VALUES(?,?,?,?)")
           .bind(lease + ":" + v.id, v.id, postId, Math.floor(Date.now() / 1000) + 3600),
       ),
     );
+  if (prepared && uploaded.size)
+    prepared.media = [
+      ...(prepared.media ?? []),
+      ...[...rows.values()].filter((v) => uploaded.has(v.id)),
+    ];
   return { lease, rows };
 }
 export async function mediaReferenceStatements(
@@ -148,20 +190,23 @@ export async function mediaReferenceStatements(
   published = false,
   revision: "draft" | "published" = "published",
   saveToken?: string,
+  prepared?: PreparedBody,
 ) {
-  const normalized = normalizeDocument(body);
+  const normalized = prepared?.normalized ?? normalizeDocument(body);
   const occurrences = mediaOccurrences(normalized);
-  const entries = await renderEntries(body);
+  const entries = prepared?.entries ?? (await renderEntries(body));
   let index = 0;
   const keys = occurrences.map((o) =>
     o.node.type === "image" || o.node.type === "figure"
       ? imageVariantId(o.node)
       : (entries[index++]?.key ?? null),
   );
-  const rows = await readMedia(
-    db,
-    keys.filter((k): k is string => !!k),
-  );
+  const rows =
+    prepared?.media ??
+    (await readMedia(
+      db,
+      keys.filter((k): k is string => !!k),
+    ));
   const byKey = new Map(
     rows.flatMap((r) => [
       [r.id, r] as const,
@@ -179,7 +224,8 @@ export async function mediaReferenceStatements(
       });
   });
   const classified = classifyMedia(normalized, sizes);
-  const hash = await mediaHash(JSON.stringify(normalized));
+  const bodyJson = prepared?.json ?? JSON.stringify(body);
+  const hash = await mediaHash(prepared?.json ?? JSON.stringify(normalized));
   const payload = classified
     .map((o, i) => {
       const key = keys[i];
@@ -199,7 +245,7 @@ export async function mediaReferenceStatements(
   const table = revision === "draft" ? "post_draft_media_refs" : "post_media_refs";
   const source = revision === "draft" ? "post_drafts" : "posts";
   const guard = `EXISTS(SELECT 1 FROM ${source} WHERE id=? AND updated_at=? AND body_json=?)${saveToken ? " AND EXISTS(SELECT 1 FROM post_drafts WHERE id=? AND save_token=?)" : ""}`;
-  const args = [postId, version, JSON.stringify(body), ...(saveToken ? [postId, saveToken] : [])];
+  const args = [postId, version, bodyJson, ...(saveToken ? [postId, saveToken] : [])];
   return [
     db.prepare(`DELETE FROM ${table} WHERE post_id=? AND ${guard}`).bind(postId, ...args),
     db
@@ -217,9 +263,15 @@ export async function mediaReferenceStatements(
         `UPDATE image_article_history SET last_unlinked_at=unixepoch() WHERE post_id_snapshot=? AND last_unlinked_at IS NULL AND ${guard} AND NOT EXISTS(SELECT 1 FROM all_post_media_refs r JOIN media_variants v ON v.id=r.variant_id WHERE r.post_id=? AND v.original_id=image_article_history.original_id)`,
       )
       .bind(postId, ...args, postId),
-    db
-      .prepare(`DELETE FROM media_upload_leases WHERE post_id=? AND token LIKE ? AND ${guard}`)
-      .bind(postId, lease + ":%", ...args),
+    ...(lease
+      ? [
+          db
+            .prepare(
+              `DELETE FROM media_upload_leases WHERE post_id=? AND token LIKE ? AND ${guard}`,
+            )
+            .bind(postId, lease + ":%", ...args),
+        ]
+      : []),
   ];
 }
 export async function collectMedia(db: D1Database, objects: Pick<MediaStore, "delete">) {
