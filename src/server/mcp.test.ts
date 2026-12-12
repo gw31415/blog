@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { RequestHandler } from "@qwik.dev/router";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import { testDatabase } from "../../tests/helpers/database";
 import { EMPTY_DOCUMENT } from "../content/document";
 import { isRecord } from "../content/record";
 import { catalog, toolDescription } from "../webmcp/catalog";
 import { onDelete, onGet, onPost } from "../routes/mcp/index";
 import { handleMcpRequest, type McpResponse } from "./mcp";
-import { requiredScope, scopeLevels } from "./mcp-auth";
+import { authorizeMcp, requiredScope, scopeLevels } from "./mcp-auth";
 import { serverToolNames } from "./webmcp";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -23,10 +24,52 @@ afterEach(() => {
   vi.mocked(isDevServer).mockReturnValue(false);
 });
 const postId = (suffix: number) => `01ARZ3NDEKTSV4RRFFQ69G5${String(suffix).padStart(3, "0")}`;
-const client = (id: string, scopes: string[]) => ({ id, token: `${id}-token`, scopes });
-const clients = (...entries: unknown[]) => JSON.stringify(entries);
-const tokenHeader = (token: string) => ({ Authorization: `Bearer ${token}` });
-const bearer = (id: string) => tokenHeader(`${id}-token`);
+/** Access のチームドメインと、/auth/login と /mcp を保護する2つのアプリの AUD。 */
+const team = "https://test.cloudflareaccess.com",
+  loginAudience = "login-aud",
+  mcpAudience = "mcp-aud";
+let privateKey: CryptoKey;
+let keys: ReturnType<typeof createLocalJWKSet>;
+beforeAll(async () => {
+  const pair = await generateKeyPair("RS256");
+  privateKey = pair.privateKey;
+  const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: "test", alg: "RS256" };
+  keys = createLocalJWKSet({ keys: [jwk] });
+  // ルート経由の呼び出しは authorizeMcp に鍵を渡せないため、公開鍵の取得先だけを偽装する。
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: Request | string | URL) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url !== `${team}/cdn-cgi/access/certs`) throw new Error(`想定外の取得要求です: ${url}`);
+      return Response.json({ keys: [jwk] });
+    }),
+  );
+});
+afterAll(() => vi.unstubAllGlobals());
+/** Access のアプリケーショントークン。aud で出所（/mcp 用アプリか /auth/login）を切り替える。 */
+function token(audience: string, claims: Record<string, unknown>) {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({
+    iss: team,
+    aud: [audience],
+    type: "app",
+    iat: now,
+    exp: now + 60,
+    ...claims,
+  })
+    .setProtectedHeader({ alg: "RS256", kid: "test" })
+    .sign(privateKey);
+}
+/** /mcp 用アプリで認証されたサービストークン。common_name は Client ID で、sub は空。 */
+const serviceToken = (clientId: string) => token(mcpAudience, { sub: "", common_name: clientId });
+/** /auth/login で認証された利用者のセッション。 */
+const userToken = (email: string) => token(loginAudience, { sub: "person", email });
+/** Service Auth を通過した要求。エッジが JWT をヘッダーに注入する。 */
+const assertion = (jwt: string) => ({ "Cf-Access-Jwt-Assertion": jwt });
+/** /auth/login のセッションを持つブラウザー。ホスト全体に送られる Cookie。 */
+const session = (jwt: string) => ({ Cookie: `CF_Authorization=${jwt}` });
+/** MCP_ACCESS_SCOPES のJSON。 */
+const scopes = (...entries: unknown[]) => JSON.stringify(entries);
 const definition = (name: string) => catalog.find((entry) => entry.name === name)!;
 const rpc = (id: unknown, method: string, params?: unknown) => ({
   jsonrpc: "2.0",
@@ -36,31 +79,44 @@ const rpc = (id: unknown, method: string, params?: unknown) => ({
 });
 const tool = (id: unknown, name: string, args: unknown = {}) =>
   rpc(id, "tools/call", { name, arguments: args });
-/** MCP_CLIENTS を返す疑似 event。要求は呼び出しごとに作り、設定は config で差し替えられる。 */
-function setup(mcpClients?: string) {
+/** Access 設定と MCP_ACCESS_SCOPES を返す疑似 event。要求は呼び出しごとに作り、設定は config で差し替えられる。 */
+function setup(mcpScopes?: string) {
   const test = testDatabase();
   opened.push(test);
-  const config = { clients: mcpClients };
+  const config: Record<string, string | undefined> = {
+    ACCESS_TEAM_DOMAIN: team,
+    ACCESS_AUD: loginAudience,
+    MCP_ACCESS_AUD: mcpAudience,
+    MCP_ACCESS_SCOPES: mcpScopes,
+  };
+  const eventOf = (request: Request, manager: boolean) => ({
+    platform: { env: { DB: test.db, IMAGES: { delete: async () => {} } } },
+    env: { get: (name: string) => (Object.hasOwn(config, name) ? config[name] : undefined) },
+    url: new URL(request.url),
+    request,
+    sharedMap: new Map(),
+    cookie: {
+      get: (name: string) => (manager && name === DEV_MANAGER_COOKIE ? { value: "1" } : null),
+    },
+  });
   const call = (message: unknown, headers: Record<string, string> = {}, manager = false) => {
     const request = new Request("https://blog.example/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
       body: typeof message === "string" ? message : JSON.stringify(message),
     });
-    const event = {
-      platform: { env: { DB: test.db, IMAGES: { delete: async () => {} } } },
-      env: { get: (name: string) => (name === "MCP_CLIENTS" ? config.clients : undefined) },
-      url: new URL(request.url),
-      request,
-      sharedMap: new Map(),
-      cookie: {
-        get: (name: string) => (manager && name === DEV_MANAGER_COOKIE ? { value: "1" } : null),
-      },
-    };
+    const event = eventOf(request, manager);
     // eslint-disable-next-line typescript/no-unsafe-type-assertion
     return handleMcpRequest(event as unknown as McpEvent);
   };
-  return { ...test, call, config };
+  /** 認可だけを確かめる。鍵はテスト用引数で渡す。 */
+  const authorize = (name: string, headers: Record<string, string> = {}, manager = false) =>
+    authorizeMcp(
+      eventOf(new Request("https://blog.example/mcp", { headers }), manager),
+      name,
+      keys,
+    );
+  return { ...test, call, authorize, config };
 }
 /** ルートの疑似 event。send / json の引数を記録し、error は status を持つ Error を返す。 */
 function route(payload?: string, headers: Record<string, string> = {}, method = "POST") {
@@ -287,8 +343,8 @@ describe("MCP authorization", () => {
     expect(failureText(await call(tool(3, "get_post", { identifier: postId(2) })))).toBe(
       "NOT_FOUND: 記事が見つかりません",
     );
-    // 無効なトークンでも公開ツールは読める。下書きは見せない。
-    expect(await search(bearer("unknown"))).toEqual([expect.objectContaining({ id: postId(1) })]);
+    // 不正なトークンでも公開ツールは読める。下書きは見せない。
+    expect(await search(assertion("forged"))).toEqual([expect.objectContaining({ id: postId(1) })]);
     // 結果が配列のツールは text だけを返す。
     const tags = await call(tool(4, "list_tags"));
     expect(result(tags)).not.toHaveProperty("structuredContent");
@@ -300,15 +356,31 @@ describe("MCP authorization", () => {
     const denied = await call(tool(1, "create_draft", { requestId: "anonymous" }));
     expect(denied.status).toBe(401);
     expect(errorOf(denied)).toEqual({ ...unauthorized, id: 1 });
-    for (const headers of [bearer("unknown"), { Authorization: "Basic writer-token" }])
+    for (const headers of [assertion("forged"), { Authorization: "Basic writer" }])
       expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(unauthorized);
     expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(0);
   });
 
-  it("lets a draft-write token create, save and read a working draft but not publish", async () => {
-    const { call, sql } = setup(clients(client("writer", ["draft-write"])));
-    const run = (id: unknown, name: string, args: unknown) =>
-      call(tool(id, name, args), bearer("writer"));
+  it("no longer accepts bearer tokens", async () => {
+    // 旧 MCP_CLIENTS と同じ文字列を対応付けに書いても、Authorization ヘッダーは認証にならない。
+    const { call, sql } = setup(scopes({ identity: "writer-token", scopes: ["publish"] }));
+    expect(
+      errorOf(
+        await call(tool(1, "create_draft", { requestId: "bearer" }), {
+          Authorization: "Bearer writer-token",
+        }),
+      ),
+    ).toEqual({ ...unauthorized, id: 1 });
+    expect(
+      errorOf(await call(tool(2, "list_drafts"), { Authorization: "Bearer writer-token" })),
+    ).toMatchObject(unauthorized);
+    expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(0);
+  });
+
+  it("lets a draft-write service token create, save and read a working draft but not publish", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("writer"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
     const id = text(data(await run(1, "create_draft", { requestId: "mcp" })).id);
     const version = text(data(await run(2, "get_draft", { identifier: id })).version);
     const saved = data(
@@ -340,10 +412,10 @@ describe("MCP authorization", () => {
     });
   });
 
-  it("publishes a saved draft and deletes the post with a publish token", async () => {
-    const { call, sql } = setup(clients(client("publisher", ["publish"])));
-    const run = (id: unknown, name: string, args: unknown) =>
-      call(tool(id, name, args), bearer("publisher"));
+  it("publishes a saved draft and deletes the post with a publish identity", async () => {
+    const { call, sql } = setup(scopes({ identity: "publisher", scopes: ["publish"] }));
+    const headers = assertion(await serviceToken("publisher"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
     const id = text(data(await run(1, "create_draft", { requestId: "publish" })).id);
     const version = text(data(await run(2, "get_draft", { identifier: id })).version);
     const saved = data(
@@ -377,11 +449,11 @@ describe("MCP authorization", () => {
     expect(statusOf(sql, id)).toBeUndefined();
   });
 
-  it("shows drafts to a draft-read token without letting it write", async () => {
-    const { call, sql } = setup(clients(client("reader", ["draft-read"])));
+  it("shows drafts to a draft-read service token without letting it write", async () => {
+    const { call, sql } = setup(scopes({ identity: "reader", scopes: ["draft-read"] }));
     insert(sql, postId(1), "draft", "下書きだけの記事");
-    const run = (id: unknown, name: string, args: unknown) =>
-      call(tool(id, name, args), bearer("reader"));
+    const headers = assertion(await serviceToken("reader"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
     expect(data(await run(1, "list_drafts", {})).items).toEqual([
       expect.objectContaining({ id: postId(1) }),
     ]);
@@ -399,67 +471,227 @@ describe("MCP authorization", () => {
       expect(errorOf(await run(4, name, args))).toMatchObject(forbidden);
   });
 
-  it("follows changes to MCP_CLIENTS for the same token", async () => {
-    const { call, config, sql } = setup(clients(client("editor", ["draft-write"])));
+  it("lets an authenticated service token without a mapping read only, answering 403 instead of 401", async () => {
+    const { call, sql } = setup();
+    insert(sql, postId(1), "published", "公開された記事");
+    insert(sql, postId(2), "draft", "秘密の下書き");
+    const headers = assertion(await serviceToken("unmapped"));
+    // 認証は済んでいるため、下書きは見えず、非公開ツールは403で弾く。
+    expect(data(await call(tool(1, "search_posts", {}), headers)).items).toEqual([
+      expect.objectContaining({ id: postId(1) }),
+    ]);
+    expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(forbidden);
+    expect(
+      errorOf(await call(tool(3, "create_draft", { requestId: "unmapped" }), headers)),
+    ).toMatchObject(forbidden);
+    expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(2);
+  });
+
+  it("rejects invalid, expired and wrong-audience tokens without falling back to a valid cookie", async () => {
+    const { call } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const cookie = session(await userToken("owner@example.test"));
+    // 同じ鍵で署名した有効なトークンは通る。以下の拒否は検証によるもの。
+    const valid = await serviceToken("writer");
+    expect((await call(tool(1, "list_drafts"), assertion(valid))).status).toBe(200);
+    const parts = valid.split(".");
+    parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
+    const rejected = [
+      "forged",
+      parts.join("."),
+      await token(mcpAudience, { sub: "", common_name: "writer", exp: 1 }),
+      await token("other-audience", { sub: "", common_name: "writer" }),
+      await token(mcpAudience, { sub: "", common_name: "writer", type: "service" }),
+    ];
+    for (const [index, jwt] of rejected.entries())
+      expect(
+        errorOf(await call(tool(index + 2, "list_drafts"), { ...assertion(jwt), ...cookie })),
+      ).toMatchObject(unauthorized);
+  });
+
+  it("grants an /auth/login session every scope unless a mapping narrows it", async () => {
+    const { call, config, sql } = setup();
+    const headers = session(await userToken("owner@example.test"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
+    // 対応付けのないセッションは管理者として、作成・保存・公開・削除ができる。
+    const id = text(data(await run(1, "create_draft", { requestId: "session" })).id);
+    const version = text(data(await run(2, "get_draft", { identifier: id })).version);
+    const saved = data(
+      await run(3, "save_draft", {
+        identifier: id,
+        expectedVersion: version,
+        title: "セッションで保存",
+      }),
+    );
+    expect(
+      data(
+        await run(4, "publish_saved_post", {
+          identifier: id,
+          expectedVersion: text(saved.version),
+        }),
+      ),
+    ).toMatchObject({ id, status: "published" });
+    const published = data(await run(5, "get_post", { identifier: id }));
+    expect(
+      data(
+        await run(6, "delete_post", { identifier: id, expectedVersion: text(published.version) }),
+      ),
+    ).toEqual({ deleted: id, originalsPreserved: true });
+    expect(statusOf(sql, id)).toBeUndefined();
+    // 弱いスコープを対応付けた email はその段階に制限され、対応付けを外すと再び全スコープになる。
+    config.MCP_ACCESS_SCOPES = scopes({ identity: "owner@example.test", scopes: ["draft-read"] });
+    expect(errorOf(await run(7, "create_draft", { requestId: "narrowed" }))).toMatchObject(
+      forbidden,
+    );
+    expect((await run(8, "list_drafts", {})).status).toBe(200);
+    config.MCP_ACCESS_SCOPES = undefined;
+    expect(data(await run(9, "create_draft", { requestId: "restored" }))).toHaveProperty("id");
+  });
+
+  it("follows changes to MCP_ACCESS_SCOPES for the same identity", async () => {
+    const { call, config, sql } = setup(scopes({ identity: "editor", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("editor"));
     const create = (id: number) =>
-      call(tool(id, "create_draft", { requestId: `request-${id}` }), bearer("editor"));
+      call(tool(id, "create_draft", { requestId: `request-${id}` }), headers);
     expect(data(await create(1))).toMatchObject({
       url: expect.stringMatching(/^\/blog\/[0-9A-HJKMNP-TV-Z]{26}\?edit=1$/),
     });
     // スコープを減らすと同じトークンでも書き込みを拒否する。
-    config.clients = clients(client("editor", ["draft-read"]));
+    config.MCP_ACCESS_SCOPES = scopes({ identity: "editor", scopes: ["draft-read"] });
     expect(errorOf(await create(2))).toMatchObject(forbidden);
-    // トークンを差し替えると旧トークンは使えず、新しいトークンが使える。
-    config.clients = clients({ id: "editor", token: "rotated", scopes: ["draft-write"] });
-    expect(errorOf(await create(3))).toMatchObject(unauthorized);
-    const rotated = await call(tool(4, "create_draft", { requestId: "rotated" }), {
-      Authorization: "Bearer rotated",
-    });
-    expect(data(rotated)).toHaveProperty("id");
-    // 設定を外すと管理ツールは再び認証を求める。
-    config.clients = undefined;
-    expect(errorOf(await create(5))).toMatchObject(unauthorized);
+    // 対応付けを外すと、認証済みのサービストークンは読み取りだけが残る。
+    config.MCP_ACCESS_SCOPES = undefined;
+    expect(errorOf(await create(3))).toMatchObject(forbidden);
+    // 対応付けは要求ごとに読むため、戻せば再び書き込める。
+    config.MCP_ACCESS_SCOPES = scopes({ identity: "editor", scopes: ["draft-write"] });
+    expect(data(await create(4))).toHaveProperty("id");
     expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(2);
   });
 
-  it("ignores unreadable client entries without dropping the valid ones", async () => {
+  it("ignores malformed mappings without dropping the valid ones", async () => {
     const { call } = setup(
-      clients(
+      scopes(
         null,
         "text",
-        { id: "no-token" },
-        { id: "number", token: 12 },
-        { id: "", token: "empty-id" },
-        { token: "no-id" },
-        { id: "writer", token: "writer-token", scopes: ["draft-write", "admin", 3] },
-        { id: "reader", token: "reader-token" },
+        { scopes: ["publish"] },
+        { identity: "", scopes: ["publish"] },
+        { identity: 12, scopes: ["publish"] },
+        { identity: "reader" },
+        { identity: "narrow", scopes: "draft-write" },
+        { identity: "writer", scopes: ["draft-write", "admin", 3] },
       ),
     );
-    for (const token of ["no-id", "empty-id", "12"])
-      expect(errorOf(await call(tool(1, "list_drafts"), tokenHeader(token)))).toMatchObject(
-        unauthorized,
-      );
-    // scopes の無い要素は公開ツールだけを許す。未知のスコープは無視する。
-    expect(errorOf(await call(tool(2, "list_drafts"), tokenHeader("reader-token")))).toMatchObject(
-      forbidden,
-    );
-    expect(data(await call(tool(3, "search_posts"), tokenHeader("reader-token"))).items).toEqual(
-      [],
-    );
-    expect((await call(tool(4, "list_drafts"), tokenHeader("writer-token"))).status).toBe(200);
+    const run = async (id: unknown, name: string, args: unknown, clientId: string) =>
+      call(tool(id, name, args), assertion(await serviceToken(clientId)));
+    // scopes を持たない要素と、配列でない scopes の要素は読み取りだけを許す。
+    for (const [index, clientId] of ["reader", "narrow"].entries())
+      expect(errorOf(await run(index + 1, "list_drafts", {}, clientId))).toMatchObject(forbidden);
+    expect(data(await run(3, "search_posts", {}, "narrow")).items).toEqual([]);
+    // 未知のスコープは無視して、有効なスコープだけを残す。
+    expect((await run(4, "list_drafts", {}, "writer")).status).toBe(200);
     expect(
       errorOf(
-        await call(
-          tool(5, "publish_saved_post", { identifier: postId(1), expectedVersion: "v" }),
-          tokenHeader("writer-token"),
+        await run(
+          5,
+          "publish_saved_post",
+          { identifier: postId(1), expectedVersion: "v" },
+          "writer",
         ),
       ),
     ).toMatchObject(forbidden);
-    // 解析できない設定と配列でない設定は、呼び出し元なしとして扱う。
-    for (const raw of ["{", '{"id":"writer","token":"writer-token"}'])
+    // 解析できない設定と配列でない設定は、対応付けなしとして扱う。
+    for (const raw of ["{", '{"identity":"writer","scopes":["publish"]}']) {
+      const other = setup(raw);
       expect(
-        errorOf(await setup(raw).call(tool(6, "list_drafts"), tokenHeader("writer-token"))),
-      ).toMatchObject(unauthorized);
+        errorOf(await other.call(tool(6, "list_drafts"), assertion(await serviceToken("writer")))),
+      ).toMatchObject(forbidden);
+    }
+  });
+
+  it("keeps only public reads and /auth/login sessions while MCP_ACCESS_AUD is unset", async () => {
+    const { call, config, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    config.MCP_ACCESS_AUD = "";
+    insert(sql, postId(1), "published", "公開された記事");
+    const headers = assertion(await serviceToken("writer"));
+    expect(data(await call(tool(1, "search_posts", {}), headers)).items).toEqual([
+      expect.objectContaining({ id: postId(1) }),
+    ]);
+    expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(unauthorized);
+    expect(
+      (await call(tool(3, "list_drafts"), session(await userToken("owner@example.test")))).status,
+    ).toBe(200);
+  });
+
+  it("resolves the caller and its level from the verified token", async () => {
+    const { authorize } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const anonymous = { clientId: null, level: scopeLevels.read, manager: false };
+    // /mcp 用アプリのサービストークンは common_name が id で、対応付けした段階を持つ。
+    expect(await authorize("get_post", assertion(await serviceToken("writer")))).toEqual({
+      clientId: "writer",
+      level: scopeLevels["draft-write"],
+      manager: true,
+    });
+    // 対応付けのない /mcp 用トークンは読み取りだけ。/auth/login のセッションは email で全スコープ。
+    expect(await authorize("get_post", assertion(await serviceToken("unknown")))).toEqual({
+      clientId: "unknown",
+      level: scopeLevels.read,
+      manager: false,
+    });
+    expect(await authorize("get_post", session(await userToken("owner@example.test")))).toEqual({
+      clientId: "owner@example.test",
+      level: scopeLevels.publish,
+      manager: true,
+    });
+    expect(await authorize("get_post")).toEqual(anonymous);
+    // 未認証の書き込みは認証を求め、対応付けのないサービストークンは権限不足で弾く。
+    await expect(authorize("create_draft")).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      authorize("create_draft", session(await serviceToken("unknown"))),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("verifies the header before the cookie, by audience, and only for configured audiences", async () => {
+    const { authorize, config } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const owner = await userToken("owner@example.test");
+    const readOnly = { level: scopeLevels.read, manager: false };
+    // ヘッダーがあるときは Cookie にフォールバックせず、ヘッダーの持ち主で決める。
+    expect(
+      await authorize("get_post", {
+        ...assertion(await serviceToken("unknown")),
+        ...session(owner),
+      }),
+    ).toEqual({ clientId: "unknown", ...readOnly });
+    // ヘッダーでも Cookie でも、どちらのアプリのトークンかは AUD で決まる。
+    expect(await authorize("get_post", assertion(owner))).toMatchObject({
+      clientId: "owner@example.test",
+      level: scopeLevels.publish,
+    });
+    expect(await authorize("get_post", session(await serviceToken("writer")))).toMatchObject({
+      clientId: "writer",
+      level: scopeLevels["draft-write"],
+    });
+    // Cookie が複数あるときはどれも使わない。
+    expect(
+      await authorize("get_post", {
+        Cookie: `CF_Authorization=${owner}; CF_Authorization=${owner}`,
+      }),
+    ).toEqual({ clientId: null, ...readOnly });
+    // AUD が空の経路は検証しない。
+    config.ACCESS_AUD = "";
+    expect(await authorize("get_post", session(owner))).toEqual({ clientId: null, ...readOnly });
+    expect(await authorize("get_post", assertion(await serviceToken("writer")))).toMatchObject({
+      clientId: "writer",
+    });
+    // 両方の AUD が同じ値でも、ヘッダーは mcp、Cookie は login の順で当てはまる。
+    config.ACCESS_AUD = loginAudience;
+    config.MCP_ACCESS_AUD = loginAudience;
+    expect(await authorize("get_post", assertion(owner))).toEqual({
+      clientId: "owner@example.test",
+      ...readOnly,
+    });
+    expect(await authorize("get_post", session(owner))).toMatchObject({
+      clientId: "owner@example.test",
+      level: scopeLevels.publish,
+    });
   });
 
   it("grants Access managers every scope only where the session is trusted", async () => {
@@ -493,23 +725,10 @@ describe("MCP authorization", () => {
     });
   });
 
-  it("compares tokens through SHA-256 digests", async () => {
-    const digest = vi.spyOn(crypto.subtle, "digest");
-    try {
-      const { call } = setup(clients(client("writer", ["draft-write"])));
-      expect((await call(tool(1, "list_drafts"), bearer("writer"))).status).toBe(200);
-      expect((await call(tool(2, "list_drafts"), bearer("unknown"))).status).toBe(401);
-      expect(digest).toHaveBeenCalled();
-      expect(digest.mock.calls.every(([algorithm]) => algorithm === "SHA-256")).toBe(true);
-    } finally {
-      digest.mockRestore();
-    }
-  });
-
   it("returns tool failures as results and rejects names the server cannot run", async () => {
-    const { call, sql } = setup(clients(client("publisher", ["publish"])));
-    const run = (id: unknown, name: string, args: unknown) =>
-      call(tool(id, name, args), bearer("publisher"));
+    const { call, sql } = setup(scopes({ identity: "publisher", scopes: ["publish"] }));
+    const headers = assertion(await serviceToken("publisher"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
     expect(failureText(await call(tool(1, "get_post")))).toBe(
       "INVALID_INPUT: identifierが必要です",
     );

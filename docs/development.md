@@ -105,6 +105,6 @@ pnpm exec cf deploy --prebuilt --dry-run
 node tests/security/access-runtime.mjs
 ```
 
-`cf deploy --prebuilt --dry-run` は既存成果物を送信せず検証します。`access-runtime.mjs` は一時D1/R2と、その場で生成したRSA署名・JWKSを使い、SSR/APIの認可を確認します。実アカウントのAccessログインや本番デプロイの動作確認とは別です。
+`cf deploy --prebuilt --dry-run` は既存成果物を送信せず検証します。`access-runtime.mjs` は一時D1/R2と、その場で生成したRSA署名・JWKSを使い、SSR/APIと標準MCPエンドポイントの認可を確認します。実アカウントのAccessログインや本番デプロイの動作確認とは別です。
 
 Wranglerの直接依存と設定ファイルは削除済みです。Cloudflare Vite plugin内部の間接依存としては残ります。

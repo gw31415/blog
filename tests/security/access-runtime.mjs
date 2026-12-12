@@ -5,7 +5,10 @@ import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 const bundle = resolve(".cloudflare/output/v1/workers/default/bundle");
 const issuer = "https://runtime-test.cloudflareaccess.com",
-  audience = "runtime-test-aud";
+  audience = "runtime-test-aud",
+  // The /mcp Access application has its own audience; service tokens are named by Client ID.
+  mcpAudience = "runtime-test-mcp-aud",
+  writer = "runtime-test-writer";
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const jwks = { keys: [{ ...(await exportJWK(publicKey)), kid: "runtime", alg: "RS256" }] };
 const jwt = await new SignJWT({ email: "editor@example.test", type: "app" })
@@ -17,6 +20,17 @@ const jwt = await new SignJWT({ email: "editor@example.test", type: "app" })
   .setExpirationTime("5m")
   .sign(privateKey);
 const auth = { Cookie: `CF_Authorization=${jwt}` };
+/** The application token Access injects after a Service Auth policy accepts a service token. */
+const serviceToken = (clientId) =>
+  new SignJWT({ type: "app", sub: "", common_name: clientId })
+    .setProtectedHeader({ alg: "RS256", kid: "runtime" })
+    .setIssuer(issuer)
+    .setAudience(mcpAudience)
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(privateKey);
+const writerJwt = await serviceToken(writer),
+  unmappedJwt = await serviceToken("runtime-test-unmapped");
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     modules: ["index.js", ...(await readdir(`${bundle}/assets`)).map((file) => `assets/${file}`)]
@@ -24,7 +38,12 @@ const mf = new Miniflare(
       .map((file) => ({ type: "ESModule", path: resolve(bundle, file) })),
     compatibilityDate: "2026-09-04",
     compatibilityFlags: ["nodejs_compat"],
-    bindings: { ACCESS_TEAM_DOMAIN: issuer, ACCESS_AUD: audience },
+    bindings: {
+      ACCESS_TEAM_DOMAIN: issuer,
+      ACCESS_AUD: audience,
+      MCP_ACCESS_AUD: mcpAudience,
+      MCP_ACCESS_SCOPES: JSON.stringify([{ identity: writer, scopes: ["draft-write"] }]),
+    },
     d1Databases: ["DB"],
     r2Buckets: ["IMAGES"],
     serviceBindings: { ASSETS: () => new Response("not found", { status: 404 }) },
@@ -258,6 +277,65 @@ try {
   const retried = (await (await tool("get_post", { identifier: retry.data.id })).json()).data;
   await tool("delete_post", { identifier: retry.data.id, expectedVersion: retried.version });
   assert.equal((await db.prepare("SELECT count(*) AS n FROM posts").first()).n, 2);
+  // The standard MCP endpoint authenticates through Access as well. Public reads stay open,
+  // the login session keeps every scope, and a service token gets only its mapped scopes.
+  const mcp = (id, name, input = {}, headers = {}) =>
+    mf.dispatchFetch("https://blog.example/mcp", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name, arguments: input },
+      }),
+    });
+  const service = { "Cf-Access-Jwt-Assertion": writerJwt };
+  const search = await mcp(1, "search_posts");
+  assert.equal(search.status, 200);
+  assert.match(search.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(
+    (await search.json()).result.structuredContent.items.map((post) => post.id),
+    [published],
+  );
+  assert.equal((await mcp(2, "list_drafts")).status, 401);
+  // Bearer tokens are no longer a credential, and a forged header never falls back to the cookie.
+  assert.equal(
+    (await mcp(3, "list_drafts", {}, { Authorization: `Bearer ${writer}` })).status,
+    401,
+  );
+  assert.equal(
+    (await mcp(4, "list_drafts", {}, { ...auth, "Cf-Access-Jwt-Assertion": "forged" })).status,
+    401,
+  );
+  // An authenticated service token without a mapping may read only, which is 403 rather than 401.
+  assert.equal(
+    (await mcp(5, "list_drafts", {}, { "Cf-Access-Jwt-Assertion": unmappedJwt })).status,
+    403,
+  );
+  const created = await mcp(6, "create_draft", { requestId: "mcp-runtime" }, service);
+  assert.equal(created.status, 200);
+  const mcpDraft = (await created.json()).result.structuredContent.id;
+  const mcpVersion = (await (await tool("get_post", { identifier: mcpDraft })).json()).data.version;
+  assert.equal(
+    (
+      await mcp(
+        7,
+        "publish_saved_post",
+        { identifier: mcpDraft, expectedVersion: mcpVersion },
+        service,
+      )
+    ).status,
+    403,
+  );
+  // The login session is a manager on /mcp as well and removes the draft again.
+  assert.equal((await mcp(8, "list_drafts", {}, auth)).status, 200);
+  assert.equal(
+    (await mcp(9, "delete_post", { identifier: mcpDraft, expectedVersion: mcpVersion }, auth))
+      .status,
+    200,
+  );
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM posts").first()).n, 2);
   const create = await mf.dispatchFetch(new URL(actions[0], "https://blog.example/"), {
     method: "POST",
     redirect: "manual",
@@ -271,7 +349,7 @@ try {
   assert.equal(create.status, 303);
   assert.equal((await db.prepare("SELECT count(*) AS n FROM posts").first()).n, 3);
   console.log(
-    "Access runtime checks passed: SSR, private reads, forged tokens, CSRF, image API, Qwik mutations, draft isolation and explicit publication",
+    "Access runtime checks passed: SSR, private reads, forged tokens, CSRF, image API, Qwik mutations, draft isolation, explicit publication and MCP Access authorization",
   );
 } finally {
   await mf.dispose();

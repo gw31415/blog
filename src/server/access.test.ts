@@ -1,6 +1,12 @@
 import { describe, expect, it, beforeAll, beforeEach, vi } from "vite-plus/test";
 import { generateKeyPair, SignJWT, createLocalJWKSet, exportJWK } from "jose";
-import { verifyAccess, requireManager, canManagePosts, accessIdentity } from "./access";
+import {
+  verifyAccess,
+  verifyAccessIdentity,
+  requireManager,
+  canManagePosts,
+  accessIdentity,
+} from "./access";
 import { isDevServer } from "~/dev/manager";
 vi.mock("~/dev/manager", () => ({
   DEV_MANAGER_COOKIE: "blog_dev_manager",
@@ -93,6 +99,55 @@ describe("Access identity", () => {
     expect(
       await verifyAccess(cookieRequest(`CF_Authorization=${jwt}`, "forged"), config, keys),
     ).toBeNull();
+  });
+  /** サービストークンのクレーム。sub は空文字で、email の代わりに common_name に Client ID が入る。 */
+  const serviceClaims = { sub: "", email: undefined, common_name: "client-id" };
+  it("accepts a service token by its common name", async () => {
+    const jwt = await token(serviceClaims);
+    expect(await verifyAccessIdentity(request(jwt), config, keys)).toEqual({
+      commonName: "client-id",
+    });
+    expect(
+      await verifyAccessIdentity(cookieRequest(`CF_Authorization=${jwt}`), config, keys),
+    ).toEqual({ commonName: "client-id" });
+  });
+  it("accepts a user by subject and email", async () =>
+    expect(await verifyAccessIdentity(request(await token()), config, keys)).toEqual({
+      subject: "person",
+      email: "user@example.test",
+    }));
+  it.each([
+    { sub: "", email: undefined },
+    { email: null },
+    { email: "" },
+    { sub: "" },
+    { ...serviceClaims, common_name: "" },
+    { ...serviceClaims, common_name: 12 },
+  ])("rejects claims that name neither a user nor a service token %j", async (claims) =>
+    expect(await verifyAccessIdentity(request(await token(claims)), config, keys)).toBeNull(),
+  );
+  it.each([
+    { aud: "other" },
+    { iss: "https://other.cloudflareaccess.com" },
+    { exp: 1 },
+    { nbf: 9999999999 },
+    { type: "service" },
+    { sub: undefined },
+  ])("rejects invalid service tokens %j", async (claims) =>
+    expect(
+      await verifyAccessIdentity(
+        request(await token({ ...serviceClaims, ...claims })),
+        config,
+        keys,
+      ),
+    ).toBeNull(),
+  );
+  it("keeps service tokens out of management", async () => {
+    expect(await verifyAccess(request(await token(serviceClaims)), config, keys)).toBeNull();
+    // common_name を持っても、email と sub がある利用者は従来どおり管理者になれる。
+    expect(
+      await verifyAccess(request(await token({ common_name: "client-id" })), config, keys),
+    ).toEqual({ subject: "person" });
   });
   it("rejects cross-origin mutations even after authentication", async () => {
     vi.mocked(isDevServer).mockReturnValue(true);

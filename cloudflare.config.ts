@@ -20,6 +20,12 @@ export default defineConfig({
     env: {
       ACCESS_TEAM_DOMAIN: bindings.text("https://gw31415.cloudflareaccess.com"),
       ACCESS_AUD: bindings.text("982d5073afdd4f4ba9be453e7917dabdb1499f5e6102184fa400af1c445c743c"),
+      // /mcp 用 Access アプリの Application Audience (AUD)。アプリを作成したらここに埋める。
+      // 空のままではサービストークン経路は無効で、公開読み取りと /auth/login のセッションだけが動く。
+      MCP_ACCESS_AUD: bindings.text(""),
+      // 認証済みアイデンティティ（email またはサービストークンの Client ID）へのスコープ対応付け。
+      // JSON配列 [{ "identity": "...", "scopes": ["draft-write"] }]。秘密は含まない。
+      MCP_ACCESS_SCOPES: bindings.text(""),
       DB: bindings.d1({
         name: "blog-posts",
         id: "74e71308-26ca-42d5-b319-6100b7823b4f",
