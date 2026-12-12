@@ -85,7 +85,10 @@ async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Cal
       { ACCESS_TEAM_DOMAIN, ACCESS_AUD },
       getKey,
     );
-    const identity = verified?.email ?? verified?.commonName;
+    // /auth/login のセッションは利用者（email と sub）だけを認める。common_name だけのトークンは
+    // サービストークンなので、/mcp 用アプリのトークンとしてだけ受け付ける。
+    const identity =
+      origin === "login" ? verified?.email : (verified?.email ?? verified?.commonName);
     if (identity) return { identity, origin };
   }
   return null;
@@ -109,6 +112,10 @@ export async function authorizeMcp(
   if (isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1")
     return { clientId: "access", level: scopeLevels.publish, manager: true };
   const caller = await identify(event, getKey);
+  // サービストークンを送ったのに検証済みのトークンが無いときは、期限切れや取り消しを匿名の読み取りに
+  // すり替えず認証の失敗として伝える。Access がヘッダーを取り除く構成では何もしない。
+  if (!caller && event.request.headers.has("CF-Access-Client-Id"))
+    throw new ToolError("UNAUTHORIZED", "サービストークンを確認できません");
   let level: number = scopeLevels.read;
   if (caller) {
     const granted = grants(event).filter((grant) => grant.identity === caller.identity);
