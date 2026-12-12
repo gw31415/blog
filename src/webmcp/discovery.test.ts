@@ -13,6 +13,11 @@ describe("public AI discovery", () => {
     }
     const names = webMcpDiscovery("https://example.org").tools.map((tool) => tool.name);
     const text = llmsText("https://example.org");
+    // 公開記事の一覧は匿名で案内する。
+    expect(names).toContain("list_posts");
+    expect(text).toContain("- [list_posts](https://example.org/webmcp.json)");
+    expect(webMcpSkill("https://example.org")).toContain("- list_posts: 公開記事の一覧。");
+    expect(aiCatalog("https://example.org").entries[0].capabilities).toContain("list_posts");
     for (const tool of catalog.filter((entry) => entry.scope !== "public")) {
       expect(names).not.toContain(tool.name);
       expect(text).not.toContain(`- [${tool.name}]`);

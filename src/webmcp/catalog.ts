@@ -17,6 +17,7 @@ const string = (description: string, maxLength = 500): Field => ({
 const integer: Field = { type: "integer", minimum: 0, maximum: 10000 };
 const identifier = string("記事IDまたはURL別名", 200);
 const state = string("get_editor_stateが返したstateToken。入力競合を検出する", 64);
+const savedVersion = string("get_postまたはget_draftのversion", 100);
 function tool<Name extends string>(
   name: Name,
   description: string,
@@ -54,6 +55,9 @@ export const catalog = [
       cursor: string("前の検索結果のnext", 1000),
     },
   ),
+  tool("list_posts", "公開記事の一覧。cursorで続きを取得。", "public", "server", {
+    cursor: string("前の結果のnext", 1000),
+  }),
   tool(
     "get_post",
     "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。編集中の内容はget_editor_stateを使う。",
@@ -111,6 +115,50 @@ export const catalog = [
     "server",
     { originalId: string("元画像ID", 100) },
     ["originalId"],
+  ),
+  tool(
+    "list_drafts",
+    "下書き状態の記事の一覧（未公開の記事と、公開済みで作業下書きを持つ記事）。",
+    "manager",
+    "server",
+    { cursor: string("前の結果のnext", 1000) },
+  ),
+  tool(
+    "get_draft",
+    "記事の作業下書き（無ければ保存済み内容）と下書きの有無、版を取得。本文とMarkdownも返す。",
+    "manager",
+    "server",
+    { identifier },
+    ["identifier"],
+  ),
+  tool(
+    "save_draft",
+    "記事の作業下書きを更新する（公開版は変更しない）。省略した項目は現在の内容を維持。expectedVersionはget_postまたはget_draftのversion。",
+    "manager",
+    "server",
+    {
+      identifier,
+      expectedVersion: savedVersion,
+      title: string("タイトル", 200),
+      subtitle: string("副題", 5000),
+      description: string("説明", 5000),
+      tags: { type: "array", items: string("タグ", 100) },
+      alias: string("URL別名", 200),
+      publishedAt: string("公開日 YYYY-MM-DD", 10),
+      body: { type: "object" },
+    },
+    ["identifier", "expectedVersion"],
+    false,
+  ),
+  tool(
+    "publish_saved_post",
+    "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。expectedVersionはget_postまたはget_draftのversion。",
+    "manager",
+    "server",
+    { identifier, expectedVersion: savedVersion },
+    ["identifier", "expectedVersion"],
+    false,
+    true,
   ),
   tool(
     "delete_post",
