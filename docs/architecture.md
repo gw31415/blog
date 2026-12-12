@@ -51,3 +51,5 @@ DBのformat_versionとcontent_schema_versionは1、保存入力のformatVersion�
 ツール一覧・入力スキーマの正本は [src/webmcp/catalog.ts](../src/webmcp/catalog.ts) です。ブラウザーAPIの登録・解除は `browser.ts`、未保存記事とTiptapの接続は `editor.ts`、永続操作は `src/server/webmcp.ts` が担当します。公開範囲と保存・画像・認可は通常UIと共有します。
 
 `expectedState` は人の編集との競合、`expectedVersion` は保存済み記事との競合を検出します。作成のrequestIdは実行中だけ保持するため、終了後の再送は新規作成です。未対応ブラウザーでは登録せず、通常のUIを使います。操作・公開範囲を変える場合は [WebMCPスキル](../.agents/skills/blog-webmcp/SKILL.md) に従います。
+
+標準MCPのエンドポイントは `/mcp` です。`src/server/mcp.ts` がJSON-RPC 2.0の単一オブジェクトを処理し、ツール一覧はcatalogのうちサーバーで実行できるものから生成、実行は `src/server/webmcp.ts` の `executeServerTool` に委譲します。呼び出し元の認可は `src/server/mcp-auth.ts` が担い、Accessのセッションは全スコープを、それ以外は環境変数 `MCP_CLIENTS` のトークンとスコープを確認します。設定方法は [認証・デプロイ](deployment.md) にあります。

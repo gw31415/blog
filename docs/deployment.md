@@ -14,6 +14,7 @@
 | R2               | `blog-images`、binding `IMAGES`     |
 | 定期処理         | 毎時17分、未参照AVIF/SVGの回収      |
 | Access設定       | `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` |
+| MCPクライアント  | `MCP_CLIENTS`（省略可）             |
 
 workers.devとpreview URLは無効です。R2の画像はWorker経由で配信し、r2.dev公開やR2カスタムドメインを前提にしません。Qwikのアダプターとエントリーファイル名に `cloudflare-pages` が残っていますが、公開先はWorkersです。
 
@@ -32,6 +33,20 @@ devには別の管理者目線切替があります。[開発・検証](developm
 公開パスではAccessポリシーの再評価ではなく、WorkerによるJWT検証を行います。独自のユーザー・セッションDBや即時失効照会はなく、期限切れ後は `/auth/login` で再認証します。セッション期間はこの動作に合わせて設定します。
 
 SSRとloader/action応答は `private, no-store`。管理者の一覧をIndexedDB/sessionStorageに保存しません。署名付き認可のローカル検証は [開発・検証](development.md) にあります。
+
+## 標準MCPエンドポイント
+
+`/mcp` は標準MCP（Streamable HTTP）のステートレスなエンドポイントです。JSON-RPC 2.0の単一オブジェクトをPOSTで受け付け、通知には202で応答し、サーバー開始のストリームは持ちません。ツール一覧・入力スキーマは `src/webmcp/catalog.ts` のサーバー実行ツールから生成し、実行はブラウザーのWebMCPと同じ保存・公開の処理を使います。
+
+公開記事の検索・取得は認証不要です。下書きの読み取り・保存、公開・削除には、Cloudflare Accessのセッション（全スコープ）か、`MCP_CLIENTS` に登録したトークンが必要です。トークンは `Authorization: Bearer` で送ります。
+
+```json
+[{ "id": "editor", "token": "推測困難な文字列", "scopes": ["draft-write"] }]
+```
+
+スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。`publish` は `publish_saved_post` と `delete_post` に必要です。未設定や解析できないJSONでは公開ツールだけが使え、形式が不正な要素と未知のスコープは無視します。設定は要求ごとに読むため、呼び出し元の追加・失効はコードの変更なしで反映されます。
+
+Originヘッダーがある要求は同一生成元だけを受け付けます。ブラウザー外のMCPクライアントはOriginを送らず、`Content-Type: application/json` でトークンを添えて送ります。`Content-Type` がフォーム系または無い要求は、ルートの前のCSRF検査が拒否します。平文のトークンを含むため、`MCP_CLIENTS` はWorkerのシークレットとして登録し、リポジトリには置きません。認証のない呼び出しには401、スコープが足りない呼び出しには403を返します。
 
 ## マイグレーションと公開
 
