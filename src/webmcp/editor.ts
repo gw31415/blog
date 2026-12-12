@@ -1,4 +1,4 @@
-import { readArticleMetadata } from "../components/editor/article-metadata";
+import { readArticleMetadata, writeArticleMetadata } from "../components/editor/article-metadata";
 import type { SaveIntent } from "../server/posts";
 import type { JSONContent } from "@tiptap/core";
 import type { EditorController } from "../components/editor/editor-controller";
@@ -44,19 +44,14 @@ export function registerEditorTools(binding: EditorBinding) {
       body: binding.controller()?.getJSON() ?? binding.initialBody,
     };
   };
-  let saved = JSON.stringify(read());
-  const dirty = () => {
-    const working = binding.controller()?.getWorkingState();
-    return (
-      !!working?.pending ||
-      !!working?.uploading ||
-      (binding.dirty ? binding.dirty() : JSON.stringify(read()) !== saved)
-    );
-  };
+  // 自動保存が dirty を持つときは、全文の書き出しを比較用に保持しない。
+  let saved = binding.dirty ? "" : JSON.stringify(read());
+  const dirty = () =>
+    !!binding.controller()?.isBusy() ||
+    (binding.dirty ? binding.dirty() : JSON.stringify(read()) !== saved);
   const disconnect = setEditorBridge({ dirty, editing: () => ui.mode !== "view" });
   const ensureIdle = () => {
-    const working = binding.controller()?.getWorkingState();
-    if (ui.mode === "loading" || ui.saving || working?.pending || working?.uploading)
+    if (ui.mode === "loading" || ui.saving || binding.controller()?.isBusy())
       throw new ToolError("BUSY", "未確定入力や画像アップロードを完了してから実行してください");
   };
   const snapshot = () => ({
@@ -97,22 +92,7 @@ export function registerEditorTools(binding: EditorBinding) {
   };
   const applyMetadata = (data: ReturnType<typeof read>) => {
     Object.assign(ui, data);
-    for (const key of ["title", "subtitle", "description"] as const) {
-      const element = document.querySelector<HTMLElement>(`[data-article-field="${key}"]`);
-      if (element && element.textContent !== data[key]) element.textContent = data[key];
-      if (key === "subtitle") element?.toggleAttribute("data-empty", !data[key].trim());
-    }
-    const tags = document.querySelector('[data-article-field="tags"]');
-    if (tags)
-      tags.replaceChildren(
-        ...data.tags.map((tag) => {
-          const chip = document.createElement("span");
-          chip.className = "meta-tag";
-          chip.contentEditable = "false";
-          chip.textContent = tag;
-          return chip;
-        }),
-      );
+    writeArticleMetadata(data);
   };
   const unregister = registerTools(
     catalog.filter((tool) => tool.scope === "editor"),
@@ -234,7 +214,7 @@ export function registerEditorTools(binding: EditorBinding) {
       );
       if (ui.error)
         throw new ToolError(ui.error.startsWith("CONFLICT:") ? "CONFLICT" : "FAILED", ui.error);
-      saved = JSON.stringify(read());
+      if (!binding.dirty) saved = JSON.stringify(read());
       return {
         saved: true,
         status: ui.status,
@@ -245,7 +225,7 @@ export function registerEditorTools(binding: EditorBinding) {
   );
   // Normal UI saves also establish a new clean baseline.
   const onSaved = () => {
-    saved = JSON.stringify(read());
+    if (!binding.dirty) saved = JSON.stringify(read());
   };
   document.addEventListener("blog:article-saved", onSaved);
   return () => {

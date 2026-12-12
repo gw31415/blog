@@ -289,6 +289,13 @@ export async function mountArticleEditor(
       const result = runCommand(editor, command);
       return result;
     },
+    isBusy() {
+      // 自動保存の判定用。getWorkingState と違い文書全体を書き出さない。
+      return (palette?.isUploading() ?? false) || palette?.getState() != null;
+    },
+    isComposing() {
+      return editor.view.composing;
+    },
     getWorkingState() {
       return {
         document: editor.getJSON(),

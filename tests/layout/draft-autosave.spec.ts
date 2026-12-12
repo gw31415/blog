@@ -1,4 +1,20 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+// 自動保存は入力の約2秒後、送信どうしは約10秒空ける。保存を待つ確認はその間隔より長く待つ。
+const SAVE_WAIT = { timeout: 25_000 };
+
+/**
+ * 本文を利用者と同じ操作（クリック、全選択、入力）で置き換え、エディターの内容まで確かめる。
+ * locator.fill は編集領域全体をDOMの範囲で選んで insertText する。9f11b49 で prosemirror-view が
+ * 1.42 から 1.44 に上がってから、既存の本文をこの方法で置き換えた後の公開本文が空になっていた。
+ */
+async function replaceBody(page: Page, text: string) {
+  const body = page.locator("article .ProseMirror");
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(text);
+  await expect(body).toHaveText(text);
+}
 
 for (const width of [1280, 390]) {
   test(`autosaves drafts and only explicitly updates public content at ${width}px`, async ({
@@ -28,23 +44,27 @@ for (const width of [1280, 390]) {
       const title = page.locator('[data-article-field="title"]');
       await expect(title).toHaveAttribute("contenteditable", "true");
       await title.fill(`live-${id}`);
-      await page.locator("article .ProseMirror").fill("public body");
+      await replaceBody(page, "public body");
       await expect
-        .poll(async () => (await call("get_post", { identifier: id })).title)
+        .poll(async () => (await call("get_post", { identifier: id })).title, SAVE_WAIT)
         .toBe(`live-${id}`);
       await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
       expect((await publicPage.goto(`/blog/${id}`))?.status()).toBe(404);
       await page.locator(".article-topbar [data-publish-post]").click();
       await expect
-        .poll(async () => (await call("get_post", { identifier: id })).status)
+        .poll(async () => (await call("get_post", { identifier: id })).status, SAVE_WAIT)
         .toBe("published");
       await publicPage.goto(`/blog/${id}`);
       await expect(publicPage.locator("h1")).toHaveText(`live-${id}`);
       await title.fill(`secret-${id}`);
-      await page.locator("article .ProseMirror").fill("private working body");
+      await replaceBody(page, "private working body");
+      // 題名だけでなく本文も作業下書きに届いたことを確かめる（公開時に送る本文の元になる）。
       await expect
-        .poll(async () => (await call("get_post", { identifier: id })).title)
-        .toBe(`secret-${id}`);
+        .poll(async () => {
+          const post = await call("get_post", { identifier: id });
+          return [post.title, JSON.stringify(post.body).includes("private working body")];
+        }, SAVE_WAIT)
+        .toEqual([`secret-${id}`, true]);
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");
       await publicPage.reload();
       await expect(publicPage.locator("h1")).toHaveText(`live-${id}`);
@@ -63,12 +83,16 @@ for (const width of [1280, 390]) {
       await page.reload();
       await expect(page.locator(".article-header-edit")).toHaveText("編集");
       await expect(page.locator("h1")).toHaveText(`secret-${id}`);
+      // 閲覧状態からの「更新」はこの作業下書きを公開する。
+      await expect(page.locator("article")).toContainText("private working body");
       await expect(page.locator(".article-topbar [data-publish-post]")).toHaveText("更新");
       await publicPage.reload();
       await expect(publicPage.locator("h1")).toHaveText(`live-${id}`);
       await page.locator(".article-topbar [data-publish-post]").click();
       await expect(page.locator(".editor-error")).toHaveCount(0);
-      await expect.poll(async () => (await call("get_post", { identifier: id })).has_draft).toBe(0);
+      await expect
+        .poll(async () => (await call("get_post", { identifier: id })).has_draft, SAVE_WAIT)
+        .toBe(0);
       await expect(page.locator(".article-topbar [data-publish-post]")).toHaveCount(0);
       await expect(page.locator(".article-header-edit")).toBeEnabled();
       await publicPage.reload();
@@ -126,12 +150,12 @@ test("keeps failed saves in place and retries; stale tab cannot overwrite", asyn
       "true",
     );
     await page.locator('[data-article-field="title"]').fill("retained offline");
-    await expect(page.locator(".editor-error")).toContainText("test offline");
+    await expect(page.locator(".editor-error")).toContainText("test offline", SAVE_WAIT);
     await expect(page.locator('[data-article-field="title"]')).toHaveText("retained offline");
     await page.unroute(`**/api/posts/${id}`);
     await page.locator(".article-topbar").getByRole("button", { name: "再試行" }).click();
     await expect
-      .poll(async () => (await call("get_post", { identifier: id })).title)
+      .poll(async () => (await call("get_post", { identifier: id })).title, SAVE_WAIT)
       .toBe("retained offline");
     const other = await context.newPage();
     await other.goto(`/blog/${id}?edit=1`);
@@ -142,10 +166,10 @@ test("keeps failed saves in place and retries; stale tab cannot overwrite", asyn
     );
     await other.locator('[data-article-field="title"]').fill("other tab winner");
     await expect
-      .poll(async () => (await call("get_post", { identifier: id })).title)
+      .poll(async () => (await call("get_post", { identifier: id })).title, SAVE_WAIT)
       .toBe("other tab winner");
     await page.locator('[data-article-field="title"]').fill("stale retained input");
-    await expect(page.locator(".editor-error")).toContainText("CONFLICT");
+    await expect(page.locator(".editor-error")).toContainText("CONFLICT", SAVE_WAIT);
     expect((await call("get_post", { identifier: id })).title).toBe("other tab winner");
     await expect(page.locator('[data-article-field="title"]')).toHaveText("stale retained input");
     await other.close();
@@ -160,6 +184,7 @@ test("captures metadata immediately before publish and Done while input handlers
   browser,
   baseURL,
 }) => {
+  test.setTimeout(60000);
   await page.context().addCookies([{ name: "blog_dev_manager", value: "1", url: baseURL! }]);
   const call = async (name: string, input: object) =>
     (
@@ -188,7 +213,7 @@ test("captures metadata immediately before publish and Done while input handlers
     await title.fill("immediate publication");
     await page.locator(".article-topbar [data-publish-post]").click();
     await expect
-      .poll(async () => (await call("get_post", { identifier: id })).status)
+      .poll(async () => (await call("get_post", { identifier: id })).status, SAVE_WAIT)
       .toBe("published");
     expect((await call("get_post", { identifier: id })).title).toBe("immediate publication");
     await expect.poll(publicTitle).toBe("immediate publication");

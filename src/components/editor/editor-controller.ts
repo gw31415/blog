@@ -23,6 +23,10 @@ export interface EditorHandle {
   setEditable(editable: boolean): void;
   run(command: EditorCommand): boolean;
   getWorkingState?(): Record<string, unknown>;
+  /** 未確定のフォームか画像処理がある。 */
+  isBusy?(): boolean;
+  /** IMEの変換中。 */
+  isComposing?(): boolean;
   replaceDocument?(content: JSONContent): boolean;
   getJSON(): JSONContent;
   getMarkdown(): string;
@@ -56,6 +60,8 @@ export interface EditorController<Element extends Pick<HTMLElement, "innerHTML">
   ): Promise<EditorHandle>;
   enterView(): void;
   getWorkingState(): Record<string, unknown> | undefined;
+  isBusy(): boolean;
+  isComposing(): boolean;
   replaceDocument(content: JSONContent): boolean;
   getJSON(): JSONContent | undefined;
   getMarkdown(): string | undefined;
@@ -108,6 +114,15 @@ export function createEditorController<
 
     getWorkingState() {
       return handle?.getWorkingState?.();
+    },
+    isBusy() {
+      if (!handle) return false;
+      if (handle.isBusy) return handle.isBusy();
+      const working = handle.getWorkingState?.();
+      return !!working?.pending || !!working?.uploading;
+    },
+    isComposing() {
+      return handle?.isComposing?.() ?? false;
     },
     replaceDocument(content) {
       return handle?.replaceDocument?.(content) ?? false;

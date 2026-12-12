@@ -210,7 +210,10 @@ for (const width of [1280, 390]) {
       );
       await page.locator('[data-article-field="title"]').fill("実際の変更");
       await expect.poll(async () => (await editorState(page)).dirty).toBe(true);
-      await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("保存失敗");
+      // 自動保存は入力の約2秒後に送る。
+      await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("保存失敗", {
+        timeout: 15_000,
+      });
       await page.unroute(`**/api/posts/${id}`);
       await page.locator(".article-topbar").getByRole("button", { name: "再試行" }).click();
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");

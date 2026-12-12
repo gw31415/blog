@@ -8,7 +8,12 @@ import {
 } from "@qwik.dev/router";
 
 import { ArticleShell } from "~/components/templates/article-shell";
-import { isRecord } from "~/content/record";
+import type { SaveRequest } from "~/components/editor/draft-autosave";
+import {
+  acceptedRenderKeys,
+  rememberRenderKeys,
+  sendDraftSave,
+} from "~/components/editor/save-request";
 import { CONTENT_SCHEMA_VERSION } from "~/content/document";
 import { canManagePosts } from "~/server/access";
 import { canonicalPath } from "~/content/post-url";
@@ -118,54 +123,47 @@ export default component$(() => {
       canonicalAlias={post.canonical_alias}
       canEdit={data.value.canManage}
       autoEditFromQuery
-      onSave$={$(async (draft, intent, keepalive = false) => {
+      onSave$={$(async ({ draft, intent, keepalive, saveId, recoverSaveIds }: SaveRequest) => {
         let renderArtifacts: unknown[] = [];
+        let renderKeys: string[] = [];
+        // ページを隠すときは描画を待たない。生成物のない参照は診断付きで保存し、次の保存で送る。
         if (!keepalive) {
           const { prepareMediaArtifacts } = await import("~/components/editor/prepare-media");
           if (intent === "publish") {
             const { validateMermaidDocument } =
               await import("~/components/editor/mermaid-renderer");
             await validateMermaidDocument(draft.body);
-            renderArtifacts = await prepareMediaArtifacts(draft.body);
+            // 公開は受理済みの記録に頼らず、既存表示以外の生成物をすべて送る。
+            ({ artifacts: renderArtifacts, keys: renderKeys } = await prepareMediaArtifacts(
+              draft.body,
+            ));
           } else {
             // Invalid in-progress diagrams must not prevent the text draft from being saved.
-            renderArtifacts = await prepareMediaArtifacts(draft.body).catch(() => []);
+            const prepared = await prepareMediaArtifacts(draft.body, {
+              accepted: acceptedRenderKeys,
+            }).catch(() => undefined);
+            renderArtifacts = prepared?.artifacts ?? [];
+            renderKeys = prepared?.keys ?? [];
           }
         }
-        const response = await fetch(`/api/posts/${post.id}`, {
-          method: "POST",
-          credentials: "same-origin",
-          keepalive,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const result = await sendDraftSave(
+          `/api/posts/${post.id}`,
+          {
             ...draft,
             intent,
             expectedVersion: version.value,
+            saveId,
+            recoverSaveIds,
             renderArtifacts,
             formatVersion: 2,
             bodyFormat: "tiptap-json",
             contentSchemaVersion: CONTENT_SCHEMA_VERSION,
-          }),
-        });
-        const result = await response.json();
-        if (!isRecord(result)) throw new Error("保存結果を確認できませんでした。");
-        if (!response.ok)
-          throw new Error(
-            typeof result.message === "string" ? result.message : "保存できませんでした。",
-          );
-        if (
-          typeof result.version !== "string" ||
-          (result.status !== "draft" && result.status !== "published") ||
-          typeof result.hasDraft !== "boolean"
-        )
-          throw new Error("保存結果を確認できませんでした。");
+          },
+          keepalive,
+        );
         version.value = result.version;
-        return {
-          version: result.version,
-          status: result.status,
-          hasDraft: result.hasDraft,
-          publishedAt: typeof result.publishedAt === "string" ? result.publishedAt : null,
-        };
+        if (!keepalive) rememberRenderKeys(renderKeys, result.renderKeys);
+        return result;
       })}
     />
   );

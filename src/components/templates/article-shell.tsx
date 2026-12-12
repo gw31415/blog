@@ -1,15 +1,23 @@
-import { readArticleMetadata } from "../editor/article-metadata";
+import { readArticleMetadata, writeArticleMetadata } from "../editor/article-metadata";
 import { useNavigate } from "@qwik.dev/router";
 import { observeArticleImages } from "../editor/article-image";
 import { observeArticleAnnotations } from "../editor/article-annotations";
 import { ArticleEditControls } from "~/components/molecules/article-edit-controls";
 import {
   createDraftAutosaver,
+  sameDraft,
   type DraftAutosaver,
   type DraftSnapshot,
+  type SaveRequest,
   type SaveResult,
   type AutosaveState,
 } from "../editor/draft-autosave";
+import {
+  clearDraftBackup,
+  readDraftBackup,
+  writeDraftBackup,
+  type DraftBackup,
+} from "../editor/draft-backup";
 import type { SaveIntent } from "~/server/posts";
 import { StickyHeader } from "~/components/molecules/sticky-header";
 import { BlogTopbar } from "~/components/molecules/topbar";
@@ -87,6 +95,14 @@ interface EditorUiState {
   tags: string[];
   status: "draft" | "published";
   alias: string;
+  /** 端末に、サーバーの内容と異なる未保存の写しがある。 */
+  restorable: boolean;
+}
+
+/** 端末の写しの復元・破棄。編集ランタイムの外で動く。 */
+interface BackupActions {
+  restore(): Promise<void>;
+  discard(): void;
 }
 
 interface ArticleShellProps {
@@ -101,9 +117,7 @@ interface ArticleShellProps {
   hasDraft?: boolean;
   autoEditFromQuery?: boolean;
   canEdit?: boolean;
-  onSave$?: QRL<
-    (draft: DraftSnapshot, intent: SaveIntent, keepalive?: boolean) => Promise<SaveResult>
-  >;
+  onSave$?: QRL<(request: SaveRequest) => Promise<SaveResult>>;
 }
 
 // Mount editor effects only for managers, so readers do not resume editor state
@@ -115,6 +129,7 @@ const ArticleEditorLifecycle = component$(
     formattingToolbar: Signal<HTMLElement | undefined>;
     editorMount: Signal<HTMLElement | undefined>;
     autosaver: Signal<NoSerialize<DraftAutosaver> | undefined>;
+    backupActions: Signal<NoSerialize<BackupActions> | undefined>;
     postId?: string;
     version?: string;
     initialContent: JSONContent;
@@ -207,6 +222,7 @@ const ArticleEditorLifecycle = component$(
     useVisibleTask$(
       ({ cleanup }) => {
         if (!props.onSave$) return;
+        const postId = props.postId;
         // Retain this article root: a queued unload save must not read the next route.
         const metadataRoot =
           (editorMount.value ?? document.querySelector("[data-editor-mount]"))?.closest(
@@ -219,18 +235,23 @@ const ArticleEditorLifecycle = component$(
           editingState: null,
           alias: ui.alias.trim(),
         });
+        // IMEの変換中は送らない。compositionend が届かない場合に備え、更新の途絶えた変換は終わったとみなす。
+        let composingSince = 0;
+        const composing = () =>
+          !!controller.value?.isComposing() ||
+          (composingSince > 0 && Date.now() - composingSince < 15_000);
         const saver = createDraftAutosaver({
           initial: read(),
           read,
-          blocked: () =>
-            !!controller.value?.getWorkingState()?.pending ||
-            !!controller.value?.getWorkingState()?.uploading,
-          save: (draft, intent, keepalive) => props.onSave$!(draft, intent, keepalive),
+          busy: () => !!controller.value?.isBusy(),
+          composing,
+          online: () => navigator.onLine,
+          save: (request) => props.onSave$!(request),
           state: (state, message) => {
             ui.saveState = state;
             ui.saving = state === "saving";
             ui.error = message ?? "";
-            if (state === "error") ui.publishing = false;
+            if (state === "error" || state === "auth") ui.publishing = false;
           },
           saved: (result, intent) => {
             if (intent !== "save") ui.publishing = false;
@@ -240,50 +261,120 @@ const ArticleEditorLifecycle = component$(
             ui.hasDraft = result.hasDraft;
             document.dispatchEvent(new Event("blog:article-saved"));
           },
+          backup: postId
+            ? (draft) => {
+                // 復元を選ぶまでは以前の写しを上書きも削除もしない。
+                if (ui.restorable) return;
+                if (draft) writeDraftBackup(postId, props.version ?? "", draft);
+                else clearDraftBackup(postId);
+              }
+            : undefined,
         });
         props.autosaver.value = noSerialize(saver);
+
+        let candidate: DraftBackup | null = postId ? readDraftBackup(postId) : null;
+        if (candidate && postId) {
+          // 応答を失ったkeepalive等で、写しと同じ内容がすでに保存されていれば候補にしない。
+          if (sameDraft(candidate.draft, read())) {
+            clearDraftBackup(postId);
+            candidate = null;
+          } else ui.restorable = true;
+        }
+        props.backupActions.value = noSerialize({
+          async restore() {
+            const backup = candidate;
+            if (!backup || !postId) return;
+            if (ui.mode !== "edit") await props.enterEdit$();
+            if (ui.mode !== "edit") return;
+            let replaced = false;
+            try {
+              replaced = !!controller.value?.replaceDocument(backup.draft.body);
+            } catch {
+              replaced = false;
+            }
+            if (!replaced) {
+              ui.error = "端末の写しの本文を復元できませんでした。写しは残しています。";
+              return;
+            }
+            writeArticleMetadata(backup.draft, metadataRoot);
+            Object.assign(ui, {
+              title: backup.draft.title,
+              subtitle: backup.draft.subtitle,
+              description: backup.draft.description,
+              tags: backup.draft.tags,
+              alias: backup.draft.alias ?? ui.alias,
+              publishedAt: backup.draft.publishedAt || ui.publishedAt,
+            });
+            candidate = null;
+            ui.restorable = false;
+            saver.touch();
+          },
+          discard() {
+            if (postId) clearDraftBackup(postId);
+            candidate = null;
+            ui.restorable = false;
+          },
+        });
+
         const beforeUnload = (event: BeforeUnloadEvent) => {
-          if (
-            saver.dirty() ||
-            controller.value?.getWorkingState()?.pending ||
-            controller.value?.getWorkingState()?.uploading
-          ) {
+          if (saver.dirty() || controller.value?.isBusy()) {
             event.preventDefault();
             event.returnValue = "";
           }
         };
-        const leaving = () => {
-          if (saver.dirty()) void saver.flush("save", true).catch(() => {});
-        };
+        const leaving = () => saver.leave();
         const hidden = () => {
           if (document.visibilityState === "hidden") leaving();
         };
-        const online = () => {
-          void saver.flush().catch(() => {});
+        const online = () => saver.resume(true);
+        const compositionStart = () => {
+          composingSince = Date.now();
+        };
+        const compositionEnd = () => {
+          composingSince = 0;
+          saver.resume();
+        };
+        // ヘッダーのブラウザー所有の欄は、Qwikの入力ハンドラーを待たずに変更として数える。
+        const input = (event: Event) => {
+          if (
+            ui.mode === "edit" &&
+            event.target instanceof Element &&
+            event.target.closest("[data-article-field]")
+          )
+            saver.touch();
         };
         window.addEventListener("beforeunload", beforeUnload);
         window.addEventListener("pagehide", leaving);
         window.addEventListener("online", online);
         document.addEventListener("visibilitychange", hidden);
+        document.addEventListener("compositionstart", compositionStart, true);
+        document.addEventListener("compositionupdate", compositionStart, true);
+        document.addEventListener("compositionend", compositionEnd, true);
+        metadataRoot?.addEventListener("input", input, true);
         cleanup(() => {
-          void saver
-            .flush("save", true)
-            .catch(() => {})
-            .finally(() => saver.dispose());
+          saver.leave();
+          saver.dispose();
           props.autosaver.value = undefined;
+          props.backupActions.value = undefined;
           window.removeEventListener("beforeunload", beforeUnload);
           window.removeEventListener("pagehide", leaving);
           window.removeEventListener("online", online);
           document.removeEventListener("visibilitychange", hidden);
+          document.removeEventListener("compositionstart", compositionStart, true);
+          document.removeEventListener("compositionupdate", compositionStart, true);
+          document.removeEventListener("compositionend", compositionEnd, true);
+          metadataRoot?.removeEventListener("input", input, true);
         });
       },
       { strategy: "document-ready" },
     );
 
+    // Metadata edits made through Qwik state (date, tags, WebMCP, restore) join the same schedule.
+    const metadataSnapshot = useSignal<string>();
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(
       ({ track }) => {
-        track(() =>
+        const current = track(() =>
           JSON.stringify([
             ui.title,
             ui.subtitle,
@@ -293,7 +384,10 @@ const ArticleEditorLifecycle = component$(
             ui.alias,
           ]),
         );
-        if (ui.mode === "edit") props.autosaver.value?.schedule();
+        const previous = metadataSnapshot.value;
+        metadataSnapshot.value = current;
+        if (previous !== undefined && previous !== current && ui.mode === "edit")
+          props.autosaver.value?.touch();
       },
       { strategy: "document-ready" },
     );
@@ -389,6 +483,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const formattingToolbar = useSignal<HTMLElement>();
   const controller = useSignal<NoSerialize<EditorController>>();
   const autosaver = useSignal<NoSerialize<DraftAutosaver>>();
+  const backupActions = useSignal<NoSerialize<BackupActions>>();
   const ui = useStore<EditorUiState>({
     mode: "view",
     editorReady: false,
@@ -404,6 +499,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     tags: article.tags,
     status: props.publicationStatus ?? "published",
     alias: props.canonicalAlias ?? "",
+    restorable: false,
   });
   const presentation = createArticlePresentation(ui);
 
@@ -429,8 +525,8 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           content: props.initialContent ?? EMPTY_DOCUMENT,
           postId: props.postId,
           workingState: props.article.editingState,
-          // The document stays in the editor; autosave reads it when its timer fires.
-          onUpdate: () => autosaver.value?.schedule(),
+          // The document stays in the editor; autosave only counts the edit and reads it when sending.
+          onUpdate: () => autosaver.value?.touch(),
           onMathEdit: () => {},
         });
         ui.editorReady = true;
@@ -473,6 +569,8 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       ui.publishing = false;
     }
   });
+  const restoreBackup$ = $(() => backupActions.value?.restore());
+  const discardBackup$ = $(() => backupActions.value?.discard());
   const enterView$ = $(async () => {
     if (!canSwitchToView(ui.mode) || ui.publishing) return;
     await saveDraft$();
@@ -495,6 +593,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           formattingToolbar={formattingToolbar}
           editorMount={editorMount}
           autosaver={autosaver}
+          backupActions={backupActions}
           postId={props.postId}
           version={props.version}
           initialContent={props.initialContent ?? EMPTY_DOCUMENT}
@@ -506,7 +605,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         />
       )}
       <VirtualKeyboardViewport internalScroll={ui.mode === "edit"}>
-        <StickyHeader q:slot="top" class="article-sticky-header" title={ui.title || "無題"}>
+        <StickyHeader
+          q:slot="top"
+          class="article-sticky-header"
+          title={ui.title || "無題"}
+          prefetch={ui.mode === "view"}
+        >
           {props.canEdit !== false && (
             <ArticleEditControls
               placement="sticky"
@@ -516,8 +620,11 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               published={ui.status === "published"}
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
+              restorable={ui.restorable}
               onPublish$={publish$}
               onRetry$={$(() => saveDraft$())}
+              onRestore$={restoreBackup$}
+              onDiscard$={discardBackup$}
               onEditIntent$={preloadEditor$}
               onEditRequest$={enterEdit$}
               onDoneRequest$={enterView$}
@@ -530,6 +637,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             title={ui.title || "無題"}
             showTitle={false}
             variant="inline"
+            prefetch={ui.mode === "view"}
           >
             {props.canEdit !== false && (
               <ArticleEditControls
@@ -540,8 +648,11 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 published={ui.status === "published"}
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
+                restorable={ui.restorable}
                 onPublish$={publish$}
                 onRetry$={$(() => saveDraft$())}
+                onRestore$={restoreBackup$}
+                onDiscard$={discardBackup$}
                 onEditIntent$={preloadEditor$}
                 onEditRequest$={enterEdit$}
                 onDoneRequest$={enterView$}

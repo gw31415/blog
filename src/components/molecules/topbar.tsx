@@ -7,6 +7,8 @@ export const BlogTopbar = component$<{
   showTitle?: boolean;
   variant?: "bar" | "inline";
   class?: string;
+  /** 編集中は false にして、ポインターの接近によるデータの先読みを止める。 */
+  prefetch?: boolean;
 }>((props) => (
   <div
     css={blogTopbarStyles}
@@ -16,7 +18,7 @@ export const BlogTopbar = component$<{
     <nav class="site-breadcrumbs" aria-label="パンくずリスト">
       <ol>
         <li class="site-breadcrumb-home">
-          <SiteLink current={!props.title} />
+          <SiteLink current={!props.title} prefetch={props.prefetch} />
         </li>
         {props.title && props.showTitle !== false && (
           <li class="site-breadcrumb-current">

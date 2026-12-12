@@ -5,13 +5,22 @@ import { validateLatex } from "./mathjax-renderer";
 import { mathArtifactFromHTML } from "../../content/media-artifact";
 type Artifact = RenderEntry & { svg?: string; mathml?: string };
 const prepared = new Map<string, Artifact>();
-export async function prepareMediaArtifacts(body: JSONContent) {
+/**
+ * 本文の数式・Mermaidのうち、サーバーにまだ無い描画生成物を用意する。サーバーは本文の
+ * 描画キーから保存済みの生成物を自ら引くため、受理済み（accepted）や既存表示のものは送らない。
+ * keys は本文の描画キーすべて。応答の受理済みキーと突き合わせる。
+ */
+export async function prepareMediaArtifacts(
+  body: JSONContent,
+  options: { accepted?: ReadonlySet<string> } = {},
+) {
   const entries = await renderEntries(body);
   const result: Artifact[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
     if (seen.has(entry.key)) continue;
     seen.add(entry.key);
+    if (options.accepted?.has(entry.key)) continue;
     const existing =
       entry.kind === "mermaid"
         ? [...document.querySelectorAll<HTMLElement>(".mermaid-diagram")].find(
@@ -22,10 +31,7 @@ export async function prepareMediaArtifacts(body: JSONContent) {
               e.dataset.latex === entry.source &&
               e.dataset.type === (entry.kind === "inlineMath" ? "inline-math" : "block-math"),
           );
-    if (existing?.querySelector('img[data-variant-id]:not([data-variant-id=""])')) {
-      result.push(entry);
-      continue;
-    }
+    if (existing?.querySelector('img[data-variant-id]:not([data-variant-id=""])')) continue;
     let artifact = prepared.get(entry.key);
     if (!artifact) {
       if (entry.kind === "mermaid") {
@@ -51,5 +57,5 @@ export async function prepareMediaArtifacts(body: JSONContent) {
     }
     if (artifact) result.push(artifact);
   }
-  return result;
+  return { artifacts: result, keys: [...seen] };
 }

@@ -12,14 +12,41 @@ export const ArticleEditControls = component$(
     published: boolean;
     hasDraft: boolean;
     saveState: AutosaveState;
+    /** 端末に未保存の写しがあり、復元か破棄を選べる。 */
+    restorable?: boolean;
     onEditIntent$: QRL<() => void>;
     onEditRequest$: QRL<() => void>;
     onDoneRequest$: QRL<() => void>;
     onPublish$: QRL<() => void>;
     onRetry$: QRL<() => void>;
+    onRestore$?: QRL<() => void>;
+    onDiscard$?: QRL<() => void>;
   }) => {
     return (
       <div css={styles} class="article-edit-controls">
+        {props.restorable && (
+          <>
+            <span data-backup-status>未保存の写し</span>
+            <button
+              type="button"
+              class="article-draft-action"
+              data-restore-backup
+              title="この端末に残っている未保存の編集を復元する"
+              onClick$={props.onRestore$}
+            >
+              復元
+            </button>
+            <button
+              type="button"
+              class="article-draft-action"
+              data-discard-backup
+              title="この端末に残っている未保存の編集を破棄する"
+              onClick$={props.onDiscard$}
+            >
+              破棄
+            </button>
+          </>
+        )}
         {(props.editable || props.hasDraft || props.publishing) && (
           <>
             <span role="status" aria-live="polite" data-save-status>
@@ -31,9 +58,17 @@ export const ArticleEditControls = component$(
                     ? "入力確定待ち"
                     : props.saveState === "error"
                       ? "保存失敗"
-                      : "下書き保存済み"}
+                      : props.saveState === "auth"
+                        ? "要ログイン"
+                        : "下書き保存済み"}
             </span>
-            {props.saveState === "error" && (
+            {props.saveState === "auth" && (
+              // 入力を残したまま別のタブでログインし、戻って再試行する。
+              <a class="article-draft-action" href="/auth/login" target="_blank" rel="noopener">
+                ログイン
+              </a>
+            )}
+            {(props.saveState === "error" || props.saveState === "auth") && (
               <button type="button" class="article-draft-action" onClick$={props.onRetry$}>
                 再試行
               </button>
@@ -77,6 +112,7 @@ const styles = css`
     font: inherit;
     cursor: pointer;
     padding: 0.2em;
+    text-decoration: none;
   }
   & > .article-draft-action:disabled {
     opacity: 0.58;
