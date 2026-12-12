@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-const bundle = resolve(".cloudflare/output/v0/workers/default/bundle");
+const bundle = resolve(".cloudflare/output/v1/workers/default/bundle");
 const issuer = "https://runtime-test.cloudflareaccess.com",
   audience = "runtime-test-aud";
 const { privateKey, publicKey } = await generateKeyPair("RS256");

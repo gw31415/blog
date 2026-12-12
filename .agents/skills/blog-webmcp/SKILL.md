@@ -40,4 +40,4 @@ pnpm dev --host 127.0.0.1 --port 4187 --strictPort
 BLOG_TEST_URL=http://127.0.0.1:4187 pnpm exec playwright test tests/layout/webmcp.spec.ts
 ```
 
-本番ビルドの確認は `pnpm run build` 後に `pnpm preview:built --host 127.0.0.1 --port 4188 --strictPort` を起動し、`BLOG_PREVIEW_URL=http://127.0.0.1:4188 pnpm run check:editor-chunk` を使う。署名付き認可検証は `pnpm run build` の `.cloudflare/output/v0/` 成果物に対して `node tests/security/access-runtime.mjs` を実行する。dry-runと本番deployは区別する。
+本番ビルドの確認は `pnpm run build` 後に `pnpm preview:built --host 127.0.0.1 --port 4188 --strictPort` を起動し、`BLOG_PREVIEW_URL=http://127.0.0.1:4188 pnpm run check:editor-chunk` を使う。署名付き認可検証は `pnpm run build` の `.cloudflare/output/v1/` 成果物に対して `node tests/security/access-runtime.mjs` を実行する。dry-runと本番deployは区別する。

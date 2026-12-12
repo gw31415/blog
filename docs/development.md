@@ -59,7 +59,7 @@ pnpm db:seed:local
 | `pnpm check:editor-chunk`     | ビルド済みmanifestと初期HTMLの編集ランタイム分離を検査   |
 | `pnpm icons:generate`         | `public/favicon.svg` からサイトアイコンを生成            |
 
-公開コマンドは [認証・デプロイ](deployment.md) にまとめています。Qwik成果物は `dist/` と `server/` です。追加の [bundle.config.ts](../adapters/cloudflare-workers/bundle.config.ts) がcf用の `.cloudflare/output/v0/` にまとめます。通常のアプリ開発では、同梱済みの [AVIF変換器](image-codec.md) を再コンパイルする必要はありません。
+公開コマンドは [認証・デプロイ](deployment.md) にまとめています。Qwik成果物は `dist/` と `server/` です。追加の [bundle.config.ts](../adapters/cloudflare-workers/bundle.config.ts) がcf用の `.cloudflare/output/v1/` にまとめます。通常のアプリ開発では、同梱済みの [AVIF変換器](image-codec.md) を再コンパイルする必要はありません。
 
 Qwikの `valid-lexical-scope` と `use-async-top` はoxlintのJSプラグイン経由では必要な型情報を得られず無効化しています。lint単独を完全な検証とせず、変更に応じて型検査・ビルドを併用します。
 
