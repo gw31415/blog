@@ -156,6 +156,13 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         await navigate(responseText(result, "url"));
         return result;
       }
+      if (name === "publish_saved_post") {
+        const post = await remote("get_draft", { identifier: input.identifier }, signal);
+        if (responseText(post, "version") !== input.expectedVersion)
+          throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
+        confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
+        return remote(name, input, signal);
+      }
       if (name === "delete_post") {
         canLeave();
         const post = await remote("get_post", { identifier: input.identifier }, signal);
