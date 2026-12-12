@@ -77,9 +77,8 @@ const httpErrorStyles = css`
     font-size: var(--small-size);
   }
   & .postmark {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
+    display: inline-block;
+    text-align: center;
     max-width: 100%;
     box-sizing: border-box;
     margin: calc(var(--body-leading) * 1.5) 0 0;
@@ -95,6 +94,20 @@ const httpErrorStyles = css`
     mix-blend-mode: multiply;
     transform: rotate(-4deg);
     transform-origin: left center;
+  }
+  & .postmark-text,
+  & .postmark-code {
+    display: block;
+  }
+  & .more a + a {
+    margin-left: 1.5em;
+  }
+  @media (max-width: 600px) {
+    & .more a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
   }
   & .postmark-code {
     font-size: 0.85em;

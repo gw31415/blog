@@ -225,16 +225,21 @@ for (const [width, height, inset] of [
         ".page-footer",
       ].map((selector) => document.querySelector(selector)!.getBoundingClientRect().toJSON());
       const root = document.documentElement;
-      // Resolve --red through a probe so the comparison does not depend on its notation.
+      // Resolve --red through a probe inside the theme scope (it is not defined on :root).
       const probe = document.createElement("span");
       probe.style.color = "var(--red)";
-      document.documentElement.appendChild(probe);
+      document.querySelector("p.postmark")!.parentElement!.appendChild(probe);
       const red = getComputedStyle(probe).color;
       probe.remove();
       const stamp = document.querySelector("p.postmark")!;
       const style = getComputedStyle(stamp);
       const lead = document.querySelector("#journal > p, #journal p:not(.postmark)")!;
+      // The h1 carries its inset as padding, so its text starts at the content edge.
+      const h1Text =
+        h1Box.left +
+        parseFloat(getComputedStyle(document.querySelector("#articles-title")!).paddingLeft);
       return {
+        h1Text,
         scrollWidth: root.scrollWidth,
         clientWidth: root.clientWidth,
         scrollHeight: root.scrollHeight,
@@ -270,10 +275,10 @@ for (const [width, height, inset] of [
     expect(m.footer.top).toBeGreaterThan(m.stamp.bottom);
 
     // Lead and h1 share one inset (20px <= 600, 68px >= 601), defined once.
-    expect(Math.abs(m.h1.left - m.journal.left - inset)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.lead.left - m.h1.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.h1Text - m.journal.left - inset)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.lead.left - m.h1Text)).toBeLessThanOrEqual(1);
     // The stamp is left-aligned with them (rotation moves its box edge by a few px).
-    expect(Math.abs(m.stamp.left - m.h1.left)).toBeLessThanOrEqual(8);
+    expect(Math.abs(m.stamp.left - m.h1Text)).toBeLessThanOrEqual(8);
     expect(m.stamp.left).toBeGreaterThanOrEqual(0);
     expect(m.stamp.right).toBeLessThanOrEqual(m.clientWidth);
 
