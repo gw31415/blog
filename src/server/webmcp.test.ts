@@ -411,7 +411,7 @@ it("saves working drafts without touching the published revision and publishes o
   expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(target)?.n).toBe(0);
 });
 
-it("reports version and alias conflicts as CONFLICT and passes other validation errors through", async () => {
+it("reports version and alias conflicts as CONFLICT and other validation errors as REJECTED", async () => {
   const { db, sql } = setup(),
     event = toolEvent(db);
   const missing = postId("FFF");
@@ -443,14 +443,16 @@ it("reports version and alias conflicts as CONFLICT and passes other validation 
     ),
   ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("エイリアス") });
   expect(sql.prepare("SELECT canonical_alias FROM post_drafts WHERE id=?").get(b)).toBeUndefined();
-  // 公開前の検証は保存・公開のメッセージのまま伝える。競合ではないため ToolError にしない。
+  // 公開前の検証は保存・公開のメッセージのまま、競合とは別の REJECTED で伝える。
   const emptyTitle = { identifier: a, expectedVersion: await version(a) };
   const failure = await executeServerTool(event, "publish_saved_post", emptyTitle, manager).catch(
     (error: unknown) => error,
   );
-  expect(failure).toBeInstanceOf(Error);
-  expect(failure).not.toBeInstanceOf(ToolError);
-  expect(failure).toMatchObject({ message: "公開時はタイトルが必要です（200文字以内）" });
+  expect(failure).toBeInstanceOf(ToolError);
+  expect(failure).toMatchObject({
+    code: "REJECTED",
+    message: "公開時はタイトルが必要です（200文字以内）",
+  });
   expect(sql.prepare("SELECT status FROM posts WHERE id=?").get(a)).toEqual({ status: "draft" });
   expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(a)?.n).toBe(1);
 });

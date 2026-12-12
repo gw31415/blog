@@ -4,6 +4,8 @@ import { respondTo } from "~/server/mcp";
 
 /** 本文の上限（バイト）。ツール入力の上限（catalog の validateInput）より少し大きい。 */
 export const MAX_BODY_BYTES = 560_000;
+/** 資格情報を持たない要求の上限。公開ツールの入力（検索語やカーソル）は小さいため、大きな本文を解析させない。 */
+export const ANONYMOUS_BODY_BYTES = 16_384;
 
 // ステートレスなStreamable HTTP。サーバー開始のストリームは持たないため、POST以外は受け付けない。
 const methodNotAllowed: RequestHandler = (event) => {
@@ -53,7 +55,10 @@ export const onPost: RequestHandler = async (event) => {
   const type = event.request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   if (type !== "application/json")
     throw event.error(415, "Content-Type は application/json にしてください");
-  const text = await readBody(event.request, MAX_BODY_BYTES);
+  const text = await readBody(
+    event.request,
+    accessToken(event.request) ? MAX_BODY_BYTES : ANONYMOUS_BODY_BYTES,
+  );
   if (text === null) throw event.error(413, "入力が長すぎます");
   const { status, body } = await respondTo(event, text);
   return body === undefined ? event.send(status, "") : event.json(status, body);

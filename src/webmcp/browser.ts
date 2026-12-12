@@ -157,6 +157,8 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         return result;
       }
       if (name === "publish_saved_post") {
+        // 開いている編集画面の未保存の変更は公開に含まれないため、先に保存か破棄を求める。
+        canLeave();
         const post = await remote("get_draft", { identifier: input.identifier }, signal);
         if (responseText(post, "version") !== input.expectedVersion)
           throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");

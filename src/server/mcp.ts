@@ -1,7 +1,7 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
 import { catalog, failure, toolDescription, ToolError } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
-import { authorizeMcp } from "./mcp-auth";
+import { authorizeMcp, requiredScope } from "./mcp-auth";
 import { executeServerTool, serverToolNames } from "./webmcp";
 
 export interface McpResponse {
@@ -57,16 +57,26 @@ async function callTool(
   // catalog に無い名前と、エディターの状態を前提にするツールは実行できない。
   if (typeof name !== "string" || !mcpToolNames.includes(name))
     return rpcError(id, -32602, "Invalid params");
-  let authenticated = false;
+  let trusted = false;
   try {
     const access = await authorizeMcp(event, name);
-    authenticated = access.clientId !== null;
-    const result = await executeServerTool(
-      event,
-      name,
-      params.arguments === undefined ? {} : params.arguments,
-      access,
-    );
+    trusted = access.manager;
+    // arguments を省いたものと null は、引数なしとして扱う。
+    const args =
+      params.arguments === undefined || params.arguments === null ? {} : params.arguments;
+    const result = await executeServerTool(event, name, args, access);
+    // 書き込み以上の操作は、だれが何をしたかを残す（wrangler tail やログの送り先で見る）。
+    if (access.clientId && requiredScope(name) !== "read" && requiredScope(name) !== "draft-read")
+      console.info(
+        JSON.stringify({
+          event: "mcp.write",
+          tool: name,
+          caller: access.clientId,
+          identifier:
+            isRecord(args) && typeof args.identifier === "string" ? args.identifier : null,
+          id: isRecord(result) && typeof result.id === "string" ? result.id : null,
+        }),
+      );
     const content = [{ type: "text", text: JSON.stringify(result) }];
     return reply(
       id,
@@ -78,10 +88,10 @@ async function callTool(
     // 認証・認可の失敗は HTTP 状態でも伝える。実行中の失敗はツールの結果として返す。
     if (error instanceof ToolError && (error.code === "UNAUTHORIZED" || error.code === "FORBIDDEN"))
       return rpcError(id, -32001, error.message, error.code === "UNAUTHORIZED" ? 401 : 403);
-    // ToolError の文言は利用者向け。それ以外（保存時の検証や D1 の失敗）は内部の文言を含みうるため、
-    // 認証済みの呼び出し元にだけそのまま返し、匿名には一般的な文言にする。
+    // ToolError の文言は利用者向け。それ以外（D1 の失敗など）は内部の文言を含みうるため、
+    // 下書きを扱える呼び出し元にだけそのまま返し、匿名や読み取りだけの呼び出し元には一般的な文言にする。
     const { code, message } = failure(error).error;
-    if (!(error instanceof ToolError) && !authenticated) {
+    if (!(error instanceof ToolError) && !trusted) {
       console.error("MCP tool failed", name, error);
       return reply(id, {
         content: [{ type: "text", text: "FAILED: 処理できませんでした" }],
@@ -90,10 +100,6 @@ async function callTool(
     }
     return reply(id, { content: [{ type: "text", text: `${code}: ${message}` }], isError: true });
   }
-}
-/** 本文を読んで応答する。ルートは大きさを検証してから respondTo を呼ぶ。 */
-export async function handleMcpRequest(event: RequestEventCommon): Promise<McpResponse> {
-  return respondTo(event, await event.request.text());
 }
 /** Streamable HTTP のステートレスな応答。JSON-RPC 2.0 の単一オブジェクトだけを受け付ける。 */
 export async function respondTo(event: RequestEventCommon, text: string): Promise<McpResponse> {

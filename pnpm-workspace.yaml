@@ -11,8 +11,8 @@ overrides:
   "speech-rule-engine@5.0.0-rc.4>@xmldom/xmldom": 0.9.12
   "vite-imagetools@10.0.0>sharp": 0.35.4
 
-# vite-plus-core implements the Vite 8 API but publishes as 1.0.0. Resolve all
-# Vite peers to that implementation and accept its own package version.
+# vite-plus-core implements the Vite 8 API under its own package version
+# (8.4.2000). Resolve all Vite peers to that implementation and accept it.
 peerDependencyRules:
   allowedVersions:
     vite: 8.4.2000

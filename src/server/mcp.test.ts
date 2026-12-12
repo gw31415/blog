@@ -13,7 +13,7 @@ import { EMPTY_DOCUMENT } from "../content/document";
 import { isRecord } from "../content/record";
 import { catalog, toolDescription } from "../webmcp/catalog";
 import { onDelete, onGet, onPost } from "../routes/mcp/index";
-import { handleMcpRequest, mcpToolNames, type McpResponse } from "./mcp";
+import { mcpToolNames, respondTo, type McpResponse } from "./mcp";
 import { authorizeMcp, requiredScope, scopeLevels } from "./mcp-auth";
 import { serverToolNames } from "./webmcp";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
@@ -22,7 +22,7 @@ vi.mock("~/dev/manager", () => ({
   DEV_MANAGER_COOKIE: "blog_dev_manager",
   isDevServer: vi.fn(() => false),
 }));
-type McpEvent = Parameters<typeof handleMcpRequest>[0];
+type McpEvent = Parameters<typeof respondTo>[0];
 type RouteEvent = Parameters<RequestHandler>[0];
 type Sql = ReturnType<typeof testDatabase>["sql"];
 const opened: ReturnType<typeof testDatabase>[] = [];
@@ -106,7 +106,7 @@ function setup(mcpScopes?: string) {
       get: (name: string) => (manager && name === DEV_MANAGER_COOKIE ? { value: "1" } : null),
     },
   });
-  const call = (message: unknown, headers: Record<string, string> = {}, manager = false) => {
+  const call = async (message: unknown, headers: Record<string, string> = {}, manager = false) => {
     const request = new Request("https://blog.example/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
@@ -114,7 +114,7 @@ function setup(mcpScopes?: string) {
     });
     const event = eventOf(request, manager);
     // eslint-disable-next-line typescript/no-unsafe-type-assertion
-    return handleMcpRequest(event as unknown as McpEvent);
+    return respondTo(event as unknown as McpEvent, await request.text());
   };
   /** 認可だけを確かめる。鍵はテスト用引数で渡す。 */
   const authorize = (name: string, headers: Record<string, string> = {}, manager = false) =>
@@ -330,19 +330,27 @@ describe("MCP protocol", () => {
 describe("MCP authorization", () => {
   it("derives the required scope from the catalog", () => {
     expect(scopeLevels).toEqual({ read: 0, "draft-read": 1, "draft-write": 2, publish: 3 });
-    for (const [name, scope] of [
-      ["search_posts", "read"],
-      ["get_post_outline", "read"],
-      ["list_drafts", "draft-read"],
-      ["get_draft", "draft-read"],
-      ["save_draft", "draft-write"],
-      ["create_draft", "draft-write"],
-      ["publish_saved_post", "publish"],
-      ["delete_post", "publish"],
+    // MCP で出すツールはすべてここに段階を書く。新しいツールは注釈の既定に任せず、ここで段階を決めてから出す。
+    const expected: Record<string, string> = {
+      search_posts: "read",
+      list_posts: "read",
+      list_tags: "read",
+      get_post: "read",
+      get_post_outline: "read",
+      export_post: "read",
+      list_images: "draft-read",
+      export_original_image: "draft-read",
+      list_drafts: "draft-read",
+      get_draft: "draft-read",
+      save_draft: "draft-write",
+      create_draft: "draft-write",
+      publish_saved_post: "publish",
+      delete_post: "publish",
       // 配信画像を消すため、取り消しの効かない操作として公開と同格にする。
-      ["cleanup_unused_images", "publish"],
-    ] as const)
-      expect(requiredScope(name)).toBe(scope);
+      cleanup_unused_images: "publish",
+    };
+    expect(mcpToolNames.toSorted()).toEqual(Object.keys(expected).toSorted());
+    for (const [name, scope] of Object.entries(expected)) expect(requiredScope(name)).toBe(scope);
     expect(() => requiredScope("unknown")).toThrow(
       expect.objectContaining({ code: "UNKNOWN_TOOL" }),
     );
@@ -627,6 +635,48 @@ describe("MCP authorization", () => {
       );
   });
 
+  it("finds long and mixed-case queries without LIKE patterns", async () => {
+    const { call, sql } = setup();
+    const title = "Kidney Diuretics " + "あ".repeat(60);
+    sql
+      .prepare(
+        "INSERT INTO posts(id,status,title,tags,created_at,updated_at,published_at,body_json) VALUES(?,?,?,'[]','2026-09-01','2026-09-01','2026-09-01',?)",
+      )
+      .run(postId(1), "published", title, JSON.stringify(EMPTY_DOCUMENT));
+    for (const query of ["kidney diuretics", "あ".repeat(60), "DIURETICS あ"])
+      expect(data(await call(tool(1, "search_posts", { query }))).items).toEqual([
+        expect.objectContaining({ id: postId(1) }),
+      ]);
+    // % や _ は文字どおりに扱う。
+    for (const query of ["Kidney%", "K_dney"])
+      expect(data(await call(tool(2, "search_posts", { query }))).items).toEqual([]);
+  });
+
+  it("treats null arguments as none and reports the published URL after an alias change", async () => {
+    const { call } = setup(scopes({ identity: "publisher", scopes: ["publish"] }));
+    expect(
+      data(await call(rpc(1, "tools/call", { name: "search_posts", arguments: null }))),
+    ).toEqual({ items: [], next: null });
+    const headers = assertion(await serviceToken("publisher"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
+    const id = text(data(await run(2, "create_draft", { requestId: "alias" })).id);
+    const version = text(data(await run(3, "get_draft", { identifier: id })).version);
+    const saved = data(
+      await run(4, "save_draft", {
+        identifier: id,
+        expectedVersion: version,
+        title: "別名つき",
+        alias: "named-post",
+      }),
+    );
+    // 保存では公開中のURLは変わらない。
+    expect(saved.url).toBe(`/blog/${id}`);
+    const published = data(
+      await run(5, "publish_saved_post", { identifier: id, expectedVersion: text(saved.version) }),
+    );
+    expect(published.url).toBe("/blog/named-post");
+  });
+
   it("hides internal failure text from anonymous callers but keeps input errors readable", async () => {
     const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     expect(failureText(await call(tool(1, "search_posts", { from: "x" })))).toBe(
@@ -637,6 +687,11 @@ describe("MCP authorization", () => {
     sql.exec("ALTER TABLE posts RENAME TO posts_hidden");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(failureText(await call(tool(2, "search_posts", {})))).toBe(
+      "FAILED: 処理できませんでした",
+    );
+    // 認証済みでも、下書きを扱えない（対応付けのない）トークンには中身を返さない。
+    const unmapped = assertion(await serviceToken("unmapped"));
+    expect(failureText(await call(tool(4, "search_posts", {}), unmapped))).toBe(
       "FAILED: 処理できませんでした",
     );
     error.mockRestore();
@@ -848,7 +903,7 @@ describe("MCP authorization", () => {
     const saved = data(
       await run(5, "save_draft", { identifier: id, expectedVersion: version, title: "" }),
     );
-    // 公開検証のエラーは ToolError ではないため、ブラウザの経路と同じ失敗の形で返す。
+    // 保存・公開の検証で断られたものは、理由を付けて REJECTED で返す。
     expect(
       failureText(
         await run(6, "publish_saved_post", {
@@ -856,7 +911,7 @@ describe("MCP authorization", () => {
           expectedVersion: text(saved.version),
         }),
       ),
-    ).toBe("FAILED: 公開時はタイトルが必要です（200文字以内）");
+    ).toBe("REJECTED: 公開時はタイトルが必要です（200文字以内）");
     expect(statusOf(sql, id)).toBe("draft");
     expect(
       failureText(await run(7, "save_draft", { identifier: id, expectedVersion: version })),
@@ -894,9 +949,11 @@ describe("MCP route", () => {
   const json = { "Content-Type": "application/json" };
   const sameOrigin = { ...json, Origin: "https://blog.example" };
   it("keeps the route same-origin, uncached and limited to POST with a bounded body", async () => {
-    expect(await rejection(() => onPost(route(" ".repeat(560_001), json).event))).toMatchObject({
-      status: 413,
-    });
+    expect(
+      await rejection(() =>
+        onPost(route(" ".repeat(560_001), { ...json, "Cf-Access-Jwt-Assertion": "token" }).event),
+      ),
+    ).toMatchObject({ status: 413 });
     // 宣言された長さが上限を超えれば、本文を読まずに断る。
     expect(
       await rejection(() => onPost(route("{}", { ...json, "Content-Length": "560001" }).event)),
@@ -923,6 +980,15 @@ describe("MCP route", () => {
     });
     expect(await rejection(() => onPost(streamed.event))).toMatchObject({ status: 413 });
     expect(sent).toBeLessThanOrEqual(7);
+    // 資格情報の無い要求は、公開ツールに足りる小さな本文までにする。
+    expect(
+      await rejection(() =>
+        onPost(route(JSON.stringify(rpc(1, "ping")).padEnd(16_385), json).event),
+      ),
+    ).toMatchObject({ status: 413 });
+    const small = route(JSON.stringify(rpc(1, "ping")).padEnd(16_384), json);
+    await onPost(small.event);
+    expect(small.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     expect(
       await rejection(() => onPost(route("{}", { ...json, Origin: "https://evil.example" }).event)),
     ).toMatchObject({ status: 403, message: "送信元が不正です" });
@@ -941,8 +1007,11 @@ describe("MCP route", () => {
     await onPost(notification.event);
     expect(notification.sent).toEqual([{ status: 202, body: "" }]);
     expect(notification.headers.get("Cache-Control")).toBe("private, no-store");
-    // 境界の長さは受け付ける。
-    const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000), json);
+    // 資格情報がある要求は、境界の長さまで受け付ける。
+    const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000), {
+      ...json,
+      "Cf-Access-Jwt-Assertion": "token",
+    });
     await onPost(limit.event);
     expect(limit.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     expect(limit.headers.get("Cache-Control")).toBe("private, no-store");

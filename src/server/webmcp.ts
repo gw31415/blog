@@ -53,9 +53,11 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
   const conditions = [manager ? "1=1" : "p.status='published'"];
   const bindings: (string | number)[] = [];
   if (input.query) {
-    const query = `%${inputText(input, "query").replace(/[\\%_]/g, "\\$&")}%`;
+    // D1 は LIKE のパターンを50バイトまでに制限するため、部分一致は instr で調べる。
+    // 大文字小文字の区別は LIKE と同じく ASCII だけを無視する。
+    const query = inputText(input, "query");
     conditions.push(
-      "(p.title LIKE ? ESCAPE '\\' OR p.subtitle LIKE ? ESCAPE '\\' OR p.description LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM json_tree(p.body_json) WHERE key='text' AND value LIKE ? ESCAPE '\\'))",
+      "(instr(lower(p.title),lower(?))>0 OR instr(lower(p.subtitle),lower(?))>0 OR instr(lower(p.description),lower(?))>0 OR EXISTS(SELECT 1 FROM json_tree(p.body_json) WHERE key='text' AND instr(lower(value),lower(?))>0))",
     );
     bindings.push(query, query, query, query);
   }
@@ -178,11 +180,15 @@ function draftValues(post: Post, input: Input) {
 async function saveEditable(db: D1Database, post: Post, input: Input, intent: "save" | "publish") {
   try {
     const result = await savePostContent(db, post.id, { ...draftValues(post, input), intent });
-    return { ...result, id: post.id, url: canonicalPath(post) };
+    // 保存は公開中のURLを変えない。公開は別名の変更を反映した公開後のURLを返す。
+    const current = intent === "publish" ? await findPost(db, post.id) : null;
+    return { ...result, id: post.id, url: canonicalPath(current ?? post) };
   } catch (error) {
-    // 条件付き更新の失敗は再取得を促す競合として返す。それ以外の検証エラーはそのまま伝える。
+    // 条件付き更新の失敗は再取得を促す競合として返す。保存・公開の検証で断られたものは理由ごと伝える。
+    if (error instanceof ToolError) throw error;
     if (error instanceof Error && error.message.startsWith("CONFLICT"))
       throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
+    if (error instanceof Error) throw new ToolError("REJECTED", error.message);
     throw error;
   }
 }

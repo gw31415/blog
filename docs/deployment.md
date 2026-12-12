@@ -77,7 +77,9 @@ Workerは対応付けを要求ごとに読むため、値を差し替えればWo
 
 認証のない書き込みには401、スコープが足りない呼び出しには403を返します。認証済みでも対応付けのないサービストークンの書き込みは403です。
 
-`/mcp` は `Content-Type: application/json` の要求だけを受け付けます。Originヘッダーがある要求は同一生成元だけを受け付け、`Sec-Fetch-Site: cross-site` も拒否します。`/auth/login` のCookieで認証する要求は、同一生成元のOriginを必須にします。ブラウザー外のMCPクライアントはヘッダー（Service Auth）で認証するため、Originを送らなくてかまいません。本文は560,000バイトまでで、`Content-Length` が超えていれば読まずに断ります。
+`/mcp` は `Content-Type: application/json` の要求だけを受け付けます。Originヘッダーがある要求は同一生成元だけを受け付け、`Sec-Fetch-Site: cross-site` も拒否します。`/auth/login` のCookieで認証する要求は、同一生成元のOriginを必須にします。ブラウザー外のMCPクライアントはヘッダー（Service Auth）で認証するため、Originを送らなくてかまいません。本文は資格情報（Access のヘッダーか Cookie）があれば560,000バイトまで、なければ公開ツールに足りる16,384バイトまでで、`Content-Length` が超えていれば読まずに断ります。匿名の呼び出しを数で抑えるには、Cloudflare の WAF で `POST /mcp` にレート制限を設定します（コードでは持ちません）。
+
+書き込み以上の操作は `{"event":"mcp.write",...}` の1行をログに出します。Workers Logs を切っているため、見るときは `wrangler tail` などで受けます。
 
 旧 `MCP_CLIENTS` シークレットと `Authorization: Bearer` トークンは不要になりました。登録していれば削除してよい。
 

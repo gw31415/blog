@@ -190,6 +190,7 @@ export const catalog = [
         "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。",
       webmcp:
         "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。expectedVersionはget_postまたはget_draftのversion。",
+      mcp: "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。数式・Mermaid・新しい画像を含む本文は、ブラウザーの編集画面で描画を保存してからでないと公開できない（REJECTED）。",
     },
     "manager",
     "server",
