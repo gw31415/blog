@@ -390,6 +390,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const editorMount = useSignal<HTMLElement>();
   const formattingToolbar = useSignal<HTMLElement>();
   const unpublishDialog = useSignal<HTMLDialogElement>();
+  const unpublishError = useSignal("");
   const controller = useSignal<NoSerialize<EditorController>>();
   const autosaver = useSignal<NoSerialize<DraftAutosaver>>();
   const ui = useStore<EditorUiState>({
@@ -564,8 +565,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             editable={ui.mode === "edit"}
             onPublicationToggle$={$(async () => {
               if (ui.publishing || ui.mode !== "edit") return;
-              if (ui.status === "published") unpublishDialog.value?.showModal();
-              else if (ui.status === "draft") await publish$();
+              if (ui.status === "published") {
+                unpublishError.value = "";
+                unpublishDialog.value?.showModal();
+              } else if (ui.status === "draft") await publish$();
             })}
             onDateInput$={$((value) => {
               if (value) ui.publishedAt = value;
@@ -618,16 +621,18 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           description="読者からは見えなくなります。内容は残り、あとで公開し直せます。"
           confirmLabel="非公開にする"
           busy={ui.publishing}
-          error={ui.publishing ? "" : ui.error}
+          error={unpublishError.value}
           onConfirm$={$(async () => {
             if (ui.publishing) return;
+            unpublishError.value = "";
             ui.publishing = true;
             try {
               await saveDraft$("unpublish");
             } finally {
               ui.publishing = false;
             }
-            if (!ui.error) unpublishDialog.value?.close();
+            if (ui.error) unpublishError.value = ui.error;
+            else unpublishDialog.value?.close();
           })}
         />
       )}

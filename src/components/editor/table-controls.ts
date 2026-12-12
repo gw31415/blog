@@ -71,7 +71,7 @@ export function handlePosition(
   return axis === "row"
     ? {
         // The visible 14px handle touches the rule. Its pseudo-element expands the
-        // pointer target (24px, or 44px across for touch) without visible whitespace.
+        // pointer target (24px; for touch up to 44px) without visible whitespace.
         x: Math.max(12, Math.min(table.x - 7, viewportWidth - 12)) - mount.x,
         y: item.y - mount.y + item.height / 2,
       }
@@ -407,6 +407,12 @@ class TableControls {
       }
       handle.button.style.left = `${point.x}px`;
       handle.button.style.top = `${point.y}px`;
+      // The row's height or the column's width caps the touch hit area along the
+      // axis, so neighbouring handles never overlap (editor-chrome-styles.tsx).
+      handle.button.style.setProperty(
+        "--table-handle-span",
+        `${Math.floor(handle.axis === "row" ? item.height : item.width)}px`,
+      );
     }
     if (this.active?.button.hidden) this.close(false);
     if (this.menu && this.active) {

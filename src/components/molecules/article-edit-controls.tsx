@@ -86,8 +86,10 @@ const styles = css`
     inset-block: min(0px, calc((100% - var(--edit-control-hit)) / 2));
     inset-inline: min(0px, calc((100% - var(--edit-control-hit)) / 2));
   }
-  & > .article-draft-action:active {
+  /* Pressed: tinted, like the toolbar. The type selector outranks the hover rule. */
+  & > button.article-draft-action:not(:disabled):active {
     color: var(--link-hover);
+    background: var(--highlight);
   }
   & > .article-draft-action:disabled {
     opacity: 0.58;

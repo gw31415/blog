@@ -112,11 +112,9 @@ const editorDockStyles = css`
     background: var(--page-background);
   }
 
-  & * {
-    box-sizing: border-box;
-  }
-
+  /* Not "& *": the source editor's preview must keep the article's box model. */
   & button {
+    box-sizing: border-box;
     margin: 0;
     color: inherit;
     border: 0;
@@ -144,6 +142,7 @@ const editorDockStyles = css`
 
   /* Same width and inset as the article body; tools spread evenly across it. */
   & .editor-formatting {
+    box-sizing: border-box;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -165,7 +164,8 @@ const editorDockStyles = css`
     padding: 0;
   }
 
-  & .editor-formatting > button:active {
+  & .editor-formatting > button:active,
+  & .render-source-actions button:not([type="submit"]):not(:disabled):active {
     background: var(--highlight);
   }
 
@@ -196,9 +196,9 @@ const editorDockStyles = css`
     }
   }
 
+  /* The paper's phone inset; the dock is then the full 100vw by the rule above. */
   @media (max-width: 600px) {
     --paper-inset: 1.5em;
-    width: 100vw;
   }
 
   /* ─────────────────────────────

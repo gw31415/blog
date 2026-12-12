@@ -38,13 +38,17 @@ const editorChromeStyles = css`
       --chrome-field-size: var(--small-size);
     }
     & .table-handle::after {
-      inset: -5px;
+      inset: -6px;
     }
   }
 
-  /* Touch handles: 44px across, and one body line (28px) along the axis, so the
-     handles of neighbouring rows tile instead of overlapping. Row handles grow
-     outwards into the margin; neither covers the cell text. */
+  /* Touch handles. Along the axis: 44px, capped by the row's height or the column's
+     width (--table-handle-span, measured by table-controls.ts) so neighbouring
+     handles never overlap. Across it they grow away from the table: a row handle
+     to 44px into the margin, a column handle to 33px, which fills the one-line
+     margin above the table (its caption is inside the table's box) and no more.
+     Either reaches only 5px past the rule, inside the cell padding, so neither
+     covers the cell text. Insets count from the 12px box inside the 1px border. */
   @media (pointer: coarse) {
     & .editor-error,
     & .document-command-dialog,
@@ -54,10 +58,14 @@ const editorChromeStyles = css`
       --chrome-field-size: var(--body-size);
     }
     & .table-handle[data-table-axis="row"]::after {
-      inset: -7px -5px -7px -25px;
+      inset-block: calc((100% - min(44px, var(--table-handle-span, 28px))) / 2);
+      left: -26px;
+      right: -6px;
     }
     & .table-handle[data-table-axis="column"]::after {
-      inset: -15px -7px -5px -7px;
+      inset-inline: calc((100% - min(44px, var(--table-handle-span, 28px))) / 2);
+      top: -15px;
+      bottom: -6px;
     }
   }
 
@@ -234,6 +242,12 @@ const editorChromeStyles = css`
   & .document-command-actions button[type="submit"] {
     color: var(--paper-bright);
     background: var(--ink);
+  }
+
+  /* Pressed: the same tint as the toolbar's. */
+  & .document-command-actions button:not([type="submit"]):not(:disabled):active,
+  & .table-controls-menu button:not(:disabled):active {
+    background: var(--highlight);
   }
 
   & .document-command-dialog button:disabled {

@@ -356,10 +356,7 @@ const articleShellStyles = css`
     caret-color: var(--red);
   }
 
-  & .article-content > .ProseMirror[contenteditable="true"] > *:hover {
-    outline: 1px dashed rgb(135 89 79 / 20%);
-    outline-offset: 4px;
-  }
+  /* Block hover outline while editing: in the (hover: hover) block below. */
 
   &
     .article-content
@@ -520,15 +517,8 @@ const articleShellStyles = css`
     }
   }
 
-  @media (forced-colors: active) {
-    & .article-content[data-annotations-ready] em {
-      text-emphasis-color: CanvasText;
-    }
-    & .article-content ruby:has(> [data-ruby-base]) > rt {
-      color: CanvasText;
-      -webkit-text-fill-color: CanvasText;
-    }
-  }
+  /* Forced colours for emphasis dots and ruby: in the single (forced-colors: active)
+     block below, as qstyle keeps only the last block of a repeated media query. */
 
   & mark {
     color: inherit;
@@ -557,6 +547,10 @@ const articleShellStyles = css`
   }
 
   @media (hover: hover) and (pointer: fine) {
+    & .article-content > .ProseMirror[contenteditable="true"] > *:hover {
+      outline: 1px dashed rgb(135 89 79 / 20%);
+      outline-offset: 4px;
+    }
     & a:hover {
       color: var(--link-hover);
 
@@ -831,7 +825,15 @@ const articleShellStyles = css`
     opacity: 1;
   }
 
+  /* The only (forced-colors: active) block: qstyle drops all but the last one. */
   @media (forced-colors: active) {
+    & .article-content[data-annotations-ready] em {
+      text-emphasis-color: CanvasText;
+    }
+    & .article-content ruby:has(> [data-ruby-base]) > rt {
+      color: CanvasText;
+      -webkit-text-fill-color: CanvasText;
+    }
     & .paper.paper {
       background: Canvas;
       background-blend-mode: normal;
@@ -921,156 +923,6 @@ const articleShellStyles = css`
   /* ─────────────────────────────
        Table
        ───────────────────────────── */
-
-  & .table-controls {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    pointer-events: none;
-    font-family: var(--sans);
-    font-size: 13px;
-    line-height: 1.4;
-    text-align: left;
-  }
-
-  & .table-controls[hidden],
-  .table-handle[hidden] {
-    display: none;
-  }
-
-  & .table-handle {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transform: translate(-50%, -50%);
-    width: 14px;
-    height: 14px;
-    padding: 0;
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    background: var(--paper, #faf8f4);
-    color: var(--ink);
-    font: 10px/1 var(--sans);
-    text-align: center;
-    cursor: pointer;
-    pointer-events: auto;
-    touch-action: none;
-    user-select: none;
-    -webkit-touch-callout: none;
-  }
-
-  & .table-handle::after {
-    content: "";
-    position: absolute;
-    inset: -5px;
-  }
-
-  & .table-handle[data-dragging] {
-    cursor: grabbing;
-    outline: 2px solid var(--red);
-    outline-offset: 2px;
-  }
-
-  & .table-drag-ghost,
-  .table-drop-line {
-    position: fixed;
-    z-index: 2;
-    pointer-events: none;
-  }
-
-  & .table-drag-ghost {
-    padding: 6px 10px;
-    border: 1px solid var(--red);
-    border-radius: 0;
-    background: var(--paper, #faf8f4);
-    color: var(--ink);
-    opacity: 0.85;
-    white-space: nowrap;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
-  }
-
-  & .table-drop-line {
-    background: var(--red);
-  }
-
-  & .table-handle:focus-visible,
-  .table-controls-menu button:focus-visible,
-  .table-header-toggle input:focus-visible {
-    outline: 2px solid var(--red);
-    outline-offset: 2px;
-  }
-
-  & .table-controls-menu,
-  .table-controls-error {
-    position: absolute;
-    z-index: 1;
-    padding: 4px;
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    background: var(--paper, #faf8f4);
-    box-shadow: 4px 4px 0 rgb(53 47 37 / 10%);
-    pointer-events: auto;
-  }
-
-  & .table-controls-menu {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(86px, 1fr));
-    gap: 0;
-    padding: 0;
-  }
-
-  & .table-controls-menu button {
-    display: block;
-    width: 100%;
-    padding: 7px 10px;
-    border: 0;
-    border-right: 1px solid var(--line-soft);
-    border-bottom: 1px solid var(--line-soft);
-    border-radius: 0;
-    background: transparent;
-    color: var(--ink);
-    text-align: left;
-    white-space: nowrap;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  & .table-header-toggle {
-    display: flex;
-    align-items: center;
-    grid-column: 1 / -1;
-    gap: 0.5em;
-    padding: 0.5em 0.75em;
-    border-bottom: 1px solid var(--line-soft);
-    cursor: pointer;
-  }
-
-  & .table-header-toggle input {
-    margin: 0;
-    accent-color: var(--red);
-  }
-
-  & .table-controls-menu button:nth-of-type(2n) {
-    border-right: 0;
-  }
-
-  & .table-controls-menu button:nth-last-of-type(-n + 2) {
-    border-bottom: 0;
-  }
-
-  & .table-controls-menu button[data-table-action="delete"] {
-    color: var(--link);
-  }
-
-  & .table-controls-menu button:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-
-  & .table-controls-menu button:not(:disabled):hover {
-    background: rgb(135 89 79 / 10%);
-  }
 
   & .table-wrap {
     margin: var(--body-leading) 0;
@@ -1360,9 +1212,11 @@ const articleShellStyles = css`
 
   /* Square-language glyphs (an "i" in a square, a "!" in a triangle) drawn as masks
      on the same 24-unit grid as the editor icons: no font, emoji or rounded frame.
-     The box keeps the former size and offset, so the label line does not move. */
+     At the 16px body size one pixel is 1.5 units: the 1px frames match the callout's
+     rules and the 2px marks are whole pixels, so both stay crisp at 1x and 2x. The
+     box keeps the former size and offset, so the label line does not move. */
   & .aside-label::before {
-    --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.25 2.25h19.5v19.5H2.25z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.75 6h2.5v2.5h-2.5zM10.75 10.5h2.5V18h-2.5z'/%3E%3C/svg%3E");
+    --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.25 2.25h19.5v19.5H2.25z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.5 6h3v3h-3zM10.5 10.5h3V18h-3z'/%3E%3C/svg%3E");
     content: "";
     align-self: start;
     inline-size: var(--callout-icon-size);
@@ -1385,7 +1239,7 @@ const articleShellStyles = css`
   }
 
   & .aside[data-kind="warning"] .aside-label::before {
-    --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3 22.25 21.25H1.75z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.75 8.5h2.5v6h-2.5zM10.75 16h2.5v2.5h-2.5z'/%3E%3C/svg%3E");
+    --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.75 21.75 21.75H2.25z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.5 10.5h3V15h-3zM10.5 16.5h3v3h-3z'/%3E%3C/svg%3E");
   }
 
   & .article-content[data-editor-mode="edit"] [data-article-role="callout-label"] {

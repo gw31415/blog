@@ -87,8 +87,10 @@ const editButtonStyles = css`
   @media (pointer: coarse) {
     --edit-button-hit: 44px;
   }
-  &:active {
+  /* Pressed (and visible on touch, where there is no hover): outranks the hover rule. */
+  &:not(:disabled):active {
     color: var(--link-hover);
+    background: var(--highlight);
   }
   &:focus-visible {
     outline: 1px solid var(--red);
