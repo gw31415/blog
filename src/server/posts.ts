@@ -4,6 +4,7 @@ import { normalizeSingleLine, formatShortDate } from "../content/article";
 import type { RequestEventBase, RequestEventCommon } from "@qwik.dev/router";
 
 import { canonicalPath } from "~/content/post-url";
+import { ValidationError } from "~/content/validation-error";
 
 import {
   normalizeDocument,
@@ -37,7 +38,7 @@ type PostRow = Omit<Post, "tags" | "body" | "editing_state"> & {
 };
 function normalizeTags(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((tag): tag is string => typeof tag === "string"))
-    throw new Error("タグは文字列配列です");
+    throw new ValidationError("タグは文字列配列です");
   return [...new Set(value.map((tag) => normalizeSingleLine(tag).trim()).filter(Boolean))];
 }
 function decodePost(row: PostRow): Post {
@@ -77,7 +78,7 @@ export function normalizeAlias(value: unknown): string | null {
   const alias = formText(value).trim();
   if (!alias) return null;
   if (alias.length > 80 || !ALIAS_PATTERN.test(alias) || isUlid(alias)) {
-    throw new Error(
+    throw new ValidationError(
       "エイリアスは80文字以内の小文字英数字とハイフンで指定してください。ULID形式は使えません。",
     );
   }
@@ -135,18 +136,19 @@ export function parsePostInput(values: Record<string, unknown>) {
     Number(values.contentSchemaVersion) !== CONTENT_SCHEMA_VERSION ||
     values.bodyFormat !== "tiptap-json"
   )
-    throw new Error("未対応の文書形式です");
+    throw new ValidationError("未対応の文書形式です");
   const status = values.status;
-  if (status !== "draft" && status !== "published") throw new Error("公開状態を選択してください");
-  if (typeof values.title !== "string") throw new Error("タイトルは文字列です");
+  if (status !== "draft" && status !== "published")
+    throw new ValidationError("公開状態を選択してください");
+  if (typeof values.title !== "string") throw new ValidationError("タイトルは文字列です");
   for (const key of ["subtitle", "description"])
     if (values[key] != null && typeof values[key] !== "string")
-      throw new Error(`${key}は文字列またはnullです`);
+      throw new ValidationError(`${key}は文字列またはnullです`);
   const title = normalizeSingleLine(values.title);
   if (title.length > 200 || (status === "published" && !title.trim()))
-    throw new Error("公開時はタイトルが必要です（200文字以内）");
+    throw new ValidationError("公開時はタイトルが必要です（200文字以内）");
   const raw = typeof values.body === "string" ? JSON.parse(values.body) : values.body;
-  if (JSON.stringify(raw).length > 500_000) throw new Error("本文が長すぎます");
+  if (JSON.stringify(raw).length > 500_000) throw new ValidationError("本文が長すぎます");
   const tags = normalizeTags(
     typeof values.tags === "string" ? JSON.parse(values.tags) : (values.tags ?? []),
   );
@@ -180,12 +182,12 @@ export async function savePostContent(
   publishedAt: string | null;
 }> {
   const old = await findPost(db, id);
-  if (!old) throw new Error("記事が見つかりません");
+  if (!old) throw new ValidationError("記事が見つかりません");
   if (typeof values.expectedVersion !== "string" || values.expectedVersion !== old.updated_at)
     throw new Error("CONFLICT: 記事が変更されています。入力を保持したまま再読込してください");
   const intent = values.intent ?? "save";
   if (intent !== "save" && intent !== "publish" && intent !== "unpublish")
-    throw new Error("保存操作が不正です");
+    throw new ValidationError("保存操作が不正です");
   const input = parsePostInput({ ...values, status: intent === "publish" ? "published" : "draft" });
   if (
     values.editingState &&
@@ -193,14 +195,19 @@ export async function savePostContent(
     (("pending" in values.editingState && values.editingState.pending) ||
       ("uploading" in values.editingState && values.editingState.uploading))
   )
-    throw new Error("入力中のフォームや画像処理を完了してください");
+    throw new ValidationError("入力中のフォームや画像処理を完了してください");
   if (intent === "publish") await validatePublication(input.body);
   const alias = normalizeAlias(values.alias);
   const now = new Date(Math.max(Date.now(), Date.parse(old.updated_at) + 1)).toISOString();
   let publishedAt = old.published_at ?? (intent === "publish" ? now : null);
   if (values.publishedAt != null && values.publishedAt !== "") {
-    if (typeof values.publishedAt !== "string") throw new Error("公開日を確認してください");
-    formatShortDate(values.publishedAt);
+    if (typeof values.publishedAt !== "string")
+      throw new ValidationError("公開日を確認してください");
+    try {
+      formatShortDate(values.publishedAt);
+    } catch {
+      throw new ValidationError("公開日を確認してください");
+    }
     if (values.publishedAt !== old.published_at?.slice(0, 10))
       publishedAt = values.publishedAt + "T00:00:00.000Z";
   }

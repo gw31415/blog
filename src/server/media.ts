@@ -1,4 +1,5 @@
 import { normalizeDocument } from "../content/document";
+import { ValidationError } from "../content/validation-error";
 import type { JSONContent } from "@tiptap/core";
 import { renderEntries, type RenderKind } from "../content/render-contract";
 import {
@@ -65,21 +66,21 @@ export async function acceptMedia(
   const rows = new Map(existing.map((v) => [v.render_key!, v]));
   const values: unknown = typeof raw === "string" ? JSON.parse(raw) : (raw ?? []);
   if (!Array.isArray(values) || values.length > allowed.size)
-    throw new Error("描画データが不正です");
+    throw new ValidationError("描画データが不正です");
   let bytes = 0;
   const seen = new Set<string>();
   for (const value of values) {
     if (!value || typeof value !== "object" || typeof value.key !== "string")
-      throw new Error("描画データが不正です");
+      throw new ValidationError("描画データが不正です");
     const entry = allowed.get(value.key);
     if (!entry || seen.has(entry.key) || value.renderer !== entry.renderer)
-      throw new Error("本文と描画が一致しません");
+      throw new ValidationError("本文と描画が一致しません");
     seen.add(entry.key);
     if (rows.has(entry.key)) continue;
     if (typeof value.svg !== "string")
-      throw new Error("描画データが不足しています。再生成して保存してください");
+      throw new ValidationError("描画データが不足しています。再生成して保存してください");
     bytes += new TextEncoder().encode(value.svg).length;
-    if (bytes > 5_000_000) throw new Error("描画データは5MB以内にしてください");
+    if (bytes > 5_000_000) throw new ValidationError("描画データは5MB以内にしてください");
     const artifact = parseSvgArtifact(
       value.svg,
       entry.kind,
@@ -186,7 +187,7 @@ export async function mediaReferenceStatements(
       const v = key ? byKey.get(key) : undefined;
       const svg = o.node.type !== "image" && o.node.type !== "figure";
       if (published && key && !v)
-        throw new Error("公開前に画像・数式・Mermaidの描画を保存してください");
+        throw new ValidationError("公開前に画像・数式・Mermaidの描画を保存してください");
       return {
         path: o.path,
         id: v?.id ?? null,

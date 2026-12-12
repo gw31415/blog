@@ -1,10 +1,11 @@
 import { isRecord } from "./record";
+import { ValidationError } from "./validation-error";
 import type { JSONContent } from "@tiptap/core";
 
 export const FORMAT_VERSION = 1;
 export const CONTENT_SCHEMA_VERSION = 1;
 export const EMPTY_DOCUMENT: JSONContent = { type: "doc", content: [{ type: "paragraph" }] };
-export class DocumentError extends Error {
+export class DocumentError extends ValidationError {
   path: string;
   constructor(path: string, message: string) {
     super(`${path}: ${message}`);

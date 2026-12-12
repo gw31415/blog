@@ -5,6 +5,7 @@ import { database, findPost, canonicalPath, deletePost, savePostContent, type Po
 import { exportArticle, type ExportTarget } from "../content/export-article";
 import { formatShortDate } from "../content/article";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT } from "../content/document";
+import { ValidationError } from "../content/validation-error";
 import {
   collectUnusedImages,
   imageIdPattern,
@@ -188,9 +189,8 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
     if (error instanceof ToolError) throw error;
     if (error instanceof Error && error.message.startsWith("CONFLICT"))
       throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
-    // D1・R2 の失敗は内部の文言を含むため、検証の拒否として返さない。
-    if (error instanceof Error && !/D1_|SQLITE|R2/.test(error.message))
-      throw new ToolError("REJECTED", error.message);
+    if (error instanceof ValidationError) throw new ToolError("REJECTED", error.message);
+    // D1・R2 の失敗や実装の不具合は内部の文言を含みうるため、ToolError にしない（MCP は管理者以外に一般的な文言を返す）。
     throw error;
   }
 }

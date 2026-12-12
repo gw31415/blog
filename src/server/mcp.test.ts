@@ -13,8 +13,9 @@ import { EMPTY_DOCUMENT } from "../content/document";
 import { isRecord } from "../content/record";
 import { catalog, toolDescription } from "../webmcp/catalog";
 import { onDelete, onGet, onPost } from "../routes/mcp/index";
+import { ANONYMOUS_BODY_BYTES, MAX_BODY_BYTES } from "./request-body";
 import { mcpToolNames, respondTo, type McpResponse } from "./mcp";
-import { authorizeMcp, requiredScope, scopeLevels } from "./mcp-auth";
+import { authorizeMcp, requiredScope, scopeLevels, toolScopes } from "./mcp-auth";
 import { serverToolNames } from "./webmcp";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -206,8 +207,47 @@ function errorOf(response: McpResponse) {
     message: value.message,
   };
 }
+/** catalog の順で、その段階までに使える MCP のツール。 */
+const upTo = (scope: keyof typeof scopeLevels) =>
+  catalog
+    .map((entry) => entry.name)
+    .filter(
+      (name) =>
+        mcpToolNames.includes(name) && scopeLevels[requiredScope(name)] <= scopeLevels[scope],
+    );
+
+/** mcp_audit の行。 */
+const rows = (sql: Sql) =>
+  sql.prepare("SELECT caller,tool,post_id,previous_json FROM mcp_audit ORDER BY id").all();
+const previousOf = (value: unknown) => {
+  if (!isRecord(value) || typeof value.previous_json !== "string")
+    throw new Error("previous_json がありません");
+  const parsed: unknown = JSON.parse(value.previous_json);
+  if (!isRecord(parsed)) throw new Error("previous_json がオブジェクトではありません");
+  return parsed;
+};
+/** save_draft の入力。本文の文字で埋めて、JSON にした長さを length 単位にそろえる。 */
+function saveInput(filler: string) {
+  return {
+    identifier: postId(404),
+    expectedVersion: "v",
+    body: {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: filler }] }],
+    },
+  };
+}
+/** JSON にした入力がちょうど length 単位になる save_draft。本文は3バイトの「あ」で埋める。 */
+const input = (length: number) =>
+  saveInput("あ".repeat(length - JSON.stringify(saveInput("")).length));
+/** すべての非ASCII文字を \uXXXX で書く（Python の json.dumps の既定と同じ）。 */
+const asciiOnly = (json: string) =>
+  json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const unauthorized = { status: 401, code: -32001, message: "認証が必要です" };
-const forbidden = { status: 403, code: -32001, message: "権限が不足しています" };
+/** ヘッダーの資格情報を検証できなかった呼び出し。公開ツールでも匿名にせず 401 で返す。 */
+const rejectedToken = { status: 401, code: -32001, message: "Access のトークンを確認できません" };
+/** 段階の不足は HTTP 200 のツールのエラーとして返す。 */
+const forbidden = "FORBIDDEN: 権限が不足しています";
 
 describe("MCP protocol", () => {
   it("initializes with the requested protocol version and identifies the server", async () => {
@@ -289,7 +329,8 @@ describe("MCP protocol", () => {
 
   it("lists the server tools from the catalog with MCP annotations", async () => {
     const { call } = setup();
-    const listed = result(await call(rpc(1, "tools/list"))).tools;
+    const owner = session(await userToken("owner@example.test"));
+    const listed = result(await call(rpc(1, "tools/list"), owner)).tools;
     if (!Array.isArray(listed) || !listed.every(isRecord))
       throw new Error("toolsが一覧ではありません");
     const names = listed.map((entry) => entry.name);
@@ -330,10 +371,52 @@ describe("MCP protocol", () => {
       definition("create_draft").descriptions.webmcp,
     );
   });
+
+  it("lists only the tools the caller's level allows", async () => {
+    const { call } = setup(
+      scopes(
+        { identity: "reader", scopes: ["draft-read"] },
+        { identity: "writer", scopes: ["draft-write"] },
+        { identity: "publisher", scopes: ["publish"] },
+      ),
+    );
+    const names = async (headers: Record<string, string> = {}) => {
+      const listed = result(await call(rpc(1, "tools/list"), headers)).tools;
+      if (!Array.isArray(listed) || !listed.every(isRecord))
+        throw new Error("toolsが一覧ではありません");
+      return listed.map((entry) => String(entry.name));
+    };
+    const publicTools = upTo("read");
+    expect(publicTools).toEqual([
+      "search_posts",
+      "list_posts",
+      "get_post",
+      "get_post_outline",
+      "list_tags",
+      "export_post",
+    ]);
+    // 匿名と対応付けのないトークンは公開ツールだけ、対応付けたトークンはその段階まで。
+    expect(await names()).toEqual(publicTools);
+    expect(await names(assertion(await serviceToken("unmapped")))).toEqual(publicTools);
+    expect(await names(assertion(await serviceToken("reader")))).toEqual(upTo("draft-read"));
+    expect(await names(assertion(await serviceToken("writer")))).toEqual(upTo("draft-write"));
+    const publisher = await names(assertion(await serviceToken("publisher")));
+    expect(publisher).toEqual(upTo("publish"));
+    expect(publisher).toContain("publish_saved_post");
+    expect(publisher).not.toContain("delete_post");
+    // /auth/login の利用者はすべてのツールを見る。
+    expect(await names(session(await userToken("owner@example.test")))).toEqual(upTo("admin"));
+    expect(upTo("admin").toSorted()).toEqual(mcpToolNames.toSorted());
+    // ヘッダーのトークンを検証できなければ、一覧も 401 で断る。
+    expect(errorOf(await call(rpc(2, "tools/list"), assertion("forged")))).toEqual({
+      ...rejectedToken,
+      id: 2,
+    });
+  });
 });
 
 describe("MCP authorization", () => {
-  it("derives the required scope from the catalog", () => {
+  it("requires an explicit scope for every tool exposed on /mcp", () => {
     expect(scopeLevels).toEqual({
       read: 0,
       "draft-read": 1,
@@ -341,7 +424,7 @@ describe("MCP authorization", () => {
       publish: 3,
       admin: 4,
     });
-    // MCP で出すツールはすべてここに段階を書く。新しいツールは注釈の既定に任せず、ここで段階を決めてから出す。
+    // MCP で出すツールは mcp-auth の toolScopes とここに段階を書く。注釈から導かず、段階を決めてから出す。
     const expected: Record<string, string> = {
       search_posts: "read",
       list_posts: "read",
@@ -362,6 +445,9 @@ describe("MCP authorization", () => {
     };
     expect(mcpToolNames.toSorted()).toEqual(Object.keys(expected).toSorted());
     for (const [name, scope] of Object.entries(expected)) expect(requiredScope(name)).toBe(scope);
+    // 対応表は注釈から導かない。MCP で出すツールに欠けがあればここで落とす。
+    for (const name of mcpToolNames) expect(Object.hasOwn(toolScopes, name), name).toBe(true);
+    expect(Object.keys(toolScopes).toSorted()).toEqual(mcpToolNames.toSorted());
     expect(() => requiredScope("unknown")).toThrow(
       expect.objectContaining({ code: "UNKNOWN_TOOL" }),
     );
@@ -382,8 +468,13 @@ describe("MCP authorization", () => {
     expect(failureText(await call(tool(3, "get_post", { identifier: postId(2) })))).toBe(
       "NOT_FOUND: 記事が見つかりません",
     );
-    // 不正なトークンでも公開ツールは読める。下書きは見せない。
-    expect(await search(assertion("forged"))).toEqual([expect.objectContaining({ id: postId(1) })]);
+    // ヘッダーのトークンを検証できなければ、公開ツールでも匿名にすり替えず 401 で返す。
+    expect(errorOf(await call(tool(5, "search_posts", {}), assertion("forged")))).toEqual({
+      ...rejectedToken,
+      id: 5,
+    });
+    // 検証できない Cookie はブラウザーが自動で送るものなので、匿名として公開記事だけを返す。
+    expect(await search(session("forged"))).toEqual([expect.objectContaining({ id: postId(1) })]);
     // 結果が配列のツールは text だけを返す。
     const tags = await call(tool(4, "list_tags"));
     expect(result(tags)).not.toHaveProperty("structuredContent");
@@ -395,8 +486,12 @@ describe("MCP authorization", () => {
     const denied = await call(tool(1, "create_draft", { requestId: "anonymous" }));
     expect(denied.status).toBe(401);
     expect(errorOf(denied)).toEqual({ ...unauthorized, id: 1 });
-    for (const headers of [assertion("forged"), { Authorization: "Basic writer" }])
-      expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(unauthorized);
+    expect(errorOf(await call(tool(2, "list_drafts"), assertion("forged")))).toMatchObject(
+      rejectedToken,
+    );
+    expect(
+      errorOf(await call(tool(3, "list_drafts"), { Authorization: "Basic writer" })),
+    ).toMatchObject(unauthorized);
     expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(0);
   });
 
@@ -438,13 +533,13 @@ describe("MCP authorization", () => {
       identifier: id,
       expectedVersion: text(saved.version),
     });
-    expect(errorOf(denied)).toEqual({ ...forbidden, id: 5 });
-    // 削除は公開と同じ段階を要求する。保存は作業下書きに留まる。
+    expect(failureText(denied)).toBe(forbidden);
+    // 削除は admin を要求する。保存は作業下書きに留まる。
     expect(
-      errorOf(
+      failureText(
         await run(6, "delete_post", { identifier: id, expectedVersion: text(saved.version) }),
       ),
-    ).toMatchObject(forbidden);
+    ).toBe(forbidden);
     expect(sql.prepare("SELECT status,title FROM posts WHERE id=?").get(id)).toEqual({
       status: "draft",
       title: "無題",
@@ -486,7 +581,7 @@ describe("MCP authorization", () => {
     const published = data(await call(tool(5, "get_post", { identifier: id })));
     expect(published).toMatchObject({ id, title: "公開する題名" });
     const remove = { identifier: id, expectedVersion: text(published.version) };
-    expect(errorOf(await run(6, "delete_post", remove))).toMatchObject(forbidden);
+    expect(failureText(await run(6, "delete_post", remove))).toBe(forbidden);
     expect(
       data(
         await call(tool(7, "delete_post", remove), assertion(await serviceToken("administrator"))),
@@ -514,22 +609,22 @@ describe("MCP authorization", () => {
       ["create_draft", { requestId: "reader" }],
       ["save_draft", { identifier: postId(1), expectedVersion: "2026-09-01" }],
     ] as const)
-      expect(errorOf(await run(4, name, args))).toMatchObject(forbidden);
+      expect(failureText(await run(4, name, args))).toBe(forbidden);
   });
 
-  it("lets an authenticated service token without a mapping read only, answering 403 instead of 401", async () => {
+  it("lets an authenticated service token without a mapping read only, answering a tool error instead of 401", async () => {
     const { call, sql } = setup();
     insert(sql, postId(1), "published", "公開された記事");
     insert(sql, postId(2), "draft", "秘密の下書き");
     const headers = assertion(await serviceToken("unmapped"));
-    // 認証は済んでいるため、下書きは見えず、非公開ツールは403で弾く。
+    // 認証は済んでいるため、下書きは見えず、非公開ツールは HTTP 200 のツールのエラー（FORBIDDEN）で弾く。
     expect(data(await call(tool(1, "search_posts", {}), headers)).items).toEqual([
       expect.objectContaining({ id: postId(1) }),
     ]);
-    expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(forbidden);
+    expect(failureText(await call(tool(2, "list_drafts"), headers))).toBe(forbidden);
     expect(
-      errorOf(await call(tool(3, "create_draft", { requestId: "unmapped" }), headers)),
-    ).toMatchObject(forbidden);
+      failureText(await call(tool(3, "create_draft", { requestId: "unmapped" }), headers)),
+    ).toBe(forbidden);
     expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(2);
   });
 
@@ -551,7 +646,7 @@ describe("MCP authorization", () => {
     for (const [index, jwt] of rejected.entries())
       expect(
         errorOf(await call(tool(index + 2, "list_drafts"), { ...assertion(jwt), ...cookie })),
-      ).toMatchObject(unauthorized);
+      ).toMatchObject(rejectedToken);
   });
 
   it("grants an /auth/login person every scope, as the site does, whatever the mappings say", async () => {
@@ -599,10 +694,19 @@ describe("MCP authorization", () => {
     const { call, sql } = setup(scopes({ identity: "client", scopes: ["publish"] }));
     // /auth/login のアプリに Service Auth が加わっても、email を持たないトークンは管理者にしない。
     const loginService = await token(loginAudience, { sub: "", common_name: "client" });
-    for (const headers of [assertion(loginService), session(loginService)])
-      expect(
-        errorOf(await call(tool(1, "create_draft", { requestId: "login-service" }), headers)),
-      ).toMatchObject(unauthorized);
+    expect(
+      errorOf(
+        await call(
+          tool(1, "create_draft", { requestId: "login-service" }),
+          assertion(loginService),
+        ),
+      ),
+    ).toMatchObject(rejectedToken);
+    expect(
+      errorOf(
+        await call(tool(1, "create_draft", { requestId: "login-service" }), session(loginService)),
+      ),
+    ).toMatchObject(unauthorized);
     // email はあっても sub の無い login トークンも同じ。
     const noSubject = await token(loginAudience, { sub: "", email: "owner@example.test" });
     expect(errorOf(await call(tool(2, "list_drafts"), session(noSubject)))).toMatchObject(
@@ -617,8 +721,8 @@ describe("MCP authorization", () => {
     expect((await call(tool(1, "list_drafts"), assertion(editor))).status).toBe(200);
     // 段階は対応付けどおりで、それより上は拒む。
     expect(
-      errorOf(await call(tool(2, "create_draft", { requestId: "editor" }), assertion(editor))),
-    ).toMatchObject(forbidden);
+      failureText(await call(tool(2, "create_draft", { requestId: "editor" }), assertion(editor))),
+    ).toBe(forbidden);
   });
 
   it("rejects unsigned, wrongly signed, early and incomplete tokens", async () => {
@@ -649,7 +753,7 @@ describe("MCP authorization", () => {
     ];
     for (const [index, jwt] of rejected.entries())
       expect(errorOf(await call(tool(index + 1, "list_drafts"), assertion(jwt)))).toMatchObject(
-        unauthorized,
+        rejectedToken,
       );
   });
 
@@ -773,10 +877,10 @@ describe("MCP authorization", () => {
     });
     // スコープを減らすと同じトークンでも書き込みを拒否する。
     config.MCP_ACCESS_SCOPES = scopes({ identity: "editor", scopes: ["draft-read"] });
-    expect(errorOf(await create(2))).toMatchObject(forbidden);
+    expect(failureText(await create(2))).toBe(forbidden);
     // 対応付けを外すと、認証済みのサービストークンは読み取りだけが残る。
     config.MCP_ACCESS_SCOPES = undefined;
-    expect(errorOf(await create(3))).toMatchObject(forbidden);
+    expect(failureText(await create(3))).toBe(forbidden);
     // 対応付けは要求ごとに読むため、戻せば再び書き込める。
     config.MCP_ACCESS_SCOPES = scopes({ identity: "editor", scopes: ["draft-write"] });
     expect(data(await create(4))).toHaveProperty("id");
@@ -800,12 +904,12 @@ describe("MCP authorization", () => {
       call(tool(id, name, args), assertion(await serviceToken(clientId)));
     // scopes を持たない要素と、配列でない scopes の要素は読み取りだけを許す。
     for (const [index, clientId] of ["reader", "narrow"].entries())
-      expect(errorOf(await run(index + 1, "list_drafts", {}, clientId))).toMatchObject(forbidden);
+      expect(failureText(await run(index + 1, "list_drafts", {}, clientId))).toBe(forbidden);
     expect(data(await run(3, "search_posts", {}, "narrow")).items).toEqual([]);
     // 未知のスコープは無視して、有効なスコープだけを残す。
     expect((await run(4, "list_drafts", {}, "writer")).status).toBe(200);
     expect(
-      errorOf(
+      failureText(
         await run(
           5,
           "publish_saved_post",
@@ -813,13 +917,15 @@ describe("MCP authorization", () => {
           "writer",
         ),
       ),
-    ).toMatchObject(forbidden);
+    ).toBe(forbidden);
     // 解析できない設定と配列でない設定は、対応付けなしとして扱う。
     for (const raw of ["{", '{"identity":"writer","scopes":["publish"]}']) {
       const other = setup(raw);
       expect(
-        errorOf(await other.call(tool(6, "list_drafts"), assertion(await serviceToken("writer")))),
-      ).toMatchObject(forbidden);
+        failureText(
+          await other.call(tool(6, "list_drafts"), assertion(await serviceToken("writer"))),
+        ),
+      ).toBe(forbidden);
     }
   });
 
@@ -827,11 +933,13 @@ describe("MCP authorization", () => {
     const { call, config, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     config.MCP_ACCESS_AUD = "";
     insert(sql, postId(1), "published", "公開された記事");
-    const headers = assertion(await serviceToken("writer"));
-    expect(data(await call(tool(1, "search_posts", {}), headers)).items).toEqual([
+    expect(data(await call(tool(1, "search_posts", {}))).items).toEqual([
       expect.objectContaining({ id: postId(1) }),
     ]);
-    expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(unauthorized);
+    // 検証する AUD が無いヘッダーのトークンは、公開ツールでも認証の失敗として返す。
+    const headers = assertion(await serviceToken("writer"));
+    expect(errorOf(await call(tool(1, "search_posts", {}), headers))).toMatchObject(rejectedToken);
+    expect(errorOf(await call(tool(2, "list_drafts"), headers))).toMatchObject(rejectedToken);
     expect(
       (await call(tool(3, "list_drafts"), session(await userToken("owner@example.test")))).status,
     ).toBe(200);
@@ -991,6 +1099,112 @@ describe("MCP authorization", () => {
   });
 });
 
+describe("MCP audit", () => {
+  it("records successful writes with the state a save replaced, and nothing for reads or denials", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("writer"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
+    const id = text(data(await run(1, "create_draft", { requestId: "audit" })).id);
+    const first = text(data(await run(2, "get_draft", { identifier: id })).version);
+    const kept = {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "残したい本文" }] }],
+    };
+    const saved = data(
+      await run(3, "save_draft", {
+        identifier: id,
+        expectedVersion: first,
+        title: "一回目",
+        body: kept,
+      }),
+    );
+    data(
+      await run(4, "save_draft", {
+        identifier: id,
+        expectedVersion: text(saved.version),
+        title: "上書き",
+        body: EMPTY_DOCUMENT,
+      }),
+    );
+    // 段階の不足と読み取りは記録しない。
+    expect(
+      failureText(
+        await run(5, "publish_saved_post", {
+          identifier: id,
+          expectedVersion: text(saved.version),
+        }),
+      ),
+    ).toBe(forbidden);
+    data(await run(6, "list_drafts", {}));
+    const recorded = rows(sql);
+    expect(recorded.map((row) => [row.caller, row.tool, row.post_id])).toEqual([
+      ["writer", "create_draft", id],
+      ["writer", "save_draft", id],
+      ["writer", "save_draft", id],
+    ]);
+    expect(recorded[0].previous_json).toBeNull();
+    expect(previousOf(recorded[1]).editable).toMatchObject({
+      id,
+      title: "無題",
+      updated_at: first,
+    });
+    // 上書きされた内容（一回目の題と本文）を手で戻せる。
+    const replaced = previousOf(recorded[2]).editable;
+    expect(replaced).toMatchObject({ id, title: "一回目", body: kept, updated_at: saved.version });
+    expect(replaced).not.toHaveProperty("editing_state");
+    expect(previousOf(recorded[2])).not.toHaveProperty("base");
+  });
+
+  it("keeps both the working draft and the post beneath it when a post is deleted", async () => {
+    const { call, sql } = setup();
+    const owner = session(await userToken("owner@example.test"));
+    insert(sql, postId(1), "published", "公開中の題");
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), owner);
+    const saved = data(
+      await run(1, "save_draft", {
+        identifier: postId(1),
+        expectedVersion: "2026-09-01",
+        title: "作業中の題",
+      }),
+    );
+    data(await run(2, "delete_post", { identifier: postId(1), expectedVersion: saved.version }));
+    expect(statusOf(sql, postId(1))).toBeUndefined();
+    const [, removed] = rows(sql);
+    expect(removed).toMatchObject({
+      caller: "owner@example.test",
+      tool: "delete_post",
+      post_id: postId(1),
+    });
+    expect(previousOf(removed)).toMatchObject({
+      editable: { id: postId(1), title: "作業中の題", has_draft: 1 },
+      base: { id: postId(1), title: "公開中の題", status: "published" },
+    });
+  });
+
+  it("drops rows past the retention period and never fails a write over the record", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("writer"));
+    const old = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    const recent = new Date(Date.now() - 29 * 86_400_000).toISOString();
+    for (const at of [old, recent])
+      sql
+        .prepare("INSERT INTO mcp_audit(at,caller,tool,post_id,previous_json) VALUES(?,?,?,?,?)")
+        .run(at, "earlier", "create_draft", null, null);
+    data(await call(tool(1, "create_draft", { requestId: "retention" }), headers));
+    expect(sql.prepare("SELECT at FROM mcp_audit WHERE caller='earlier'").all()).toEqual([
+      { at: recent },
+    ]);
+    // 記録に失敗しても、済んだ書き込みはツールの失敗にしない。
+    sql.exec("DROP TABLE mcp_audit");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      data(await call(tool(2, "create_draft", { requestId: "unrecorded" }), headers)),
+    ).toHaveProperty("id");
+    expect(error).toHaveBeenCalledWith("MCP audit failed", "create_draft", expect.anything());
+    error.mockRestore();
+  });
+});
+
 /** ハンドラーの拒否。同期的に投げる error も promise の拒否も同じ形で受ける。 */
 async function rejection(run: () => unknown) {
   try {
@@ -1005,14 +1219,36 @@ describe("MCP route", () => {
   const json = { "Content-Type": "application/json" };
   const sameOrigin = { ...json, Origin: "https://blog.example" };
   it("keeps the route same-origin, uncached and limited to POST with a bounded body", async () => {
-    expect(
-      await rejection(() =>
-        onPost(route(" ".repeat(560_001), { ...json, "Cf-Access-Jwt-Assertion": "token" }).event),
-      ),
-    ).toMatchObject({ status: 413 });
+    // 検証できないヘッダーの資格情報は、本文を読む前に 401 で断る（大きな本文でも 413 にしない）。
+    const forged = route(" ".repeat(MAX_BODY_BYTES + 1), {
+      ...json,
+      "Cf-Access-Jwt-Assertion": "token",
+    });
+    await onPost(forged.event);
+    expect(forged.sent).toEqual([
+      {
+        status: 401,
+        body: {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32001, message: "Access のトークンを確認できません" },
+        },
+      },
+    ]);
+    expect(forged.event.request.bodyUsed).toBe(false);
+    expect(forged.headers.get("Cache-Control")).toBe("private, no-store");
+    // Access が受け付けなかったサービストークン（Client ID だけが届く）も同じ。
+    const clientId = route(JSON.stringify(rpc(1, "ping")), {
+      ...json,
+      "CF-Access-Client-Id": "writer",
+    });
+    await onPost(clientId.event);
+    expect(clientId.sent).toMatchObject([{ status: 401 }]);
     // 宣言された長さが上限を超えれば、本文を読まずに断る。
     expect(
-      await rejection(() => onPost(route("{}", { ...json, "Content-Length": "560001" }).event)),
+      await rejection(() =>
+        onPost(route("{}", { ...json, "Content-Length": String(ANONYMOUS_BODY_BYTES + 1) }).event),
+      ),
     ).toMatchObject({ status: 413 });
     // 長さを宣言しないストリームも、上限を超えた時点で断る。
     const chunk = new TextEncoder().encode(" ".repeat(100_000));
@@ -1063,27 +1299,87 @@ describe("MCP route", () => {
     await onPost(notification.event);
     expect(notification.sent).toEqual([{ status: 202, body: "" }]);
     expect(notification.headers.get("Cache-Control")).toBe("private, no-store");
-    // 検証できない資格情報は、付けていても小さな本文の上限のまま。
+    // 検証できない Cookie は匿名として扱い、小さな本文の上限のまま。
     expect(
       await rejection(() =>
         onPost(
-          route(JSON.stringify(rpc(1, "ping")).padEnd(16_385), {
-            ...json,
-            "Cf-Access-Jwt-Assertion": "token",
+          route(JSON.stringify(rpc(1, "ping")).padEnd(ANONYMOUS_BODY_BYTES + 1), {
+            ...sameOrigin,
+            Cookie: "CF_Authorization=forged",
           }).event,
         ),
       ),
     ).toMatchObject({ status: 413 });
     // 検証できた資格情報がある要求は、境界の長さまで受け付ける。
+    const verified = { ACCESS_TEAM_DOMAIN: team, MCP_ACCESS_AUD: mcpAudience };
     const limit = route(
-      JSON.stringify(rpc(1, "ping")).padEnd(560_000),
+      JSON.stringify(rpc(1, "ping")).padEnd(MAX_BODY_BYTES),
       { ...json, ...assertion(await serviceToken("anyone")) },
       "POST",
-      { ACCESS_TEAM_DOMAIN: team, MCP_ACCESS_AUD: mcpAudience },
+      verified,
     );
     await onPost(limit.event);
     expect(limit.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     expect(limit.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(
+      await rejection(async () =>
+        onPost(
+          route(
+            JSON.stringify(rpc(1, "ping")).padEnd(MAX_BODY_BYTES + 1),
+            { ...json, ...assertion(await serviceToken("anyone")) },
+            "POST",
+            verified,
+          ).event,
+        ),
+      ),
+    ).toMatchObject({ status: 413 });
+  });
+
+  it("lets the catalog, not the byte cap, limit a verified caller's multibyte input", async () => {
+    const config = {
+      ACCESS_TEAM_DOMAIN: team,
+      MCP_ACCESS_AUD: mcpAudience,
+      MCP_ACCESS_SCOPES: scopes({ identity: "writer", scopes: ["draft-write"] }),
+    };
+    const writer = { ...json, ...assertion(await serviceToken("writer")) };
+    const send = async (payload: string) => {
+      const sent = route(payload, writer, "POST", config);
+      await onPost(sent.event);
+      expect(sent.sent).toHaveLength(1);
+      const [{ status, body: value }] = sent.sent;
+      return failureText({ status, body: value });
+    };
+    const largest = JSON.stringify(tool(1, "save_draft", input(550_000)));
+    expect(JSON.stringify(input(550_000))).toHaveLength(550_000);
+    const escaped = asciiOnly(largest);
+    expect(new TextEncoder().encode(largest).byteLength).toBeGreaterThan(1_600_000);
+    expect(escaped.length).toBeGreaterThan(3_200_000);
+    expect(escaped.length).toBeLessThanOrEqual(MAX_BODY_BYTES);
+    // catalog が受け付ける最大の入力は、UTF-8 でも \uXXXX でも本文の上限に収まり、ツールまで届く。
+    for (const payload of [largest, escaped])
+      expect(await send(payload)).toBe("NOT_FOUND: 記事が見つかりません");
+    // それを超える入力は本文の上限ではなく catalog の検証で断る。
+    expect(await send(asciiOnly(JSON.stringify(tool(2, "save_draft", input(550_001)))))).toBe(
+      "INVALID_INPUT: 入力が長すぎます",
+    );
+  });
+
+  it("gives the dev manager cookie the verified body limit on the dev server", async () => {
+    const large = JSON.stringify(rpc(1, "ping")).padEnd(ANONYMOUS_BODY_BYTES + 1);
+    const devCookie = (sent: ReturnType<typeof route>) => {
+      Object.defineProperty(sent.event, "cookie", {
+        value: { get: (name: string) => (name === DEV_MANAGER_COOKIE ? { value: "1" } : null) },
+      });
+      return sent;
+    };
+    // 本番のビルドでは dev の Cookie は何も広げない。
+    expect(await rejection(() => onPost(devCookie(route(large, json)).event))).toMatchObject({
+      status: 413,
+    });
+    vi.mocked(isDevServer).mockReturnValue(true);
+    const dev = devCookie(route(large, json));
+    await onPost(dev.event);
+    expect(dev.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
   });
 
   it("refuses cross-site and form-shaped requests that a browser could send with the cookie", async () => {
@@ -1118,8 +1414,13 @@ describe("MCP route", () => {
     await onPost(allowed.event);
     expect(allowed.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     // ヘッダーの資格情報はページから付けられないため、Origin なしでも受け付ける。
-    const header = route(ping, { ...json, ...cookie, "Cf-Access-Jwt-Assertion": "token" });
+    const header = route(
+      ping,
+      { ...json, ...cookie, ...assertion(await serviceToken("anyone")) },
+      "POST",
+      { ACCESS_TEAM_DOMAIN: team, MCP_ACCESS_AUD: mcpAudience },
+    );
     await onPost(header.event);
-    expect(header.sent).toHaveLength(1);
+    expect(header.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
   });
 });

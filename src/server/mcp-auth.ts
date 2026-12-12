@@ -1,7 +1,7 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
 import type { JWTVerifyGetKey } from "jose";
 import { accessToken, verifyAccessToken } from "./access";
-import { catalog, ToolError } from "../webmcp/catalog";
+import { ToolError } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -18,19 +18,33 @@ export const scopeLevels = {
 } as const;
 export type Scope = keyof typeof scopeLevels;
 /**
- * catalog の定義から必要なスコープを導出する。公開ツールは read、消すと戻せない操作（記事の削除と画像の掃除）は admin、
- * それ以外の取り消しの効かない操作（consequential）は publish、残りは readOnly なら draft-read、書き込みなら draft-write。
+ * MCP で公開するツールごとに必要なスコープ。catalog の注釈から導かず、ここに明示する。
+ * MCP に新しいツールを出すときは、ここに段階を書くまで呼び出せず一覧にも出ない（mcp.test が欠けを検出する）。
+ * 消すと戻せない操作（記事の削除と画像の掃除）は、ブラウザーでは確認ダイアログを挟むため、エージェントには既定で許さない admin にする。
  */
+export const toolScopes: Readonly<Record<string, Scope>> = {
+  search_posts: "read",
+  list_posts: "read",
+  list_tags: "read",
+  get_post: "read",
+  get_post_outline: "read",
+  export_post: "read",
+  list_images: "draft-read",
+  export_original_image: "draft-read",
+  list_drafts: "draft-read",
+  get_draft: "draft-read",
+  save_draft: "draft-write",
+  create_draft: "draft-write",
+  publish_saved_post: "publish",
+  delete_post: "admin",
+  cleanup_unused_images: "admin",
+};
+/** ツールに必要なスコープ。対応表に無いツールは実行できない。 */
 export function requiredScope(name: string): Scope {
-  const definition = catalog.find((entry) => entry.name === name);
-  if (!definition) throw new ToolError("UNKNOWN_TOOL", "未対応のツールです");
-  if (definition.scope === "public") return "read";
-  if (irreversible.has(name)) return "admin";
-  if (definition.annotations.consequentialHint) return "publish";
-  return definition.annotations.readOnlyHint ? "draft-read" : "draft-write";
+  const scope = Object.hasOwn(toolScopes, name) ? toolScopes[name] : undefined;
+  if (!scope) throw new ToolError("UNKNOWN_TOOL", "未対応のツールです");
+  return scope;
 }
-/** ブラウザーでは確認ダイアログを挟む、消すと戻せない操作。エージェントには既定で許さない。 */
-const irreversible = new Set(["delete_post", "cleanup_unused_images"]);
 function isScope(value: unknown): value is Scope {
   return typeof value === "string" && Object.hasOwn(scopeLevels, value);
 }
@@ -63,7 +77,7 @@ function grants(event: AuthEvent): ScopeGrant[] {
 }
 /** トークンの出所。login は /auth/login を保護するアプリのセッション、mcp は /mcp 用アプリのトークン。 */
 type TokenOrigin = "login" | "mcp";
-interface Caller {
+export interface Caller {
   identity: string;
   origin: TokenOrigin;
 }
@@ -125,23 +139,36 @@ export interface McpAccess {
   manager: boolean;
 }
 /**
- * 呼び出し元ごとに認可する。level は許可した段階、manager は下書きを含む可視範囲を決める。
- * 認証・権限の不足は ToolError の code で伝える。
+ * ヘッダーで資格情報を送ったのに検証できない要求の失敗。期限切れ・取り消し・偽造を匿名の読み取りにすり替えず、
+ * 認証の失敗として伝える。Cookie はブラウザーが自動で送るため、検証できなくても匿名として扱う（null）。
+ * サービストークンの Client ID だけが届く場合（Access が受け付けず JWT を付けなかった）も同じ。
  */
-export async function authorizeMcp(
+export function unverifiedCredential(request: Request, caller: Caller | null): ToolError | null {
+  if (caller) return null;
+  if (request.headers.has("Cf-Access-Jwt-Assertion"))
+    return new ToolError("UNAUTHORIZED", "Access のトークンを確認できません");
+  if (request.headers.has("CF-Access-Client-Id"))
+    return new ToolError("UNAUTHORIZED", "サービストークンを確認できません");
+  return null;
+}
+/** dev の管理者 Cookie を持つか（開発サーバーでだけ有効）。 */
+export function isDevManager(event: Pick<AuthEvent, "cookie">): boolean {
+  return isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1";
+}
+/**
+ * 呼び出し元と、そこに許した段階を決める。level は許可した段階、manager は下書きを含む可視範囲を決める。
+ * ヘッダーの資格情報を検証できなければ UNAUTHORIZED の ToolError を投げる。
+ */
+export async function resolveMcpAccess(
   event: AuthEvent,
-  name: string,
   getKey?: JWTVerifyGetKey,
 ): Promise<McpAccess> {
-  const required = scopeLevels[requiredScope(name)];
   // dev の管理者 Cookie はすべてのスコープを持つ。本番の Access セッションは以下のアイデンティティ解決で扱う。
-  if (isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1")
+  if (isDevManager(event))
     return { clientId: "access", owner: true, level: scopeLevels.admin, manager: true };
   const caller = await identifyCaller(event, getKey);
-  // サービストークンを送ったのに検証済みのトークンが無いときは、期限切れや取り消しを匿名の読み取りに
-  // すり替えず認証の失敗として伝える。Access がヘッダーを取り除く構成では何もしない。
-  if (!caller && event.request.headers.has("CF-Access-Client-Id"))
-    throw new ToolError("UNAUTHORIZED", "サービストークンを確認できません");
+  const rejected = unverifiedCredential(event.request, caller);
+  if (rejected) throw rejected;
   let level: number = scopeLevels.read;
   if (caller?.origin === "login") {
     // /auth/login の利用者はサイトの管理画面と同じく管理者として扱う。MCP だけを狭めても同じ Cookie で
@@ -153,15 +180,27 @@ export async function authorizeMcp(
       if (grant.identity === identity)
         for (const scope of grant.scopes) level = Math.max(level, scopeLevels[scope]);
   }
-  if (required > scopeLevels.read) {
-    if (!caller) throw new ToolError("UNAUTHORIZED", "認証が必要です");
-    if (level < required) throw new ToolError("FORBIDDEN", "権限が不足しています");
-  }
-  // 公開ツールは認証なしで許す。認証済みなら可視範囲とidに反映する。
   return {
     clientId: caller?.identity ?? null,
     owner: caller?.origin === "login",
     level,
     manager: level >= scopeLevels["draft-read"],
   };
+}
+/**
+ * ツールの呼び出しを認可する。認証の不足は UNAUTHORIZED、段階の不足は FORBIDDEN の ToolError で伝える。
+ * 公開ツールは認証なしで許し、認証済みなら可視範囲とidに反映する。
+ */
+export async function authorizeMcp(
+  event: AuthEvent,
+  name: string,
+  getKey?: JWTVerifyGetKey,
+): Promise<McpAccess> {
+  const required = scopeLevels[requiredScope(name)];
+  const access = await resolveMcpAccess(event, getKey);
+  if (required > scopeLevels.read) {
+    if (!access.clientId) throw new ToolError("UNAUTHORIZED", "認証が必要です");
+    if (access.level < required) throw new ToolError("FORBIDDEN", "権限が不足しています");
+  }
+  return access;
 }
