@@ -13,6 +13,8 @@ import {
 import type { SaveIntent } from "~/server/posts";
 import { StickyHeader } from "~/components/molecules/sticky-header";
 import { BlogTopbar } from "~/components/molecules/topbar";
+import { ConfirmationDialog } from "~/components/molecules/confirmation-dialog";
+import { EditorDock } from "~/components/molecules/editor-dock";
 import {
   $,
   component$,
@@ -387,6 +389,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   }));
   const editorMount = useSignal<HTMLElement>();
   const formattingToolbar = useSignal<HTMLElement>();
+  const unpublishDialog = useSignal<HTMLDialogElement>();
   const controller = useSignal<NoSerialize<EditorController>>();
   const autosaver = useSignal<NoSerialize<DraftAutosaver>>();
   const ui = useStore<EditorUiState>({
@@ -561,14 +564,8 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             editable={ui.mode === "edit"}
             onPublicationToggle$={$(async () => {
               if (ui.publishing || ui.mode !== "edit") return;
-              if (ui.status === "published" && window.confirm("この記事を非公開にしますか？")) {
-                ui.publishing = true;
-                try {
-                  await saveDraft$("unpublish");
-                } finally {
-                  ui.publishing = false;
-                }
-              } else if (ui.status === "draft") await publish$();
+              if (ui.status === "published") unpublishDialog.value?.showModal();
+              else if (ui.status === "draft") await publish$();
             })}
             onDateInput$={$((value) => {
               if (value) ui.publishedAt = value;
@@ -603,73 +600,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         </BlogPaper>
 
         {ui.mode === "edit" && (
-          <aside q:slot="bottom" class="editor-dock" aria-label="記事編集ツール">
-            <div
-              ref={formattingToolbar}
-              class="editor-formatting"
-              role="toolbar"
-              aria-label="本文の書式"
-              preventdefault:mousedown
-              onMouseDown$={() => {}}
-            >
-              <button
-                type="button"
-                title="元に戻す"
-                aria-label="元に戻す"
-                onClick$={() => command$({ type: "undo" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 0 12" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="やり直す"
-                aria-label="やり直す"
-                onClick$={() => command$({ type: "redo" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="表を挿入"
-                aria-label="表を挿入"
-                data-insert-table
-                onClick$={() => command$({ type: "palette", command: "table" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="画像をアップロード"
-                aria-label="画像をアップロード"
-                onClick$={() => command$({ type: "palette", command: "upload-image" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M3 3h18v18H3zM3 17l6-6 5 5 3-3 4 4" />
-                  <circle cx="16" cy="8" r="1.5" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="リンクを挿入"
-                aria-label="リンクを挿入"
-                data-insert-link
-                onClick$={() => command$({ type: "palette", command: "link" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 1 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"
-                    transform="translate(1 0)"
-                  />
-                </svg>
-              </button>
-            </div>
-          </aside>
+          <EditorDock q:slot="bottom" toolbarRef={formattingToolbar} onCommand$={command$} />
         )}
       </VirtualKeyboardViewport>
 
@@ -677,6 +608,28 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         <p class="editor-error" role="alert">
           {ui.error}
         </p>
+      )}
+      {props.canEdit !== false && (
+        <ConfirmationDialog
+          id="unpublish"
+          dialog={unpublishDialog}
+          title="記事を非公開にしますか"
+          subject={ui.title || "無題"}
+          description="読者からは見えなくなります。内容は残り、あとで公開し直せます。"
+          confirmLabel="非公開にする"
+          busy={ui.publishing}
+          error={ui.publishing ? "" : ui.error}
+          onConfirm$={$(async () => {
+            if (ui.publishing) return;
+            ui.publishing = true;
+            try {
+              await saveDraft$("unpublish");
+            } finally {
+              ui.publishing = false;
+            }
+            if (!ui.error) unpublishDialog.value?.close();
+          })}
+        />
       )}
     </ArticleStyleBoundary>
   );

@@ -33,6 +33,7 @@ export const ArticleEditButton = component$((props: ArticleEditButtonProps) => {
 });
 
 const editButtonStyles = css`
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -45,6 +46,14 @@ const editButtonStyles = css`
   font-weight: inherit;
   line-height: inherit;
   cursor: pointer;
+  touch-action: manipulation;
+  /* Grow the hit area to the pointer's needs without moving the label. */
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - var(--edit-button-hit)) / 2));
+    inset-inline: min(0px, calc((100% - var(--edit-button-hit)) / 2));
+  }
   /* Center the same line box as the site name, with the smaller label on its baseline. */
   & .article-edit-line {
     font-size: var(--topbar-site-size, 16px);
@@ -71,6 +80,15 @@ const editButtonStyles = css`
       color: var(--link);
       background: var(--highlight);
     }
+  }
+  @media (pointer: fine), (pointer: none) {
+    --edit-button-hit: 32px;
+  }
+  @media (pointer: coarse) {
+    --edit-button-hit: 44px;
+  }
+  &:active {
+    color: var(--link-hover);
   }
   &:focus-visible {
     outline: 1px solid var(--red);

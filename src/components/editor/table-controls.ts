@@ -70,8 +70,8 @@ export function handlePosition(
 ): { x: number; y: number } {
   return axis === "row"
     ? {
-        // The visible 14px handle touches the rule. Its pseudo-element expands
-        // the pointer target to 24px without adding visible whitespace.
+        // The visible 14px handle touches the rule. Its pseudo-element expands the
+        // pointer target (24px, or 44px across for touch) without visible whitespace.
         x: Math.max(12, Math.min(table.x - 7, viewportWidth - 12)) - mount.x,
         y: item.y - mount.y + item.height / 2,
       }
@@ -347,7 +347,7 @@ class TableControls {
           button.setAttribute("aria-label", `${index + 1}${axis === "row" ? "行" : "列"}目の操作`);
           button.setAttribute("aria-haspopup", "menu");
           button.setAttribute("aria-expanded", "false");
-          button.textContent = axis === "row" ? "⋮" : "⋯";
+          // The grip is drawn by CSS (editor-chrome-styles.tsx); the label names it.
           const handle = { table, position, axis, index, button, tableDOM, itemDOM };
           const disabledReason = reorderDisabledReason(table);
           button.title = disabledReason
