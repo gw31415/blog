@@ -1,14 +1,13 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
-import { canManagePosts } from "./access";
+import type { JWTVerifyGetKey } from "jose";
+import { verifyAccessIdentity } from "./access";
 import { catalog, ToolError, type ToolName } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
+import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
-type AuthEvent = Pick<RequestEventCommon, "request" | "env" | "sharedMap" | "cookie">;
-interface Client {
-  id: string;
-  token: string;
-  scopes: Scope[];
-}
+type AuthEvent = Pick<RequestEventCommon, "request" | "env"> & {
+  cookie: { get(name: string): { value: string } | null | undefined };
+};
 /** 弱い順のスコープ。上の段階は下の段階の権限を含む。 */
 export const scopeLevels = { read: 0, "draft-read": 1, "draft-write": 2, publish: 3 } as const;
 export type Scope = keyof typeof scopeLevels;
@@ -33,50 +32,63 @@ export function requiredScope(name: string): Scope {
 function isScope(value: unknown): value is Scope {
   return typeof value === "string" && Object.hasOwn(scopeLevels, value);
 }
-/** MCP_CLIENTS（id・token・scopes のJSON配列）の呼び出し元一覧。 */
-function clients(event: AuthEvent): Client[] {
+/** 認証済みアイデンティティ（email またはサービストークンの Client ID）と、そこで許すスコープの対応付け。 */
+interface ScopeGrant {
+  identity: string;
+  scopes: Scope[];
+}
+/** MCP_ACCESS_SCOPES（identity・scopes のJSON配列）の対応付け。秘密は含まない。 */
+function grants(event: AuthEvent): ScopeGrant[] {
   let value: unknown;
   try {
-    value = JSON.parse(event.env.get("MCP_CLIENTS") ?? "");
+    value = JSON.parse(event.env.get("MCP_ACCESS_SCOPES") ?? "");
   } catch {
-    // 解析できない設定は呼び出し元なしとして扱い、公開ツールだけを残す。
+    // 解析できない設定は対応付けなしとして扱い、認証済みの既定の扱いだけを残す。
     return [];
   }
   if (!Array.isArray(value)) return [];
   // 形式が不正な要素と未知のスコープだけを無視する。
   return value.flatMap((item: unknown) => {
-    if (
-      !isRecord(item) ||
-      typeof item.id !== "string" ||
-      typeof item.token !== "string" ||
-      !item.id ||
-      !item.token
-    )
-      return [];
+    if (!isRecord(item) || typeof item.identity !== "string" || !item.identity) return [];
     const scopes = Array.isArray(item.scopes) ? item.scopes.filter(isScope) : [];
-    return [{ id: item.id, token: item.token, scopes }];
+    return [{ identity: item.identity, scopes }];
   });
 }
-function presentedToken(request: Request): string | null {
-  return request.headers.get("Authorization")?.match(/^Bearer +(\S+)$/i)?.[1] ?? null;
+/** トークンの出所。login は /auth/login を保護するアプリのセッション、mcp は /mcp 用アプリのトークン。 */
+type TokenOrigin = "login" | "mcp";
+interface Caller {
+  identity: string;
+  origin: TokenOrigin;
 }
-const encoder = new TextEncoder();
-async function digest(value: string) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-}
-/** 先頭の違いで打ち切らず、一致した位置を応答時間から推測させない。 */
-function sameDigest(a: Uint8Array, b: Uint8Array) {
-  let difference = a.length ^ b.length;
-  for (let index = 0; index < a.length; index++) difference |= (a[index] ?? 0) ^ (b[index] ?? 0);
-  return difference === 0;
-}
-/** 提示側・設定側をともにハッシュ化して比べる。どの要素に一致したかも応答時間に映さない。 */
-async function matchingClient(configured: Client[], token: string) {
-  const presented = await digest(token);
-  let matched: Client | undefined;
-  for (const client of configured)
-    if (sameDigest(await digest(client.token), presented)) matched ??= client;
-  return matched;
+/**
+ * Access のトークンから呼び出し元を特定する。ヘッダーは /mcp 用アプリから、ヘッダーがなければ Cookie は
+ * /auth/login のアプリから検証し、成立しなければもう一方の AUD でも確かめる。ヘッダーがあるときは Cookie にフォールバックしない。
+ */
+async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Caller | null> {
+  const ACCESS_TEAM_DOMAIN = event.env.get("ACCESS_TEAM_DOMAIN");
+  const audiences: [TokenOrigin, string | undefined][] = event.request.headers.has(
+    "Cf-Access-Jwt-Assertion",
+  )
+    ? [
+        ["mcp", event.env.get("MCP_ACCESS_AUD")],
+        ["login", event.env.get("ACCESS_AUD")],
+      ]
+    : [
+        ["login", event.env.get("ACCESS_AUD")],
+        ["mcp", event.env.get("MCP_ACCESS_AUD")],
+      ];
+  for (const [origin, ACCESS_AUD] of audiences) {
+    // AUD が空・未設定の経路は検証しない。
+    if (!ACCESS_AUD?.trim()) continue;
+    const verified = await verifyAccessIdentity(
+      event.request,
+      { ACCESS_TEAM_DOMAIN, ACCESS_AUD },
+      getKey,
+    );
+    const identity = verified?.email ?? verified?.commonName;
+    if (identity) return { identity, origin };
+  }
+  return null;
 }
 export interface McpAccess {
   clientId: string | null;
@@ -87,22 +99,31 @@ export interface McpAccess {
  * 呼び出し元ごとに認可する。level は許可した段階、manager は下書きを含む可視範囲を決める。
  * 認証・権限の不足は ToolError の code で伝える。
  */
-export async function authorizeMcp(event: AuthEvent, name: string): Promise<McpAccess> {
+export async function authorizeMcp(
+  event: AuthEvent,
+  name: string,
+  getKey?: JWTVerifyGetKey,
+): Promise<McpAccess> {
   const required = scopeLevels[requiredScope(name)];
-  // Access の管理者（devでは開発用Cookie）はすべてのスコープを持つ。
-  if (await canManagePosts(event))
+  // dev の管理者 Cookie はすべてのスコープを持つ。本番の Access セッションは以下のアイデンティティ解決で扱う。
+  if (isDevServer() && event.cookie.get(DEV_MANAGER_COOKIE)?.value === "1")
     return { clientId: "access", level: scopeLevels.publish, manager: true };
-  const token = presentedToken(event.request);
-  const client = token === null ? undefined : await matchingClient(clients(event), token);
+  const caller = await identify(event, getKey);
   let level: number = scopeLevels.read;
-  for (const scope of client?.scopes ?? []) level = Math.max(level, scopeLevels[scope]);
+  if (caller) {
+    const granted = grants(event).filter((grant) => grant.identity === caller.identity);
+    for (const grant of granted)
+      for (const scope of grant.scopes) level = Math.max(level, scopeLevels[scope]);
+    // 対応付けのない /auth/login セッションは管理者として全スコープを、/mcp 用トークンは読み取りだけを許す。
+    if (!granted.length && caller.origin === "login") level = scopeLevels.publish;
+  }
   if (required > scopeLevels.read) {
-    if (!client) throw new ToolError("UNAUTHORIZED", "認証が必要です");
+    if (!caller) throw new ToolError("UNAUTHORIZED", "認証が必要です");
     if (level < required) throw new ToolError("FORBIDDEN", "権限が不足しています");
   }
-  // 公開ツールは認証なしで許す。有効なトークンなら可視範囲とidに反映する。
+  // 公開ツールは認証なしで許す。認証済みなら可視範囲とidに反映する。
   return {
-    clientId: client?.id ?? null,
+    clientId: caller?.identity ?? null,
     level,
     manager: level >= scopeLevels["draft-read"],
   };

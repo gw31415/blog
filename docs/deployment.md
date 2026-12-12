@@ -4,17 +4,17 @@
 
 リポジトリ側の設定の正本は [cloudflare.config.ts](../cloudflare.config.ts) です。ここでは設定と運用手順を記し、Cloudflare側の現在のデプロイ・データ・ポリシーの状態を保証するものではありません。
 
-| 項目             | 設定                                |
-| ---------------- | ----------------------------------- |
-| Worker           | `blog`                              |
-| 公開ドメイン     | `amas.dev`（Custom Domain）         |
-| Workerエントリー | `dist/_worker.js`                   |
-| 静的アセット     | `dist/`、binding `ASSETS`           |
-| D1               | `blog-posts`、binding `DB`          |
-| R2               | `blog-images`、binding `IMAGES`     |
-| 定期処理         | 毎時17分、未参照AVIF/SVGの回収      |
-| Access設定       | `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` |
-| MCPクライアント  | `MCP_CLIENTS`（省略可）             |
+| 項目             | 設定                                             |
+| ---------------- | ------------------------------------------------ |
+| Worker           | `blog`                                           |
+| 公開ドメイン     | `amas.dev`（Custom Domain）                      |
+| Workerエントリー | `dist/_worker.js`                                |
+| 静的アセット     | `dist/`、binding `ASSETS`                        |
+| D1               | `blog-posts`、binding `DB`                       |
+| R2               | `blog-images`、binding `IMAGES`                  |
+| 定期処理         | 毎時17分、未参照AVIF/SVGの回収                   |
+| Access設定       | `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`              |
+| MCP用Access設定  | `MCP_ACCESS_AUD` / `MCP_ACCESS_SCOPES`（省略可） |
 
 workers.devとpreview URLは無効です。R2の画像はWorker経由で配信し、r2.dev公開やR2カスタムドメインを前提にしません。Qwikのアダプターとエントリーファイル名に `cloudflare-pages` が残っていますが、公開先はWorkersです。
 
@@ -38,15 +38,44 @@ SSRとloader/action応答は `private, no-store`。管理者の一覧をIndexedD
 
 `/mcp` は標準MCP（Streamable HTTP）のステートレスなエンドポイントです。JSON-RPC 2.0の単一オブジェクトをPOSTで受け付け、通知には202で応答し、サーバー開始のストリームは持ちません。ツール一覧・入力スキーマは `src/webmcp/catalog.ts` のサーバー実行ツールから生成し、実行はブラウザーのWebMCPと同じ保存・公開の処理を使います。
 
-公開記事の検索・取得は認証不要です。下書きの読み取り・保存、公開・削除には、Cloudflare Accessのセッション（全スコープ）か、`MCP_CLIENTS` に登録したトークンが必要です。トークンは `Authorization: Bearer` で送ります。
+公開記事の検索・取得は認証不要です。下書きの読み取り・保存、公開・削除には、Cloudflare Accessで認証されたアイデンティティと、それに割り当てたスコープが必要です。マシンクライアントは `/mcp` 用のAccessアプリのサービストークンで認証され、ブラウザーの管理者は既存の `/auth/login` のセッション（`CF_Authorization` Cookie）で従来どおり扱われます。
+
+### Access側の設定
+
+Cloudflareのダッシュボードで次を設定します。リポジトリ側の設定は `MCP_ACCESS_AUD` と `MCP_ACCESS_SCOPES` だけです。
+
+1. Zero Trust → Access controls → Applications → Add an application → Self-hosted を選び、ドメイン `amas.dev`、パス `mcp` のアプリを作ります。
+2. ポリシーを次の順序で並べます。
+   1. Service Auth（Include: 使うサービストークン）
+   2. Bypass（Include: Everyone）
+
+   Bypass と Service Auth は Allow より先に評価され、並び順で Service Auth が先に当たります。そのためサービストークン付きの要求だけが認証されてJWTが `Cf-Access-Jwt-Assertion` ヘッダーに注入され、認証なしの要求は公開読み取りとして素通りします。Allow ポリシーは Bypass に先行されて効かないため置きません。ブラウザーの管理者セッションは既存の `/auth/login` のCookieで判定します。
+
+3. アプリの Application Audience (AUD) Tag を [cloudflare.config.ts](../cloudflare.config.ts) の `MCP_ACCESS_AUD` に設定します。
+4. サービストークンは Zero Trust → Access controls → Service credentials → Service Tokens で相手ごとに発行します。Client Secret は作成時に一度だけ表示されます。クライアントは `CF-Access-Client-Id` / `CF-Access-Client-Secret` ヘッダーを付けて `POST https://amas.dev/mcp` へ送ります。
+
+Workerは注入されたJWTの署名、issuer、audience、有効期限を検証し、利用者は `email`、サービストークンは `common_name`（Client ID）で識別します。ヘッダーがある場合はCookieにフォールバックしません。`MCP_ACCESS_AUD` が空・未設定ならサービストークン経路は無効で、公開読み取りと `/auth/login` のセッションだけが動きます。
+
+### スコープ
+
+認証済みアイデンティティとスコープの対応は、環境変数 `MCP_ACCESS_SCOPES` にJSON配列で書きます。秘密は含まないため、シークレットにはしません。
 
 ```json
-[{ "id": "editor", "token": "推測困難な文字列", "scopes": ["draft-write"] }]
+[
+  { "identity": "owner@example.com", "scopes": ["publish"] },
+  { "identity": "サービストークンのClient ID", "scopes": ["draft-write"] }
+]
 ```
 
-スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。`publish` は `publish_saved_post` と `delete_post` に必要です。未設定や解析できないJSONでは公開ツールだけが使え、形式が不正な要素と未知のスコープは無視します。設定は要求ごとに読むため、呼び出し元の追加・失効はコードの変更なしで反映されます。
+スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。`publish` は `publish_saved_post` と `delete_post` に必要です。対応付けのないアイデンティティは、`/auth/login` のセッションなら全スコープ、サービストークンなら読み取りだけを許します。未設定や解析できないJSONは対応付けなしとして扱われ、この既定に戻ります。形式が不正な要素と未知のスコープは無視します。
 
-Originヘッダーがある要求は同一生成元だけを受け付けます。ブラウザー外のMCPクライアントはOriginを送らず、`Content-Type: application/json` でトークンを添えて送ります。`Content-Type` がフォーム系または無い要求は、ルートの前のCSRF検査が拒否します。平文のトークンを含むため、`MCP_CLIENTS` はWorkerのシークレットとして登録し、リポジトリには置きません。認証のない呼び出しには401、スコープが足りない呼び出しには403を返します。
+Workerは対応付けを要求ごとに読むため、値を差し替えればWorkerの再デプロイなしで反映されます。ただし deploy の正本は `cloudflare.config.ts` なので、恒久的な対応付けは設定ファイルに書きます。ダッシュボードだけで変えた値は次の `pnpm deploy` で設定ファイルの値に戻ります。
+
+認証のない書き込みには401、スコープが足りない呼び出しには403を返します。認証済みでも対応付けのないサービストークンの書き込みは403です。
+
+Originヘッダーがある要求は同一生成元だけを受け付けます。ブラウザー外のMCPクライアントはOriginを送らず、`Content-Type: application/json` で送ります。`Content-Type` がフォーム系または無い要求は、ルートの前のCSRF検査が拒否します。
+
+旧 `MCP_CLIENTS` シークレットと `Authorization: Bearer` トークンは不要になりました。登録していれば削除してよい。
 
 ## マイグレーションと公開
 

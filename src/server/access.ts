@@ -14,12 +14,22 @@ export interface AccessConfig {
 export interface AccessIdentity {
   subject: string;
 }
+/** 検証済みトークンの持ち主。利用者は subject と email、サービストークンは commonName だけを持つ。 */
+export interface AccessTokenIdentity {
+  subject?: string;
+  email?: string;
+  commonName?: string;
+}
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
-export async function verifyAccess(
+/**
+ * Access のアプリケーショントークンを検証し、持ち主を返す。検証に失敗したか持ち主を特定できないときは null。
+ * サービストークンと利用者を区別しないため、管理者権限には利用者だけを返す verifyAccess を使う。
+ */
+export async function verifyAccessIdentity(
   request: Request,
   config: AccessConfig,
   getKey?: JWTVerifyGetKey,
-): Promise<AccessIdentity | null> {
+): Promise<AccessTokenIdentity | null> {
   // Access injects the header on protected paths only. Public paths receive
   // the same signed application token through the host-wide cookie.
   const cookies = (request.headers.get("Cookie") ?? "")
@@ -49,18 +59,29 @@ export async function verifyAccess(
       algorithms: ["RS256"],
       requiredClaims: ["exp", "iat", "sub"],
     });
-    // This application grants management to authenticated people, not service tokens.
-    if (
-      !payload.sub ||
-      typeof payload.email !== "string" ||
-      !payload.email ||
-      payload.type !== "app"
-    )
-      return null;
-    return { subject: payload.sub };
+    if (payload.type !== "app") return null;
+    // 利用者は email と sub、サービストークンは common_name（Client ID）で特定する。どちらも無ければ認めない。
+    const email = typeof payload.email === "string" && payload.email ? payload.email : undefined;
+    const commonName =
+      typeof payload.common_name === "string" && payload.common_name
+        ? payload.common_name
+        : undefined;
+    const user = email && payload.sub ? { subject: payload.sub, email } : undefined;
+    if (!user && !commonName) return null;
+    return { ...user, ...(commonName ? { commonName } : {}) };
   } catch {
     return null;
   }
+}
+export async function verifyAccess(
+  request: Request,
+  config: AccessConfig,
+  getKey?: JWTVerifyGetKey,
+): Promise<AccessIdentity | null> {
+  const identity = await verifyAccessIdentity(request, config, getKey);
+  // This application grants management to authenticated people, not service tokens.
+  if (!identity?.subject || !identity.email) return null;
+  return { subject: identity.subject };
 }
 const identities = new WeakMap<object, Promise<AccessIdentity | null>>();
 export function accessIdentity(event: AccessEvent): Promise<AccessIdentity | null> {
