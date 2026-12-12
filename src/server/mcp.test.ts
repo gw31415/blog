@@ -816,6 +816,10 @@ describe("MCP route", () => {
     expect(await rejection(() => onPost(route(" ".repeat(560_001)).event))).toMatchObject({
       status: 400,
     });
+    // 申告された長さが上限を超えるときは本文を読まずに断る。
+    const declared = route("{}", { "Content-Length": "560001" });
+    expect(await rejection(() => onPost(declared.event))).toMatchObject({ status: 400 });
+    expect(declared.event.request.bodyUsed).toBe(false);
     expect(
       await rejection(() => onPost(route("{}", { Origin: "https://evil.example" }).event)),
     ).toMatchObject({ status: 403, message: "送信元が不正です" });
