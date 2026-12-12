@@ -22,10 +22,18 @@ function requestId(message: Record<string, unknown>): RpcId | undefined {
   const { id } = message;
   return typeof id === "string" || typeof id === "number" || id === null ? id : null;
 }
-/** catalog のうちサーバーで実行できるツール。注釈は標準MCPのreadOnlyHintとdestructiveHintだけを渡す。 */
+/**
+ * MCP で公開するツール。サーバーで実行できるツールのうち、編集画面への挿入が本体の attach_image を除く
+ * （配信画像の URL は list_images の variants から決まる）。delete_post と cleanup_unused_images は
+ * 画面での確認の代わりに publish スコープで守る（mcp-auth の requiredScope）。
+ */
+export const mcpToolNames: string[] = serverToolNames.filter((name) => name !== "attach_image");
+/** 対応するプロトコルの版。新しい順。要求された版が無ければ最新を返す。 */
+const protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/** catalog のうち MCP で公開するツール。注釈は標準MCPのreadOnlyHintとdestructiveHintだけを渡す。 */
 function serverTools() {
   return catalog.flatMap((entry) =>
-    serverToolNames.includes(entry.name)
+    mcpToolNames.includes(entry.name)
       ? [
           {
             name: entry.name,
@@ -46,12 +54,19 @@ async function callTool(
   params: Record<string, unknown>,
 ): Promise<McpResponse> {
   const name = params.name;
-  // catalog に無い名前と、ブラウザやエディターが確認・状態同期を担うツールは実行できない。
-  if (typeof name !== "string" || !serverToolNames.includes(name))
+  // catalog に無い名前と、エディターの状態を前提にするツールは実行できない。
+  if (typeof name !== "string" || !mcpToolNames.includes(name))
     return rpcError(id, -32602, "Invalid params");
+  let authenticated = false;
   try {
     const access = await authorizeMcp(event, name);
-    const result = await executeServerTool(event, name, params.arguments ?? {}, access);
+    authenticated = access.clientId !== null;
+    const result = await executeServerTool(
+      event,
+      name,
+      params.arguments === undefined ? {} : params.arguments,
+      access,
+    );
     const content = [{ type: "text", text: JSON.stringify(result) }];
     return reply(
       id,
@@ -63,7 +78,16 @@ async function callTool(
     // 認証・認可の失敗は HTTP 状態でも伝える。実行中の失敗はツールの結果として返す。
     if (error instanceof ToolError && (error.code === "UNAUTHORIZED" || error.code === "FORBIDDEN"))
       return rpcError(id, -32001, error.message, error.code === "UNAUTHORIZED" ? 401 : 403);
+    // ToolError の文言は利用者向け。それ以外（保存時の検証や D1 の失敗）は内部の文言を含みうるため、
+    // 認証済みの呼び出し元にだけそのまま返し、匿名には一般的な文言にする。
     const { code, message } = failure(error).error;
+    if (!(error instanceof ToolError) && !authenticated) {
+      console.error("MCP tool failed", name, error);
+      return reply(id, {
+        content: [{ type: "text", text: "FAILED: 処理できませんでした" }],
+        isError: true,
+      });
+    }
     return reply(id, { content: [{ type: "text", text: `${code}: ${message}` }], isError: true });
   }
 }
@@ -79,7 +103,7 @@ export async function respondTo(event: RequestEventCommon, text: string): Promis
   } catch {
     return rpcError(null, -32700, "Parse error");
   }
-  if (!isRecord(message) || typeof message.method !== "string")
+  if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string")
     return rpcError(
       isRecord(message) ? (requestId(message) ?? null) : null,
       -32600,
@@ -93,9 +117,11 @@ export async function respondTo(event: RequestEventCommon, text: string): Promis
     case "initialize":
       return reply(id, {
         protocolVersion:
-          isRecord(params) && typeof params.protocolVersion === "string"
+          isRecord(params) &&
+          typeof params.protocolVersion === "string" &&
+          protocolVersions.includes(params.protocolVersion)
             ? params.protocolVersion
-            : "2025-03-26",
+            : protocolVersions[0],
         capabilities: { tools: {} },
         serverInfo: { name: "amas-blog", version: "1.0.0" },
       });

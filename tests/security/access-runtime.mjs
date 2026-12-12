@@ -328,10 +328,24 @@ try {
     ).status,
     403,
   );
+  // The login cookie is sent by browsers on their own, so /mcp needs the same-origin Origin for it.
+  assert.equal((await mcp(8, "list_drafts", {}, auth)).status, 403);
+  const formShaped = await mf.dispatchFetch("https://blog.example/mcp", {
+    method: "POST",
+    headers: { ...auth, Origin: "https://blog.example", "Content-Type": "text/plain" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "list_drafts", arguments: {} },
+    }),
+  });
+  assert.equal(formShaped.status, 415);
   // The login session is a manager on /mcp as well and removes the draft again.
-  assert.equal((await mcp(8, "list_drafts", {}, auth)).status, 200);
+  const sameOrigin = { ...auth, Origin: "https://blog.example" };
+  assert.equal((await mcp(8, "list_drafts", {}, sameOrigin)).status, 200);
   assert.equal(
-    (await mcp(9, "delete_post", { identifier: mcpDraft, expectedVersion: mcpVersion }, auth))
+    (await mcp(9, "delete_post", { identifier: mcpDraft, expectedVersion: mcpVersion }, sameOrigin))
       .status,
     200,
   );

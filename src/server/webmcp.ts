@@ -65,7 +65,11 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
   }
   for (const key of ["from", "to"] as const) {
     if (!input[key]) continue;
-    formatShortDate(inputText(input, key));
+    try {
+      formatShortDate(inputText(input, key));
+    } catch {
+      throw new ToolError("INVALID_INPUT", `${key}は YYYY-MM-DD の日付です`);
+    }
     conditions.push(`substr(p.published_at,1,10) ${key === "from" ? ">=" : "<="} ?`);
     bindings.push(inputText(input, key));
   }
@@ -178,7 +182,7 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
   } catch (error) {
     // 条件付き更新の失敗は再取得を促す競合として返す。それ以外の検証エラーはそのまま伝える。
     if (error instanceof Error && error.message.startsWith("CONFLICT"))
-      throw new ToolError("CONFLICT", error.message);
+      throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
     throw error;
   }
 }

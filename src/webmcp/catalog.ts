@@ -140,7 +140,10 @@ export const catalog = [
   ),
   tool(
     "export_original_image",
-    "元画像を取得できる同一サイトの認証付きダウンロードURLを返す。",
+    {
+      common: "元画像を取得できる同一サイトの認証付きダウンロードURLを返す。",
+      mcp: "元画像の同一サイトのダウンロードURLを返す。URLの取得には /auth/login のログインが必要で、サービストークンでは取得できない。",
+    },
     "manager",
     "server",
     { originalId: string("元画像ID", 100) },
@@ -294,7 +297,6 @@ export const catalog = [
       common: "既存の配信画像を使う。list_imagesのvariantIdを使用。",
       webmcp:
         "既存の配信画像を現在の記事の選択位置へ挿入（未保存）。list_imagesのvariantIdを使用。",
-      mcp: "既存の配信画像の配信URLを返す（記事への挿入はしない）。list_imagesのvariantIdを使用。expectedStateはサーバー実行では使われない。",
     },
     "editor",
     "browser",
@@ -317,6 +319,19 @@ export class ToolError extends Error {
     super(message);
   }
 }
+/** 入れ子の深さの上限。再帰で処理する変換やDBの JSON 関数がスタックを使い切らないようにする。 */
+const MAX_DEPTH = 100;
+/** 値の入れ子が上限以内か。再帰せずに数える。 */
+function withinDepth(value: unknown): boolean {
+  const stack: [unknown, number][] = [[value, 1]];
+  while (stack.length) {
+    const [current, depth] = stack.pop()!;
+    if (!current || typeof current !== "object") continue;
+    if (depth > MAX_DEPTH) return false;
+    for (const child of Object.values(current)) stack.push([child, depth + 1]);
+  }
+  return true;
+}
 function check(field: Field, item: unknown): boolean {
   if (field.type === "array")
     return (
@@ -324,7 +339,8 @@ function check(field: Field, item: unknown): boolean {
       item.length <= 1000 &&
       item.every((part) => !field.items || check(field.items, part))
     );
-  if (field.type === "object") return !!item && typeof item === "object" && !Array.isArray(item);
+  if (field.type === "object")
+    return !!item && typeof item === "object" && !Array.isArray(item) && withinDepth(item);
   if (field.type === "integer")
     return (
       Number.isInteger(item) &&

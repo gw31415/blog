@@ -62,18 +62,22 @@ Workerは注入されたJWTの署名、issuer、audience、有効期限を検証
 
 ```json
 [
-  { "identity": "owner@example.com", "scopes": ["publish"] },
-  { "identity": "サービストークンのClient ID", "scopes": ["draft-write"] }
+  { "identity": "サービストークンのClient ID", "scopes": ["draft-write"] },
+  { "identity": "/mcp 用アプリで認証した利用者の email", "scopes": ["draft-read"] }
 ]
 ```
 
-スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。`publish` は `publish_saved_post` と `delete_post` に必要です。対応付けのないアイデンティティは、`/auth/login` のセッションなら全スコープ、サービストークンなら読み取りだけを許します。未設定や解析できないJSONは対応付けなしとして扱われ、この既定に戻ります。形式が不正な要素と未知のスコープは無視します。
+スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。取り消しの効かない `publish_saved_post`・`delete_post`・`cleanup_unused_images` には `publish` が必要です。
+
+対応付けは `/mcp` 用アプリのトークン（サービストークンの Client ID、または利用者の email）にだけ当てます。email は大文字小文字を区別しません。対応付けのない `/mcp` 用トークン、未設定や解析できないJSONは読み取りだけになります。形式が不正な要素と未知のスコープは無視します。
+
+`/auth/login` のセッションは、サイトの管理画面と同じく email を持つ利用者だけを管理者として扱い、常に全スコープを許します。同じCookieで管理画面を使えるため、MCPだけを狭める対応付けは置きません。`/auth/login` のアプリに Service Auth を加えても、サービストークンは管理者になりません。
 
 Workerは対応付けを要求ごとに読むため、値を差し替えればWorkerの再デプロイなしで反映されます。ただし deploy の正本は `cloudflare.config.ts` なので、恒久的な対応付けは設定ファイルに書きます。ダッシュボードだけで変えた値は次の `pnpm deploy` で設定ファイルの値に戻ります。
 
 認証のない書き込みには401、スコープが足りない呼び出しには403を返します。認証済みでも対応付けのないサービストークンの書き込みは403です。
 
-Originヘッダーがある要求は同一生成元だけを受け付けます。ブラウザー外のMCPクライアントはOriginを送らず、`Content-Type: application/json` で送ります。`Content-Type` がフォーム系または無い要求は、ルートの前のCSRF検査が拒否します。
+`/mcp` は `Content-Type: application/json` の要求だけを受け付けます。Originヘッダーがある要求は同一生成元だけを受け付け、`Sec-Fetch-Site: cross-site` も拒否します。`/auth/login` のCookieで認証する要求は、同一生成元のOriginを必須にします。ブラウザー外のMCPクライアントはヘッダー（Service Auth）で認証するため、Originを送らなくてかまいません。本文は560,000バイトまでで、`Content-Length` が超えていれば読まずに断ります。
 
 旧 `MCP_CLIENTS` シークレットと `Authorization: Bearer` トークンは不要になりました。登録していれば削除してよい。
 

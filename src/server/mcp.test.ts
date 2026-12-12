@@ -1,12 +1,19 @@
 import { afterEach, afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { RequestHandler } from "@qwik.dev/router";
-import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
+import {
+  createLocalJWKSet,
+  exportJWK,
+  generateKeyPair,
+  SignJWT,
+  UnsecuredJWT,
+  type JWK,
+} from "jose";
 import { testDatabase } from "../../tests/helpers/database";
 import { EMPTY_DOCUMENT } from "../content/document";
 import { isRecord } from "../content/record";
 import { catalog, toolDescription } from "../webmcp/catalog";
 import { onDelete, onGet, onPost } from "../routes/mcp/index";
-import { handleMcpRequest, type McpResponse } from "./mcp";
+import { handleMcpRequest, mcpToolNames, type McpResponse } from "./mcp";
 import { authorizeMcp, requiredScope, scopeLevels } from "./mcp-auth";
 import { serverToolNames } from "./webmcp";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
@@ -212,10 +219,12 @@ describe("MCP protocol", () => {
         },
       },
     });
-    expect(body(await call(rpc("init", "initialize")))).toMatchObject({
-      id: "init",
-      result: { protocolVersion: "2025-03-26" },
-    });
+    // 版を送らないときと、対応していない版のときは最新の対応版を返し、送られた文字列は返さない。
+    for (const params of [undefined, { protocolVersion: "x".repeat(10_000) }])
+      expect(body(await call(rpc("init", "initialize", params)))).toMatchObject({
+        id: "init",
+        result: { protocolVersion: "2025-11-25" },
+      });
   });
 
   it("answers ping with the sent id and stays silent on notifications", async () => {
@@ -260,6 +269,12 @@ describe("MCP protocol", () => {
       id: "x",
       code: -32600,
     });
+    // jsonrpc が 2.0 でない要求は受け付けない。
+    for (const jsonrpc of [undefined, "1.0"])
+      expect(errorOf(await call({ jsonrpc, id: "v", method: "ping" }))).toMatchObject({
+        id: "v",
+        code: -32600,
+      });
     // id が文字列・数値・null 以外のときは、応答の id を null にする。
     expect(await call(rpc({ nested: true }, "ping"))).toEqual({
       status: 200,
@@ -274,8 +289,11 @@ describe("MCP protocol", () => {
       throw new Error("toolsが一覧ではありません");
     const names = listed.map((entry) => entry.name);
     expect(names).toEqual(
-      catalog.filter((entry) => serverToolNames.includes(entry.name)).map((entry) => entry.name),
+      catalog.filter((entry) => mcpToolNames.includes(entry.name)).map((entry) => entry.name),
     );
+    // 編集画面への挿入が本体の attach_image は、サーバーで動いても MCP には出さない。
+    expect(serverToolNames).toContain("attach_image");
+    expect(names).not.toContain("attach_image");
     for (const name of ["list_posts", "save_draft", "publish_saved_post", "search_posts"])
       expect(names).toContain(name);
     for (const name of ["open_post", "get_editor_state", "publish_post", "update_draft"])
@@ -294,8 +312,8 @@ describe("MCP protocol", () => {
         annotations: { readOnlyHint, destructiveHint },
       });
     // 面ごとの説明上書き：mcp 上書き・共通説明・webmcp 上書きがそれぞれ解決される。
-    expect(listed.find((entry) => entry.name === "attach_image")?.description).toBe(
-      definition("attach_image").descriptions.mcp,
+    expect(listed.find((entry) => entry.name === "export_original_image")?.description).toBe(
+      definition("export_original_image").descriptions.mcp,
     );
     expect(listed.find((entry) => entry.name === "list_posts")?.description).toBe(
       definition("list_posts").description,
@@ -321,6 +339,8 @@ describe("MCP authorization", () => {
       ["create_draft", "draft-write"],
       ["publish_saved_post", "publish"],
       ["delete_post", "publish"],
+      // 配信画像を消すため、取り消しの効かない操作として公開と同格にする。
+      ["cleanup_unused_images", "publish"],
     ] as const)
       expect(requiredScope(name)).toBe(scope);
     expect(() => requiredScope("unknown")).toThrow(
@@ -508,7 +528,7 @@ describe("MCP authorization", () => {
       ).toMatchObject(unauthorized);
   });
 
-  it("grants an /auth/login session every scope unless a mapping narrows it", async () => {
+  it("grants an /auth/login person every scope, as the site does, whatever the mappings say", async () => {
     const { call, config, sql } = setup();
     const headers = session(await userToken("owner@example.test"));
     const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
@@ -537,14 +557,102 @@ describe("MCP authorization", () => {
       ),
     ).toEqual({ deleted: id, originalsPreserved: true });
     expect(statusOf(sql, id)).toBeUndefined();
-    // 弱いスコープを対応付けた email はその段階に制限され、対応付けを外すと再び全スコープになる。
-    config.MCP_ACCESS_SCOPES = scopes({ identity: "owner@example.test", scopes: ["draft-read"] });
-    expect(errorOf(await run(7, "create_draft", { requestId: "narrowed" }))).toMatchObject(
-      forbidden,
+    // 同じ Cookie で管理画面を使えるため、対応付けや壊れた設定で MCP だけを狭めることはしない。
+    for (const [index, raw] of [
+      scopes({ identity: "owner@example.test", scopes: ["draft-read"] }),
+      "{",
+    ].entries()) {
+      config.MCP_ACCESS_SCOPES = raw;
+      expect(
+        data(await run(7 + index, "create_draft", { requestId: `kept-${index}` })),
+      ).toHaveProperty("id");
+    }
+  });
+
+  it("never treats a service token on the login audience as the site manager", async () => {
+    const { call, sql } = setup(scopes({ identity: "client", scopes: ["publish"] }));
+    // /auth/login のアプリに Service Auth が加わっても、email を持たないトークンは管理者にしない。
+    const loginService = await token(loginAudience, { sub: "", common_name: "client" });
+    for (const headers of [assertion(loginService), session(loginService)])
+      expect(
+        errorOf(await call(tool(1, "create_draft", { requestId: "login-service" }), headers)),
+      ).toMatchObject(unauthorized);
+    // email はあっても sub の無い login トークンも同じ。
+    const noSubject = await token(loginAudience, { sub: "", email: "owner@example.test" });
+    expect(errorOf(await call(tool(2, "list_drafts"), session(noSubject)))).toMatchObject(
+      unauthorized,
     );
-    expect((await run(8, "list_drafts", {})).status).toBe(200);
-    config.MCP_ACCESS_SCOPES = undefined;
-    expect(data(await run(9, "create_draft", { requestId: "restored" }))).toHaveProperty("id");
+    expect(sql.prepare("SELECT count(*) AS n FROM posts").get()?.n).toBe(0);
+  });
+
+  it("matches /mcp user identities by email regardless of case", async () => {
+    const { call } = setup(scopes({ identity: "Editor@Example.test", scopes: ["draft-read"] }));
+    const editor = await token(mcpAudience, { sub: "person", email: "editor@example.TEST" });
+    expect((await call(tool(1, "list_drafts"), assertion(editor))).status).toBe(200);
+    // 段階は対応付けどおりで、それより上は拒む。
+    expect(
+      errorOf(await call(tool(2, "create_draft", { requestId: "editor" }), assertion(editor))),
+    ).toMatchObject(forbidden);
+  });
+
+  it("rejects unsigned, wrongly signed, early and incomplete tokens", async () => {
+    const { call } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: team, aud: [mcpAudience], type: "app", sub: "", common_name: "writer" };
+    const rejected = [
+      // alg: none
+      new UnsecuredJWT({ ...claims, iat: now, exp: now + 60 }).encode(),
+      // HS256 を公開鍵や任意の秘密で署名したもの
+      await new SignJWT({ ...claims, iat: now, exp: now + 60 })
+        .setProtectedHeader({ alg: "HS256", kid: "test" })
+        .sign(new TextEncoder().encode("secret-secret-secret-secret-secret")),
+      // 別の発行者
+      await token(mcpAudience, {
+        sub: "",
+        common_name: "writer",
+        iss: "https://evil.cloudflareaccess.com",
+      }),
+      // まだ有効でない
+      await token(mcpAudience, { sub: "", common_name: "writer", nbf: now + 3600 }),
+      // sub・iat・exp の欠落
+      await token(mcpAudience, { common_name: "writer", sub: undefined }),
+      await token(mcpAudience, { sub: "", common_name: "writer", iat: undefined }),
+      await token(mcpAudience, { sub: "", common_name: "writer", exp: undefined }),
+      // 持ち主を特定できない
+      await token(mcpAudience, { sub: "" }),
+    ];
+    for (const [index, jwt] of rejected.entries())
+      expect(errorOf(await call(tool(index + 1, "list_drafts"), assertion(jwt)))).toMatchObject(
+        unauthorized,
+      );
+  });
+
+  it("hides internal failure text from anonymous callers but keeps input errors readable", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    expect(failureText(await call(tool(1, "search_posts", { from: "x" })))).toBe(
+      "INVALID_INPUT: fromは YYYY-MM-DD の日付です",
+    );
+    // D1 の失敗のような ToolError 以外は、匿名には中身を返さない。
+    sql.exec("DROP VIEW IF EXISTS posts_unused_probe");
+    sql.exec("ALTER TABLE posts RENAME TO posts_hidden");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(failureText(await call(tool(2, "search_posts", {})))).toBe(
+      "FAILED: 処理できませんでした",
+    );
+    error.mockRestore();
+    sql.exec("ALTER TABLE posts_hidden RENAME TO posts");
+    // 入れ子が深すぎる本文は検証で弾く。
+    let deep: Record<string, unknown> = { type: "text", text: "x" };
+    for (let level = 0; level < 200; level++) deep = { type: "paragraph", content: [deep] };
+    const headers = assertion(await serviceToken("writer"));
+    expect(
+      failureText(
+        await call(
+          tool(3, "save_draft", { identifier: postId(1), expectedVersion: "v", body: deep }),
+          headers,
+        ),
+      ),
+    ).toBe("INVALID_INPUT: bodyの形式が不正です");
   });
 
   it("follows changes to MCP_ACCESS_SCOPES for the same identity", async () => {
@@ -752,7 +860,7 @@ describe("MCP authorization", () => {
     expect(statusOf(sql, id)).toBe("draft");
     expect(
       failureText(await run(7, "save_draft", { identifier: id, expectedVersion: version })),
-    ).toMatch(/^CONFLICT: /);
+    ).toMatch(/^CONFLICT: (?!CONFLICT)/);
     // 実行できないツール名は認証より前にパラメータエラーとして弾く。
     for (const [index, name] of [
       "open_post",
@@ -783,12 +891,40 @@ async function rejection(run: () => unknown) {
 }
 
 describe("MCP route", () => {
+  const json = { "Content-Type": "application/json" };
+  const sameOrigin = { ...json, Origin: "https://blog.example" };
   it("keeps the route same-origin, uncached and limited to POST with a bounded body", async () => {
-    expect(await rejection(() => onPost(route(" ".repeat(560_001)).event))).toMatchObject({
-      status: 400,
+    expect(await rejection(() => onPost(route(" ".repeat(560_001), json).event))).toMatchObject({
+      status: 413,
     });
+    // 宣言された長さが上限を超えれば、本文を読まずに断る。
     expect(
-      await rejection(() => onPost(route("{}", { Origin: "https://evil.example" }).event)),
+      await rejection(() => onPost(route("{}", { ...json, "Content-Length": "560001" }).event)),
+    ).toMatchObject({ status: 413 });
+    // 長さを宣言しないストリームも、上限を超えた時点で断る。
+    const chunk = new TextEncoder().encode(" ".repeat(100_000));
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        if (sent > 10) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const streamed = route(undefined, json);
+    Object.defineProperty(streamed.event, "request", {
+      value: new Request("https://blog.example/mcp", {
+        method: "POST",
+        headers: json,
+        body: stream,
+        // @ts-expect-error Node の fetch はストリーム本文に duplex を要求する。
+        duplex: "half",
+      }),
+    });
+    expect(await rejection(() => onPost(streamed.event))).toMatchObject({ status: 413 });
+    expect(sent).toBeLessThanOrEqual(7);
+    expect(
+      await rejection(() => onPost(route("{}", { ...json, Origin: "https://evil.example" }).event)),
     ).toMatchObject({ status: 403, message: "送信元が不正です" });
     for (const [handler, method] of [
       [onGet, "GET"],
@@ -798,16 +934,49 @@ describe("MCP route", () => {
         status: 405,
       });
     // 同一生成元と、Origin を送らないサーバー間のクライアントを受け付ける。
-    const notification = route(JSON.stringify(rpc(undefined, "notifications/initialized")), {
-      Origin: "https://blog.example",
-    });
+    const notification = route(
+      JSON.stringify(rpc(undefined, "notifications/initialized")),
+      sameOrigin,
+    );
     await onPost(notification.event);
     expect(notification.sent).toEqual([{ status: 202, body: "" }]);
     expect(notification.headers.get("Cache-Control")).toBe("private, no-store");
     // 境界の長さは受け付ける。
-    const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000));
+    const limit = route(JSON.stringify(rpc(1, "ping")).padEnd(560_000), json);
     await onPost(limit.event);
     expect(limit.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     expect(limit.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("refuses cross-site and form-shaped requests that a browser could send with the cookie", async () => {
+    const ping = JSON.stringify(rpc(1, "ping"));
+    const cookie = { Cookie: "CF_Authorization=anything" };
+    // フォームで送れる Content-Type と、Content-Type なしは受け付けない。
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", undefined])
+      expect(
+        await rejection(() =>
+          onPost(
+            route(ping, {
+              Origin: "https://blog.example",
+              ...cookie,
+              ...(type ? { "Content-Type": type } : {}),
+            }).event,
+          ),
+        ),
+      ).toMatchObject({ status: 415 });
+    // Cookie の資格情報は、同一生成元の Origin がなければ受け付けない。
+    expect(await rejection(() => onPost(route(ping, { ...json, ...cookie }).event))).toMatchObject({
+      status: 403,
+    });
+    expect(
+      await rejection(() => onPost(route(ping, { ...json, "Sec-Fetch-Site": "cross-site" }).event)),
+    ).toMatchObject({ status: 403 });
+    const allowed = route(ping, { ...sameOrigin, ...cookie, "Sec-Fetch-Site": "same-origin" });
+    await onPost(allowed.event);
+    expect(allowed.sent).toEqual([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
+    // ヘッダーの資格情報はページから付けられないため、Origin なしでも受け付ける。
+    const header = route(ping, { ...json, ...cookie, "Cf-Access-Jwt-Assertion": "token" });
+    await onPost(header.event);
+    expect(header.sent).toHaveLength(1);
   });
 });

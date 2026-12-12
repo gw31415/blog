@@ -33,7 +33,6 @@ minimumReleaseAgeExclude:
   - "@qstyle/vite@0.2.0"
   - "@cloudflare/vite-plugin@2.0.3"
   - miniflare@5.20261208.1
-  - wrangler@4.142.0
   - "@voidzero-dev/vite-plus-core@8.4.2000"
   - "@voidzero-dev/vite-plus-darwin-arm64@8.4.2000"
   - "@voidzero-dev/vite-plus-darwin-x64@8.4.2000"
