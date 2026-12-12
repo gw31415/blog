@@ -51,6 +51,7 @@ function database() {
     const info = query.columns().length ? undefined : query.run(...statement.args);
     return { results, success: true, meta: { changes: Number(info?.changes ?? results.length) } };
   }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- D1 の利用箇所だけを再現するテスト用モック
   const db = {
     prepare: (sql: string) => new Statement(sql),
     async batch(statements: Statement[]) {
@@ -65,7 +66,6 @@ function database() {
       }
     },
     // This test emulates only the D1 operations exercised by this module.
-    // eslint-disable-next-line typescript/no-unsafe-type-assertion
   } as unknown as D1Database;
   return { db, sqlite, queries };
 }

@@ -1,6 +1,6 @@
 import { BLOG_NAME } from "../content/article";
 import { SITE_DESCRIPTION } from "../content/page-metadata";
-import { catalog } from "./catalog";
+import { catalog, toolDescription } from "./catalog";
 
 export const discoveryPaths = {
   llms: "/llms.txt",
@@ -15,11 +15,11 @@ export const agentSkillMediaType = 'text/markdown; profile="urn:air:agent-skills
 export function publicTools() {
   return catalog
     .filter((tool) => tool.scope === "public")
-    .map(({ name, description, inputSchema, annotations }) => ({
-      name,
-      description,
-      inputSchema,
-      annotations,
+    .map((tool) => ({
+      name: tool.name,
+      description: toolDescription(tool, "webmcp"),
+      inputSchema: tool.inputSchema,
+      annotations: tool.annotations,
     }));
 }
 

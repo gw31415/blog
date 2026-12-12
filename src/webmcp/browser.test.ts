@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { isRecord } from "../content/record";
 import {
+  registerSiteTools,
   registerTools,
   remote,
   responseText,
@@ -97,4 +99,77 @@ it("validates remote data and preserves server error codes", async () => {
     code: "CONFLICT",
     message: "changed",
   });
+});
+/** 登録アダプターと confirm を偽装し、サーバーへの要求を名前と入力で記録する。 */
+function siteTools(responses: Record<string, unknown>, confirm: (message: string) => boolean) {
+  const tools = new Map<string, RegisteredTool>();
+  const calls: { name: string; input: unknown }[] = [];
+  vi.stubGlobal("document", {
+    modelContext: {
+      registerTool(tool: RegisteredTool) {
+        tools.set(tool.name, tool);
+      },
+    },
+  });
+  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, { body }: { body: string }) => {
+      const request: unknown = JSON.parse(body);
+      if (!isRecord(request) || typeof request.name !== "string")
+        throw new Error("リクエストの形式が不正です");
+      calls.push({ name: request.name, input: request.input });
+      return Response.json({ ok: true, data: responses[request.name] });
+    }),
+  );
+  const navigate = vi.fn(async () => {});
+  registerSiteTools(true, navigate);
+  return { tool: (name: string) => tools.get(name)!, calls, navigate };
+}
+const versionedInput = { identifier: "post", expectedVersion: "v1" };
+it("confirms publish_saved_post with the saved title once the version matches", async () => {
+  const confirm = vi.fn(() => true);
+  const { tool, calls, navigate } = siteTools(
+    {
+      get_draft: { title: "題名", version: "v1" },
+      publish_saved_post: { status: "published" },
+    },
+    confirm,
+  );
+  expect(await tool("publish_saved_post").execute(versionedInput)).toEqual({
+    ok: true,
+    data: { status: "published" },
+  });
+  expect(calls).toEqual([
+    { name: "get_draft", input: { identifier: "post" } },
+    { name: "publish_saved_post", input: versionedInput },
+  ]);
+  expect(confirm).toHaveBeenCalledExactlyOnceWith("「題名」を公開します。よろしいですか？");
+  expect(navigate).not.toHaveBeenCalled();
+});
+it.each([
+  ["a stale version", "v2", true, false, "CONFLICT", "記事が変更されています。再取得してください"],
+  ["a declined confirmation", "v1", false, true, "CANCELLED", "操作をキャンセルしました"],
+] as const)(
+  "stops publish_saved_post on %s before publishing",
+  async (_, version, accepted, prompted, code, message) => {
+    const confirm = vi.fn(() => accepted);
+    const { tool, calls } = siteTools({ get_draft: { title: "題名", version } }, confirm);
+    expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
+      ok: false,
+      error: { code, message },
+    });
+    expect(calls.map(({ name }) => name)).toEqual(["get_draft"]);
+    // 版が変わっている場合は確認を出さず、利用者が断った場合だけ出ている。
+    expect(confirm.mock.calls).toEqual(
+      prompted ? [["「題名」を公開します。よろしいですか？"]] : [],
+    );
+  },
+);
+it("saves drafts without a confirmation", async () => {
+  const confirm = vi.fn(() => true);
+  const { tool, calls } = siteTools({ save_draft: { status: "draft" } }, confirm);
+  expect(await tool("save_draft").execute(versionedInput)).toMatchObject({ ok: true });
+  expect(calls).toEqual([{ name: "save_draft", input: versionedInput }]);
+  expect(confirm).not.toHaveBeenCalled();
 });

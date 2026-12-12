@@ -1,5 +1,11 @@
-/** Tool contract shared by browser registration, server validation and maintenance. */
+/**
+ * Tool contract shared by browser registration, server validation and maintenance.
+ * Descriptions default to a shared common text and may be overridden per surface (webmcp / mcp).
+ */
 export type Input = Record<string, unknown>;
+export type ToolSurface = "webmcp" | "mcp";
+type ToolDescription = string | { common: string; webmcp?: string; mcp?: string };
+type SurfaceDescriptions = { webmcp?: string; mcp?: string };
 type Field = {
   type: string;
   description?: string;
@@ -17,9 +23,10 @@ const string = (description: string, maxLength = 500): Field => ({
 const integer: Field = { type: "integer", minimum: 0, maximum: 10000 };
 const identifier = string("記事IDまたはURL別名", 200);
 const state = string("get_editor_stateが返したstateToken。入力競合を検出する", 64);
+const savedVersion = string("get_postまたはget_draftのversion", 100);
 function tool<Name extends string>(
   name: Name,
-  description: string,
+  description: ToolDescription,
   scope: "public" | "manager" | "editor",
   location: "server" | "browser",
   properties: Record<string, Field>,
@@ -27,9 +34,18 @@ function tool<Name extends string>(
   readOnly = true,
   consequential = false,
 ) {
+  const common = typeof description === "string" ? description : description.common;
+  const descriptions: SurfaceDescriptions =
+    typeof description === "string"
+      ? {}
+      : {
+          ...(description.webmcp === undefined ? {} : { webmcp: description.webmcp }),
+          ...(description.mcp === undefined ? {} : { mcp: description.mcp }),
+        };
   return {
     name,
-    description,
+    description: common,
+    descriptions,
     scope,
     location,
     inputSchema: { type: "object", properties, required, additionalProperties: false },
@@ -39,6 +55,12 @@ function tool<Name extends string>(
       consequentialHint: consequential,
     },
   };
+}
+export function toolDescription(
+  entry: { description: string; descriptions: SurfaceDescriptions },
+  surface: ToolSurface,
+): string {
+  return entry.descriptions[surface] ?? entry.description;
 }
 export const catalog = [
   tool(
@@ -54,9 +76,16 @@ export const catalog = [
       cursor: string("前の検索結果のnext", 1000),
     },
   ),
+  tool("list_posts", "公開記事の一覧。cursorで続きを取得。", "public", "server", {
+    cursor: string("前の結果のnext", 1000),
+  }),
   tool(
     "get_post",
-    "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。編集中の内容はget_editor_stateを使う。",
+    {
+      common: "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。",
+      webmcp:
+        "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。編集中の内容はget_editor_stateを使う。",
+    },
     "public",
     "server",
     { identifier },
@@ -90,7 +119,12 @@ export const catalog = [
   ),
   tool(
     "create_draft",
-    "下書きを作成して開く。同じrequestIdの実行中要求はBUSY。記録は終了時に削除し、終了後の再試行は別記事を作る。応答が不明なら検索で確認する。未保存の変更がある場合は拒否。",
+    {
+      common:
+        "下書きを作成する。同じrequestIdの実行中要求はBUSY。記録は終了時に削除し、終了後の再試行は別記事を作る。応答が不明なら検索で確認する。",
+      webmcp:
+        "下書きを作成して開く。同じrequestIdの実行中要求はBUSY。記録は終了時に削除し、終了後の再試行は別記事を作る。応答が不明なら検索で確認する。未保存の変更がある場合は拒否。",
+    },
     "manager",
     "browser",
     { requestId: string("実行中の重複を防ぐ一意なリクエストID", 128) },
@@ -113,8 +147,61 @@ export const catalog = [
     ["originalId"],
   ),
   tool(
+    "list_drafts",
+    "下書き状態の記事の一覧（未公開の記事と、公開済みで作業下書きを持つ記事）。",
+    "manager",
+    "server",
+    { cursor: string("前の結果のnext", 1000) },
+  ),
+  tool(
+    "get_draft",
+    "記事の作業下書き（無ければ保存済み内容）と下書きの有無、版を取得。本文とMarkdownも返す。",
+    "manager",
+    "server",
+    { identifier },
+    ["identifier"],
+  ),
+  tool(
+    "save_draft",
+    "記事の作業下書きを更新する（公開版は変更しない）。省略した項目は現在の内容を維持。expectedVersionはget_postまたはget_draftのversion。",
+    "manager",
+    "server",
+    {
+      identifier,
+      expectedVersion: savedVersion,
+      title: string("タイトル", 200),
+      subtitle: string("副題", 5000),
+      description: string("説明", 5000),
+      tags: { type: "array", items: string("タグ", 100) },
+      alias: string("URL別名", 200),
+      publishedAt: string("公開日 YYYY-MM-DD", 10),
+      body: { type: "object" },
+    },
+    ["identifier", "expectedVersion"],
+    false,
+  ),
+  tool(
+    "publish_saved_post",
+    {
+      common:
+        "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。",
+      webmcp:
+        "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。expectedVersionはget_postまたはget_draftのversion。",
+    },
+    "manager",
+    "server",
+    { identifier, expectedVersion: savedVersion },
+    ["identifier", "expectedVersion"],
+    false,
+    true,
+  ),
+  tool(
     "delete_post",
-    "記事を削除する。expectedVersionはget_postのversion。ブラウザで対象の確認が必要。元画像は保持。",
+    {
+      common: "記事を削除する。expectedVersionはget_postのversion。元画像は保持。",
+      webmcp:
+        "記事を削除する。expectedVersionはget_postのversion。ブラウザで対象の確認が必要。元画像は保持。",
+    },
     "manager",
     "browser",
     { identifier, expectedVersion: string("get_postのversion", 100) },
@@ -124,7 +211,11 @@ export const catalog = [
   ),
   tool(
     "cleanup_unused_images",
-    "未使用の配信用画像と未保存の紐付けを整理。元画像は保持。編集中は拒否しブラウザで確認する。",
+    {
+      common: "未使用の配信用画像と未保存の紐付けを整理。元画像は保持。",
+      webmcp:
+        "未使用の配信用画像と未保存の紐付けを整理。元画像は保持。編集中は拒否しブラウザで確認する。",
+    },
     "manager",
     "browser",
     {},
@@ -199,7 +290,12 @@ export const catalog = [
   ),
   tool(
     "attach_image",
-    "既存の配信画像を現在の記事の選択位置へ挿入（未保存）。list_imagesのvariantIdを使用。",
+    {
+      common: "既存の配信画像を使う。list_imagesのvariantIdを使用。",
+      webmcp:
+        "既存の配信画像を現在の記事の選択位置へ挿入（未保存）。list_imagesのvariantIdを使用。",
+      mcp: "既存の配信画像の配信URLを返す（記事への挿入はしない）。list_imagesのvariantIdを使用。expectedStateはサーバー実行では使われない。",
+    },
     "editor",
     "browser",
     {

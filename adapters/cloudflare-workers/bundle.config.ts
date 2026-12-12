@@ -10,7 +10,6 @@ export default defineConfig({
     cloudflare({
       remoteBindings: false,
       persistState: { path: localStatePath },
-      experimental: { newConfig: { cfBuildOutput: true } },
     }),
   ],
 });

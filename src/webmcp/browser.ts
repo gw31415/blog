@@ -1,5 +1,5 @@
 import { isRecord } from "../content/record";
-import { catalog, failure, ToolError, validateInput, type Input } from "./catalog";
+import { catalog, failure, toolDescription, ToolError, validateInput, type Input } from "./catalog";
 export interface RegisteredTool {
   name: string;
   description: string;
@@ -57,7 +57,7 @@ export function registerTools(
   for (const definition of definitions) {
     const tool: RegisteredTool = {
       name: definition.name,
-      description: definition.description,
+      description: toolDescription(definition, "webmcp"),
       inputSchema: definition.inputSchema,
       annotations: definition.annotations,
       async execute(raw, options) {
@@ -155,6 +155,13 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         canLeave();
         await navigate(responseText(result, "url"));
         return result;
+      }
+      if (name === "publish_saved_post") {
+        const post = await remote("get_draft", { identifier: input.identifier }, signal);
+        if (responseText(post, "version") !== input.expectedVersion)
+          throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
+        confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
+        return remote(name, input, signal);
       }
       if (name === "delete_post") {
         canLeave();

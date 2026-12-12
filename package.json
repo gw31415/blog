@@ -46,29 +46,29 @@
     "@tiptap/starter-kit": "3.31.3",
     "@tiptap/static-renderer": "3.31.3",
     "@xmldom/xmldom": "^0.9.12",
-    "entities": "^8.1.0",
+    "entities": "^9.0.0",
     "gifuct-js": "^2.1.2",
-    "jose": "^6.2.12",
+    "jose": "^6.3.1",
     "lowlight": "3.3.0",
     "marked": "18.0.14",
-    "mermaid": "12.0.0"
+    "mermaid": "12.4.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.61.0",
-    "@playwright/test": "^1.63.0",
+    "@cloudflare/vite-plugin": "^2.0.3",
+    "@playwright/test": "^1.66.0",
     "@qstyle/qwik": "^0.2.0",
     "@qstyle/vite": "^0.2.0",
     "@qwik.dev/core": "2.0.0-beta.45",
     "@qwik.dev/router": "2.0.0-beta.45",
-    "@types/node": "26.6.3",
-    "@unocss/reset": "^66.10.5",
-    "cf": "1.0.0-beta.5",
+    "@types/node": "26.6.12",
+    "@unocss/reset": "^66.14.0",
+    "cf": "1.1.0",
     "eslint-plugin-qwik": "2.0.0-beta.45",
     "highlight.js": "^11.12.0",
-    "miniflare": "5.20260926.0-alpha",
+    "miniflare": "5.20261208.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite-plus": "^1.0.0"
+    "vite-plus": "^1.10.0"
   },
   "engines": {
     "node": "^26"

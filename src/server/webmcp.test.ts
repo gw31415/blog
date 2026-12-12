@@ -2,11 +2,21 @@ import { withDraftRequest, REQUEST_SAFETY_TTL_MS } from "./webmcp-request";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { searchPosts, outline } from "./webmcp";
+import { executeServerTool, searchPosts, outline, serverToolNames } from "./webmcp";
 import { savePostContent, findPost } from "./posts";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT } from "../content/document";
+import { catalog, ToolError } from "../webmcp/catalog";
+import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
+import { isRecord } from "../content/record";
+vi.mock("~/dev/manager", () => ({
+  DEV_MANAGER_COOKIE: "blog_dev_manager",
+  isDevServer: vi.fn(() => false),
+}));
 const opened: DatabaseSync[] = [];
-afterEach(() => opened.splice(0).forEach((db) => db.close()));
+afterEach(() => {
+  opened.splice(0).forEach((db) => db.close());
+  vi.mocked(isDevServer).mockReturnValue(false);
+});
 function setup() {
   const sql = new DatabaseSync(":memory:");
   opened.push(sql);
@@ -75,6 +85,41 @@ function setup() {
       );
   return { db, sql, insert };
 }
+type ToolEvent = Parameters<typeof executeServerTool>[0];
+/** Access 設定を持たない要求。管理者権限は開発用クッキー（開発サーバーでのみ有効）か access 引数で与える。 */
+function toolEvent(db: D1Database, options: { manager?: boolean; origin?: string } = {}) {
+  const event = {
+    platform: { env: { DB: db } },
+    env: { get: () => undefined },
+    url: new URL("https://blog.example/api/webmcp"),
+    request: new Request("https://blog.example/api/webmcp", {
+      method: "POST",
+      headers: { Origin: options.origin ?? "https://blog.example" },
+    }),
+    sharedMap: new Map(),
+    cookie: {
+      get: (name: string) =>
+        options.manager && name === DEV_MANAGER_COOKIE ? { value: "1" } : null,
+    },
+    error: (status: number, message: string) => Object.assign(new Error(message), { status }),
+  };
+  // eslint-disable-next-line typescript/no-unsafe-type-assertion
+  return event as unknown as ToolEvent;
+}
+const manager = { manager: true };
+const postId = (suffix: string) => `01ARZ3NDEKTSV4RRFFQ69G5${suffix.padStart(3, "0")}`;
+function record(value: unknown) {
+  if (!isRecord(value)) throw new Error("応答がオブジェクトではありません");
+  return value;
+}
+function rows(value: unknown) {
+  if (!Array.isArray(value) || !value.every(isRecord)) throw new Error("応答が一覧ではありません");
+  return value.map(record);
+}
+function text(value: unknown) {
+  if (typeof value !== "string") throw new Error("応答が文字列ではありません");
+  return value;
+}
 it("searches body text, scopes tags/dates/cursors and excludes drafts", async () => {
   const { db, insert } = setup();
   for (let index = 0; index < 23; index++)
@@ -130,6 +175,338 @@ it("outlines top-level sections without confusing nested headings", () => {
       ],
     }),
   ).toEqual([{ block: 1, section: 0, level: 3, text: "節" }]);
+});
+
+it("derives the server tools from the catalog and rejects browser-only tools", async () => {
+  const { db } = setup(),
+    event = toolEvent(db);
+  const server = catalog.filter((tool) => tool.location === "server").map((tool) => tool.name);
+  expect(serverToolNames).toEqual(expect.arrayContaining(server));
+  expect(new Set(serverToolNames).size).toBe(serverToolNames.length);
+  for (const name of serverToolNames) expect(catalog.some((tool) => tool.name === name)).toBe(true);
+  await expect(executeServerTool(event, "open_post", { identifier: "x" })).rejects.toMatchObject({
+    code: "WRONG_CONTEXT",
+  });
+  await expect(
+    executeServerTool(event, "publish_post", { expectedState: "x" }, manager),
+  ).rejects.toMatchObject({ code: "WRONG_CONTEXT" });
+  await expect(executeServerTool(event, "unknown", {}, manager)).rejects.toMatchObject({
+    code: "UNKNOWN_TOOL",
+  });
+});
+
+it("lists only published posts without a manager and pages with the returned cursor", async () => {
+  const { db, insert } = setup(),
+    event = toolEvent(db);
+  for (let index = 0; index < 23; index++)
+    insert(postId(String(index).padStart(3, "0")), "published", `記事${index}`);
+  insert(postId("ZZZ"), "draft", "秘密");
+  const first = record(await executeServerTool(event, "list_posts", {}));
+  const second = record(await executeServerTool(event, "list_posts", { cursor: first.next }));
+  expect(rows(first.items)).toHaveLength(20);
+  expect(rows(second.items)).toHaveLength(3);
+  expect(new Set([...rows(first.items), ...rows(second.items)].map((post) => post.id)).size).toBe(
+    23,
+  );
+  expect(JSON.stringify([first, second])).not.toContain("秘密");
+});
+
+it("lists unpublished posts and working drafts of published posts, newest first", async () => {
+  const { db, insert } = setup(),
+    event = toolEvent(db);
+  for (let index = 0; index < 23; index++)
+    insert(postId(String(index).padStart(3, "0")), "draft", `下書き${index}`);
+  for (const suffix of ["P01", "P02", "P03"]) insert(postId(suffix), "published", "公開だけ");
+  const editing = postId("ZZZ");
+  insert(editing, "published", "公開済み");
+  const saved = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      { identifier: editing, expectedVersion: "2026-09-01", title: "作業中" },
+      manager,
+    ),
+  );
+  const first = record(await executeServerTool(event, "list_drafts", {}, manager));
+  const second = record(
+    await executeServerTool(event, "list_drafts", { cursor: first.next }, manager),
+  );
+  const items = [...rows(first.items), ...rows(second.items)];
+  expect(items).toHaveLength(24);
+  expect(new Set(items.map((post) => post.id)).size).toBe(24);
+  expect(JSON.stringify(items)).not.toContain("公開だけ");
+  expect(second.next).toBeNull();
+  // 作業下書きを保存した記事が最新、続きは更新時刻が同じためidの降順。
+  expect(items.at(0)).toEqual({
+    id: editing,
+    title: "作業中",
+    subtitle: null,
+    description: null,
+    tags: ["日本語"],
+    status: "published",
+    has_draft: 1,
+    canonical_alias: null,
+    published_at: "2026-09-01",
+    created_at: "2026-09-01",
+    updated_at: saved.version,
+    url: `/blog/${editing}`,
+    version: saved.version,
+  });
+  expect(items.at(1)).toEqual({
+    id: postId("22"),
+    title: "下書き22",
+    subtitle: null,
+    description: null,
+    tags: ["日本語"],
+    status: "draft",
+    has_draft: 0,
+    canonical_alias: null,
+    published_at: "2026-09-01",
+    created_at: "2026-09-01",
+    updated_at: "2026-09-01",
+    url: `/blog/${postId("22")}`,
+    version: "2026-09-01",
+  });
+  expect(items.at(-1)?.id).toBe(postId("0"));
+  for (const cursor of ["not-json", "[1,2]", JSON.stringify(["2026-09-01"])])
+    await expect(
+      executeServerTool(event, "list_drafts", { cursor }, manager),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+});
+
+it("saves working drafts without touching the published revision and publishes on request", async () => {
+  const { db, sql } = setup(),
+    event = toolEvent(db);
+  const created = record(
+    await executeServerTool(event, "create_draft", { requestId: "lifecycle" }, manager),
+  );
+  const target = text(created.id);
+  const getDraft = async () =>
+    record(await executeServerTool(event, "get_draft", { identifier: target }, manager));
+  const live = () => sql.prepare("SELECT * FROM posts WHERE id=?").get(target);
+  const body = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "保存済みの本文" }] }],
+  };
+  expect(created.url).toBe(`/blog/${target}?edit=1`);
+  const empty = await getDraft();
+  expect(empty).toMatchObject({
+    id: target,
+    title: "無題",
+    status: "draft",
+    has_draft: 0,
+    url: `/blog/${target}`,
+    body: EMPTY_DOCUMENT,
+  });
+  expect(empty).not.toHaveProperty("editing_state");
+  const draft = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      {
+        identifier: target,
+        expectedVersion: text(empty.version),
+        title: "公開する題名",
+        body,
+        publishedAt: "2026-12-01",
+      },
+      manager,
+    ),
+  );
+  expect(draft).toMatchObject({
+    id: target,
+    url: `/blog/${target}`,
+    status: "draft",
+    hasDraft: true,
+    publishedAt: "2026-12-01T00:00:00.000Z",
+  });
+  expect(live()).toMatchObject({ title: "無題", status: "draft" });
+  expect(await getDraft()).toMatchObject({
+    title: "公開する題名",
+    has_draft: 1,
+    version: draft.version,
+  });
+  const published = record(
+    await executeServerTool(
+      event,
+      "publish_saved_post",
+      { identifier: target, expectedVersion: text(draft.version) },
+      manager,
+    ),
+  );
+  expect(published).toMatchObject({
+    id: target,
+    url: `/blog/${target}`,
+    status: "published",
+    hasDraft: false,
+    publishedAt: "2026-12-01T00:00:00.000Z",
+  });
+  const revision = live();
+  expect(revision).toMatchObject({ title: "公開する題名", status: "published" });
+  expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(target)?.n).toBe(0);
+  // 公開済み記事への保存は作業下書きだけを更新する。省略した項目は現在の内容を維持する。
+  const saved = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      { identifier: target, expectedVersion: text(published.version), title: "作業中の題名" },
+      manager,
+    ),
+  );
+  expect(saved).toMatchObject({
+    id: target,
+    url: `/blog/${target}`,
+    status: "published",
+    hasDraft: true,
+    publishedAt: "2026-12-01T00:00:00.000Z",
+  });
+  expect(live()).toEqual(revision);
+  const working = await getDraft();
+  expect(working).toMatchObject({
+    id: target,
+    title: "作業中の題名",
+    status: "published",
+    has_draft: 1,
+    body,
+    subtitle: null,
+    description: null,
+    tags: [],
+    published_at: "2026-12-01T00:00:00.000Z",
+    url: `/blog/${target}`,
+    version: saved.version,
+  });
+  expect(working).not.toHaveProperty("editing_state");
+  expect(text(working.markdown)).toContain("作業中の題名");
+  expect(await executeServerTool(event, "get_post", { identifier: target })).toMatchObject({
+    title: "公開する題名",
+  });
+  expect(await executeServerTool(event, "get_post", { identifier: target }, manager)).toMatchObject(
+    { title: "作業中の題名", has_draft: 1 },
+  );
+  // 版が古い保存と公開は競合として拒否し、どちらの内容も変えない。
+  const stale = { identifier: target, expectedVersion: text(published.version) };
+  await expect(
+    executeServerTool(event, "save_draft", { ...stale, title: "競合" }, manager),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(
+    executeServerTool(event, "publish_saved_post", stale, manager),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(live()).toEqual(revision);
+  expect(sql.prepare("SELECT title FROM post_drafts WHERE id=?").get(target)?.title).toBe(
+    "作業中の題名",
+  );
+  const updated = record(
+    await executeServerTool(
+      event,
+      "publish_saved_post",
+      { identifier: target, expectedVersion: text(saved.version) },
+      manager,
+    ),
+  );
+  expect(updated).toMatchObject({ id: target, status: "published", hasDraft: false });
+  expect(sql.prepare("SELECT status,title FROM posts WHERE id=?").get(target)).toEqual({
+    status: "published",
+    title: "作業中の題名",
+  });
+  expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(target)?.n).toBe(0);
+});
+
+it("reports version and alias conflicts as CONFLICT and passes other validation errors through", async () => {
+  const { db, sql } = setup(),
+    event = toolEvent(db);
+  const missing = postId("FFF");
+  await expect(
+    executeServerTool(event, "get_draft", { identifier: missing }, manager),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  for (const name of ["save_draft", "publish_saved_post"])
+    await expect(
+      executeServerTool(event, name, { identifier: missing, expectedVersion: "v" }, manager),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  const create = async (requestId: string) =>
+    text(record(await executeServerTool(event, "create_draft", { requestId }, manager)).id);
+  const a = await create("alias-a"),
+    b = await create("alias-b");
+  const version = async (id: string) =>
+    text(record(await executeServerTool(event, "get_draft", { identifier: id }, manager)).version);
+  await executeServerTool(
+    event,
+    "save_draft",
+    { identifier: a, expectedVersion: await version(a), alias: "same-name", title: "" },
+    manager,
+  );
+  await expect(
+    executeServerTool(
+      event,
+      "save_draft",
+      { identifier: b, expectedVersion: await version(b), alias: "same-name" },
+      manager,
+    ),
+  ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("エイリアス") });
+  expect(sql.prepare("SELECT canonical_alias FROM post_drafts WHERE id=?").get(b)).toBeUndefined();
+  // 公開前の検証は保存・公開のメッセージのまま伝える。競合ではないため ToolError にしない。
+  const emptyTitle = { identifier: a, expectedVersion: await version(a) };
+  const failure = await executeServerTool(event, "publish_saved_post", emptyTitle, manager).catch(
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).not.toBeInstanceOf(ToolError);
+  expect(failure).toMatchObject({ message: "公開時はタイトルが必要です（200文字以内）" });
+  expect(sql.prepare("SELECT status FROM posts WHERE id=?").get(a)).toEqual({ status: "draft" });
+  expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(a)?.n).toBe(1);
+});
+
+it("keeps the Access check for the browser route and replaces it when access is supplied", async () => {
+  vi.mocked(isDevServer).mockReturnValue(true);
+  const { db, insert } = setup();
+  const secret = postId("ZZZ");
+  insert(secret, "draft", "秘密");
+  // 開発用クッキーもAccessトークンも無い要求は、公開ツールだけを実行できる。
+  const anonymous = toolEvent(db);
+  await expect(executeServerTool(anonymous, "list_drafts", {})).rejects.toMatchObject({
+    status: 403,
+    message: "Cloudflare Accessへのログインが必要です",
+  });
+  await expect(executeServerTool(anonymous, "get_editor_state", {})).rejects.toMatchObject({
+    status: 403,
+  });
+  expect(await executeServerTool(anonymous, "search_posts", { query: "秘密" })).toMatchObject({
+    items: [],
+  });
+  // 管理者クッキーがあっても同一生成元からの要求だけを受け付ける。
+  const foreign = { manager: true, origin: "https://evil.example" };
+  await expect(executeServerTool(toolEvent(db, foreign), "list_drafts", {})).rejects.toMatchObject({
+    status: 403,
+    message: "送信元が不正です",
+  });
+  expect(
+    await executeServerTool(toolEvent(db, { manager: true }), "list_drafts", {}),
+  ).toMatchObject({
+    items: [{ id: secret }],
+  });
+  expect(
+    await executeServerTool(toolEvent(db, { manager: true }), "search_posts", { query: "秘密" }),
+  ).toMatchObject({ items: [{ id: secret }] });
+  // list_posts は管理者や access でも公開記事だけを返す。
+  expect(await executeServerTool(toolEvent(db, { manager: true }), "list_posts", {})).toMatchObject(
+    {
+      items: [],
+    },
+  );
+  // accessを渡す呼び出し元は認可と生成元の検証を済ませており、可視範囲はaccess.managerで決まる。
+  const caller = toolEvent(db, foreign);
+  expect(await executeServerTool(caller, "list_drafts", {}, manager)).toMatchObject({
+    items: [{ id: secret }],
+  });
+  expect(await executeServerTool(caller, "list_posts", {}, manager)).toMatchObject({ items: [] });
+  expect(
+    await executeServerTool(caller, "get_draft", { identifier: secret }, manager),
+  ).toMatchObject({ id: secret, title: "秘密" });
+  expect(
+    await executeServerTool(caller, "search_posts", { query: "秘密" }, { manager: false }),
+  ).toMatchObject({ items: [] });
+  await expect(
+    executeServerTool(caller, "get_post", { identifier: secret }, { manager: false }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
 
 it("removes the guard on success and treats a completed request ID as a new request", async () => {
