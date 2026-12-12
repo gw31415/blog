@@ -4,14 +4,14 @@ import { PaperContainer } from "~/components/atoms/paper-container";
 import { StickyHeader } from "~/components/molecules/sticky-header";
 
 /** The archive stays in document flow; the page owns its scrolling. */
-export const ArchiveLayout = component$<{ title?: string }>((props) => (
+export const ArchiveLayout = component$<{ title?: string; skipLabel?: string }>((props) => (
   <div css={archiveStyles}>
     <a
       class="skip-link"
       href="#journal"
       onClick$={() => document.getElementById("journal")?.focus({ preventScroll: true })}
     >
-      {props.title ? `${props.title}へ移動` : "記事一覧へ移動"}
+      {props.skipLabel ?? (props.title ? `${props.title}へ移動` : "記事一覧へ移動")}
     </a>
     <PaperContainer class="archive">
       <StickyHeader class="archive-header" mode="persistent" title={props.title}>
