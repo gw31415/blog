@@ -1,7 +1,7 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
 import type { JWTVerifyGetKey } from "jose";
 import { verifyAccessIdentity } from "./access";
-import { catalog, ToolError, type ToolName } from "../webmcp/catalog";
+import { catalog, ToolError } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -11,23 +11,16 @@ type AuthEvent = Pick<RequestEventCommon, "request" | "env"> & {
 /** 弱い順のスコープ。上の段階は下の段階の権限を含む。 */
 export const scopeLevels = { read: 0, "draft-read": 1, "draft-write": 2, publish: 3 } as const;
 export type Scope = keyof typeof scopeLevels;
-/** 注釈からは決まらない必要スコープ。破壊的な操作は公開と同格にする。 */
-const scopeOverrides: Partial<Record<ToolName, Scope>> = {
-  publish_saved_post: "publish",
-  delete_post: "publish",
-};
-/** catalog の定義から必要なスコープを導出する。 */
+/**
+ * catalog の定義から必要なスコープを導出する。取り消せない・外に見える操作（consequentialHint）は
+ * 公開と同格にし、新しいツールも既定で publish を要求させる。
+ */
 export function requiredScope(name: string): Scope {
   const definition = catalog.find((entry) => entry.name === name);
   if (!definition) throw new ToolError("UNKNOWN_TOOL", "未対応のツールです");
-  return (
-    scopeOverrides[definition.name] ??
-    (definition.scope === "public"
-      ? "read"
-      : definition.annotations.readOnlyHint
-        ? "draft-read"
-        : "draft-write")
-  );
+  if (definition.scope === "public") return "read";
+  if (definition.annotations.readOnlyHint) return "draft-read";
+  return definition.annotations.consequentialHint ? "publish" : "draft-write";
 }
 function isScope(value: unknown): value is Scope {
   return typeof value === "string" && Object.hasOwn(scopeLevels, value);

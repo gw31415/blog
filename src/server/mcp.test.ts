@@ -321,8 +321,28 @@ describe("MCP authorization", () => {
       ["create_draft", "draft-write"],
       ["publish_saved_post", "publish"],
       ["delete_post", "publish"],
+      ["cleanup_unused_images", "publish"],
     ] as const)
       expect(requiredScope(name)).toBe(scope);
+    // サーバーで実行できるツールはすべて段階を固定する。新しいツールはここで分類するまで落ちる。
+    expect(Object.fromEntries(serverToolNames.map((name) => [name, requiredScope(name)]))).toEqual({
+      search_posts: "read",
+      list_posts: "read",
+      get_post: "read",
+      get_post_outline: "read",
+      list_tags: "read",
+      export_post: "read",
+      list_images: "draft-read",
+      export_original_image: "draft-read",
+      list_drafts: "draft-read",
+      get_draft: "draft-read",
+      create_draft: "draft-write",
+      save_draft: "draft-write",
+      attach_image: "draft-write",
+      publish_saved_post: "publish",
+      delete_post: "publish",
+      cleanup_unused_images: "publish",
+    });
     expect(() => requiredScope("unknown")).toThrow(
       expect.objectContaining({ code: "UNKNOWN_TOOL" }),
     );
