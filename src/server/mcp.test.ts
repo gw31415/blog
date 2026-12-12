@@ -3,7 +3,7 @@ import type { RequestHandler } from "@qwik.dev/router";
 import { testDatabase } from "../../tests/helpers/database";
 import { EMPTY_DOCUMENT } from "../content/document";
 import { isRecord } from "../content/record";
-import { catalog } from "../webmcp/catalog";
+import { catalog, toolDescription } from "../webmcp/catalog";
 import { onDelete, onGet, onPost } from "../routes/mcp/index";
 import { handleMcpRequest, type McpResponse } from "./mcp";
 import { requiredScope, scopeLevels } from "./mcp-auth";
@@ -233,10 +233,23 @@ describe("MCP protocol", () => {
     ] as const)
       expect(listed.find((entry) => entry.name === name)).toEqual({
         name,
-        description: definition(name).description,
+        description: toolDescription(definition(name), "mcp"),
         inputSchema: definition(name).inputSchema,
         annotations: { readOnlyHint, destructiveHint },
       });
+    // 面ごとの説明上書き：mcp 上書き・共通説明・webmcp 上書きがそれぞれ解決される。
+    expect(listed.find((entry) => entry.name === "attach_image")?.description).toBe(
+      definition("attach_image").descriptions.mcp,
+    );
+    expect(listed.find((entry) => entry.name === "list_posts")?.description).toBe(
+      definition("list_posts").description,
+    );
+    expect(listed.find((entry) => entry.name === "create_draft")?.description).toBe(
+      definition("create_draft").description,
+    );
+    expect(toolDescription(definition("create_draft"), "webmcp")).toBe(
+      definition("create_draft").descriptions.webmcp,
+    );
   });
 });
 

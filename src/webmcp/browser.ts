@@ -1,5 +1,5 @@
 import { isRecord } from "../content/record";
-import { catalog, failure, ToolError, validateInput, type Input } from "./catalog";
+import { catalog, failure, toolDescription, ToolError, validateInput, type Input } from "./catalog";
 export interface RegisteredTool {
   name: string;
   description: string;
@@ -57,7 +57,7 @@ export function registerTools(
   for (const definition of definitions) {
     const tool: RegisteredTool = {
       name: definition.name,
-      description: definition.description,
+      description: toolDescription(definition, "webmcp"),
       inputSchema: definition.inputSchema,
       annotations: definition.annotations,
       async execute(raw, options) {

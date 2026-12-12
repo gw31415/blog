@@ -1,5 +1,5 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
-import { catalog, failure, ToolError } from "../webmcp/catalog";
+import { catalog, failure, toolDescription, ToolError } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
 import { authorizeMcp } from "./mcp-auth";
 import { executeServerTool, serverToolNames } from "./webmcp";
@@ -24,16 +24,16 @@ function requestId(message: Record<string, unknown>): RpcId | undefined {
 }
 /** catalog のうちサーバーで実行できるツール。注釈は標準MCPのreadOnlyHintとdestructiveHintだけを渡す。 */
 function serverTools() {
-  return catalog.flatMap(({ name, description, inputSchema, annotations }) =>
-    serverToolNames.includes(name)
+  return catalog.flatMap((entry) =>
+    serverToolNames.includes(entry.name)
       ? [
           {
-            name,
-            description,
-            inputSchema,
+            name: entry.name,
+            description: toolDescription(entry, "mcp"),
+            inputSchema: entry.inputSchema,
             annotations: {
-              readOnlyHint: annotations.readOnlyHint,
-              destructiveHint: annotations.consequentialHint,
+              readOnlyHint: entry.annotations.readOnlyHint,
+              destructiveHint: entry.annotations.consequentialHint,
             },
           },
         ]
