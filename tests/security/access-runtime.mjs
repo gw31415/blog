@@ -395,19 +395,27 @@ try {
     200,
   );
   assert.equal((await db.prepare("SELECT count(*) AS n FROM posts").first()).n, 2);
-  // Successful writes are audited in D1; a delete keeps the state it removed.
+  // Writes are audited in D1 before they run; a delete keeps the state it removed, and a write the
+  // caller may not make is a denied row without a snapshot.
   const audit = (
-    await db.prepare("SELECT caller,tool,post_id,previous_json FROM mcp_audit ORDER BY id").all()
+    await db
+      .prepare(
+        "SELECT caller,origin,scope,tool,post_id,outcome,note,previous_json FROM mcp_audit ORDER BY id",
+      )
+      .all()
   ).results;
   assert.deepEqual(
-    audit.map((row) => [row.caller, row.tool, row.post_id]),
+    audit.map((row) => [row.caller, row.origin, row.scope, row.tool, row.post_id, row.outcome]),
     [
-      [writer, "create_draft", mcpDraft],
-      ["editor@example.test", "delete_post", mcpDraft],
+      [writer, "mcp", "draft-write", "create_draft", mcpDraft, "ok"],
+      [writer, "mcp", "draft-write", "publish_saved_post", null, "denied"],
+      ["editor@example.test", "login", "admin", "delete_post", mcpDraft, "ok"],
     ],
   );
   assert.equal(audit[0].previous_json, null);
-  assert.equal(JSON.parse(audit[1].previous_json).editable.id, mcpDraft);
+  assert.equal(audit[1].note, "FORBIDDEN");
+  assert.equal(audit[1].previous_json, null);
+  assert.equal(JSON.parse(audit[2].previous_json).editable.id, mcpDraft);
   const create = await mf.dispatchFetch(new URL(actions[0], "https://blog.example/"), {
     method: "POST",
     redirect: "manual",

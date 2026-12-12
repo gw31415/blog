@@ -133,6 +133,8 @@ async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Cal
 }
 export interface McpAccess {
   clientId: string | null;
+  /** 資格情報の出所。dev は開発サーバーの管理者 Cookie、null は匿名。mcp_audit に残す。 */
+  origin: TokenOrigin | "dev" | null;
   /** /auth/login の利用者（サイトの管理者本人）か。内部の失敗の文言はこの呼び出し元にだけ返す。 */
   owner: boolean;
   level: number;
@@ -165,7 +167,13 @@ export async function resolveMcpAccess(
 ): Promise<McpAccess> {
   // dev の管理者 Cookie はすべてのスコープを持つ。本番の Access セッションは以下のアイデンティティ解決で扱う。
   if (isDevManager(event))
-    return { clientId: "access", owner: true, level: scopeLevels.admin, manager: true };
+    return {
+      clientId: "access",
+      origin: "dev",
+      owner: true,
+      level: scopeLevels.admin,
+      manager: true,
+    };
   const caller = await identifyCaller(event, getKey);
   const rejected = unverifiedCredential(event.request, caller);
   if (rejected) throw rejected;
@@ -182,6 +190,7 @@ export async function resolveMcpAccess(
   }
   return {
     clientId: caller?.identity ?? null,
+    origin: caller?.origin ?? null,
     owner: caller?.origin === "login",
     level,
     manager: level >= scopeLevels["draft-read"],
@@ -196,11 +205,21 @@ export async function authorizeMcp(
   name: string,
   getKey?: JWTVerifyGetKey,
 ): Promise<McpAccess> {
-  const required = scopeLevels[requiredScope(name)];
+  requiredScope(name);
   const access = await resolveMcpAccess(event, getKey);
+  checkScope(access, name);
+  return access;
+}
+/** 解決済みの呼び出し元がツールを使えるかを確かめる。認証の不足は UNAUTHORIZED、段階の不足は FORBIDDEN。 */
+export function checkScope(access: McpAccess, name: string) {
+  const required = scopeLevels[requiredScope(name)];
   if (required > scopeLevels.read) {
     if (!access.clientId) throw new ToolError("UNAUTHORIZED", "認証が必要です");
     if (access.level < required) throw new ToolError("FORBIDDEN", "権限が不足しています");
   }
-  return access;
+}
+/** 段階の数値に対応するスコープ名（記録用）。 */
+export function scopeName(level: number): Scope {
+  const found = Object.entries(scopeLevels).find(([, value]) => value === level);
+  return found && isScope(found[0]) ? found[0] : "read";
 }

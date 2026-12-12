@@ -53,7 +53,11 @@ export function registerEditorTools(binding: EditorBinding) {
       (binding.dirty ? binding.dirty() : JSON.stringify(read()) !== saved)
     );
   };
-  const disconnect = setEditorBridge({ dirty, editing: () => ui.mode !== "view" });
+  const disconnect = setEditorBridge({
+    dirty,
+    editing: () => ui.mode !== "view",
+    postId: () => binding.id,
+  });
   const ensureIdle = () => {
     const working = binding.controller()?.getWorkingState();
     if (ui.mode === "loading" || ui.saving || working?.pending || working?.uploading)

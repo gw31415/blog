@@ -73,8 +73,8 @@ export const catalog = [
       tag: string("完全一致タグ", 100),
       from: string("公開日の下限 YYYY-MM-DD", 10),
       to: string("公開日の上限 YYYY-MM-DD", 10),
-      // next は検索条件をJSONとして二重に含むため、引用符やバックスラッシュだけの条件でも収まる長さにする。
-      cursor: string("前の検索結果のnext", 2000),
+      // next は最後の記事の日時・IDと、検索条件の短いハッシュだけを持つ（条件の長さや文字に依らない）。
+      cursor: string("前の検索結果のnext", 200),
     },
   ),
   tool("list_posts", "公開記事の一覧。cursorで続きを取得。", "public", "server", {

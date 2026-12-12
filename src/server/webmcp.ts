@@ -76,7 +76,9 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
     conditions.push(`substr(p.published_at,1,10) ${key === "from" ? ">=" : "<="} ?`);
     bindings.push(inputText(input, key));
   }
-  const filter = JSON.stringify([
+  // カーソルには検索条件そのものではなく短いハッシュを入れ、別の条件に使い回されたカーソルを断る。
+  // 条件に制御文字や孤立サロゲートがあっても、カーソルの長さは変わらない（JSON.stringify は孤立サロゲートも \uXXXX にする）。
+  const filter = await filterHash([
     input.query ?? "",
     input.tag ?? "",
     input.from ?? "",
@@ -130,6 +132,16 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
         ? JSON.stringify([last.published_at ?? last.created_at, last.id, filter])
         : null,
   };
+}
+/** 検索条件のJSONの SHA-256 の先頭16桁（16進）。 */
+async function filterHash(filter: unknown[]) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(filter)),
+  );
+  return Array.from(new Uint8Array(digest).slice(0, 8), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 }
 async function createDraftForRequest(db: D1Database, requestId: string) {
   return withDraftRequest(db, requestId, async (id) => {
@@ -349,7 +361,17 @@ const handlers: Partial<Record<ToolName, Handler>> = {
     const images = await postImageIds(db, post.id);
     if (!(await deletePost(db, post.id, inputText(input, "expectedVersion"))))
       throw new ToolError("CONFLICT", "記事が変更または削除されています");
-    await removeUnusedVariants(db, event.platform.env.IMAGES, images);
+    // 記事は消えている。配信用画像の整理に失敗しても削除は成功として返し（再試行させない）、定期処理（cron）に回収を任せる。
+    try {
+      await removeUnusedVariants(db, event.platform.env.IMAGES, images);
+    } catch (error) {
+      console.error("Media cleanup after delete failed", post.id, error);
+      return {
+        deleted: post.id,
+        originalsPreserved: true,
+        warning: "記事は削除しました。配信用画像の整理は失敗したため、定期処理で回収します",
+      };
+    }
     return { deleted: post.id, originalsPreserved: true };
   },
   async cleanup_unused_images({ event, db }) {

@@ -1,8 +1,24 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
-import { catalog, failure, toolDescription, ToolError } from "../webmcp/catalog";
+import { catalog, failure, toolDescription, ToolError, validateInput } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
-import { authorizeMcp, requiredScope, resolveMcpAccess, scopeLevels, toolScopes } from "./mcp-auth";
-import { previousState, recordAudit } from "./mcp-audit";
+import {
+  checkScope,
+  requiredScope,
+  resolveMcpAccess,
+  scopeLevels,
+  scopeName,
+  toolScopes,
+  type McpAccess,
+} from "./mcp-auth";
+import {
+  beginAudit,
+  finishAudit,
+  previousState,
+  recordDenied,
+  resultPostId,
+  type AuditCaller,
+  type AuditResult,
+} from "./mcp-audit";
 import { database } from "./posts";
 import { executeServerTool, serverToolNames } from "./webmcp";
 
@@ -68,6 +84,98 @@ async function listTools(event: RequestEventCommon, id: RpcId): Promise<McpRespo
     throw error;
   }
 }
+/** 書き込みの前に記録できなければ実行しないツール。消す・公開するなど、前の状態が戻せなくなる操作。 */
+const auditRequired = new Set(["publish_saved_post", "delete_post", "cleanup_unused_images"]);
+function auditCaller(access: McpAccess | null): AuditCaller {
+  return {
+    caller: access ? (access.clientId ?? "anonymous") : "unverified",
+    origin: access?.origin ?? null,
+    scope: scopeName(access?.level ?? scopeLevels.read),
+  };
+}
+function toolResult(id: RpcId, result: unknown): McpResponse {
+  const content = [{ type: "text", text: JSON.stringify(result) }];
+  return reply(
+    id,
+    isRecord(result)
+      ? { content, structuredContent: result, isError: false }
+      : { content, isError: false },
+  );
+}
+/**
+ * 書き込み以上のツールを、だれが何をしたかを D1 の mcp_audit に残してから実行する。
+ * 入力を検証してから前の状態を読み、実行の前に1行（started）を足し、実行の後に結果（ok・failed）を書く。
+ * 消す・公開するツールは記録できなければ何も変えずに AUDIT_UNAVAILABLE で断る。
+ * 下書きの作成・保存は記録できなくても実行し、結果に auditRecorded: false を付ける。
+ */
+async function auditedCall(
+  event: RequestEventCommon,
+  name: string,
+  args: unknown,
+  access: McpAccess,
+): Promise<unknown> {
+  const input = validateInput(name, args);
+  const db = database(event);
+  let rows: number[] | null = null;
+  try {
+    rows = await beginAudit(db, auditCaller(access), name, await previousState(db, name, input));
+  } catch (error) {
+    console.error("MCP audit failed", name, error);
+    if (auditRequired.has(name))
+      throw new ToolError(
+        "AUDIT_UNAVAILABLE",
+        "操作を記録できないため実行しませんでした。時間をおいて再試行してください",
+      );
+  }
+  const finish = async (result: AuditResult) => {
+    if (!rows) return;
+    try {
+      await finishAudit(db, rows, result);
+    } catch (error) {
+      console.error("MCP audit failed", name, error);
+    }
+  };
+  let result: unknown;
+  try {
+    result = await executeServerTool(event, name, input, access);
+  } catch (error) {
+    // ToolError（版の競合・検証・見つからないなど）は何も変えずに失敗している。それ以外は途中まで進んだ可能性があるため前の状態を残す。
+    await finish({
+      outcome: "failed",
+      note: failure(error).error.code,
+      dropSnapshot: error instanceof ToolError,
+    });
+    throw error;
+  }
+  await finish({
+    outcome: "ok",
+    postId: resultPostId(result),
+    note: isRecord(result) && typeof result.warning === "string" ? "warning" : null,
+  });
+  // wrangler tail でも追えるように1行のログも出す（Workers Logs は切っているため、記録の正本は mcp_audit）。
+  console.info(
+    JSON.stringify({
+      event: "mcp.write",
+      tool: name,
+      caller: access.clientId,
+      id: resultPostId(result),
+    }),
+  );
+  return rows || !isRecord(result) ? result : { ...result, auditRecorded: false };
+}
+/** 断った書き込みの試みを記録する。記録できなくても応答は変えない。 */
+async function auditDenied(
+  event: RequestEventCommon,
+  name: string,
+  access: McpAccess | null,
+  code: string,
+) {
+  try {
+    await recordDenied(database(event), auditCaller(access), name, code);
+  } catch (error) {
+    console.error("MCP audit failed", name, error);
+  }
+}
 async function callTool(
   event: RequestEventCommon,
   id: RpcId,
@@ -78,26 +186,30 @@ async function callTool(
   if (typeof name !== "string" || !mcpToolNames.includes(name))
     return rpcError(id, -32602, "Invalid params");
   let trusted = false;
+  let access: McpAccess | null = null;
+  // 書き込み以上の操作は D1 の mcp_audit に残す（断った試みも含む）。
+  let write = false;
   try {
-    const access = await authorizeMcp(event, name);
+    write = scopeLevels[requiredScope(name)] >= scopeLevels["draft-write"];
+    access = await resolveMcpAccess(event);
     trusted = access.owner;
+    checkScope(access, name);
     // arguments を省いたものと null は、引数なしとして扱う。
     const args =
       params.arguments === undefined || params.arguments === null ? {} : params.arguments;
-    // 書き込み以上の操作は、だれが何をしたかを D1 の mcp_audit に残す。保存と削除は置き換える前の状態も残す。
-    const audited = scopeLevels[requiredScope(name)] >= scopeLevels["draft-write"];
-    const db = audited ? database(event) : null;
-    const previous = db ? await previousState(db, name, args) : null;
-    const result = await executeServerTool(event, name, args, access);
-    if (db) await audit(db, access.clientId ?? "unknown", name, args, result, previous);
-    const content = [{ type: "text", text: JSON.stringify(result) }];
-    return reply(
+    return toolResult(
       id,
-      isRecord(result)
-        ? { content, structuredContent: result, isError: false }
-        : { content, isError: false },
+      write
+        ? await auditedCall(event, name, args, access)
+        : await executeServerTool(event, name, args, access),
     );
   } catch (error) {
+    if (
+      write &&
+      error instanceof ToolError &&
+      (error.code === "UNAUTHORIZED" || error.code === "FORBIDDEN")
+    )
+      await auditDenied(event, name, access, error.code);
     // 資格情報の不足・不正だけを HTTP 401 で伝える。段階の不足（FORBIDDEN）や実行中の失敗はツールの結果として返し、
     // MCP クライアントがツールのエラーとして表示できるようにする。
     if (error instanceof ToolError && error.code === "UNAUTHORIZED") return unauthorized(id, error);
@@ -112,40 +224,6 @@ async function callTool(
       });
     }
     return reply(id, { content: [{ type: "text", text: `${code}: ${message}` }], isError: true });
-  }
-}
-/**
- * 成功した書き込みを記録する。記録に失敗しても書き込みは済んでいるため、ツールの失敗にはしない
- * （失敗にすると再試行で同じ操作を繰り返させる）。wrangler tail でも追えるように1行のログも出す。
- */
-async function audit(
-  db: D1Database,
-  caller: string,
-  tool: string,
-  args: unknown,
-  result: unknown,
-  previous: string | null,
-) {
-  const postId = isRecord(result)
-    ? typeof result.id === "string"
-      ? result.id
-      : typeof result.deleted === "string"
-        ? result.deleted
-        : null
-    : null;
-  console.info(
-    JSON.stringify({
-      event: "mcp.write",
-      tool,
-      caller,
-      identifier: isRecord(args) && typeof args.identifier === "string" ? args.identifier : null,
-      id: postId,
-    }),
-  );
-  try {
-    await recordAudit(db, { caller, tool, postId, previous });
-  } catch (error) {
-    console.error("MCP audit failed", tool, error);
   }
 }
 /** Streamable HTTP のステートレスな応答。JSON-RPC 2.0 の単一オブジェクトだけを受け付ける。 */

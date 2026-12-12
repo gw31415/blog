@@ -106,24 +106,44 @@ Workerでは発行時刻（`iat`）からの経過で断る検査をしていま
 
 ### 操作の記録（mcp_audit）
 
-`draft-write` 以上のツール（`create_draft`・`save_draft`・`publish_saved_post`・`delete_post`・`cleanup_unused_images`）が成功すると、D1 の `mcp_audit` に1行を足します（`0009_mcp_audit.sql`）。列は時刻（`at`）、呼び出し元（`caller`、サービストークンの Client ID か email）、ツール名（`tool`）、記事ID（`post_id`）、置き換える前の状態（`previous_json`）です。
+`/mcp` の `draft-write` 以上のツール（`create_draft`・`save_draft`・`publish_saved_post`・`delete_post`・`cleanup_unused_images`）は、実行の前に D1 の `mcp_audit` に行を足し、実行の後にその結果を書きます（`0009_mcp_audit.sql`）。Workers Logs を切っているため、ログではなくこの表が記録の正本です。
 
-- `save_draft` と `delete_post` は、実行の直前に読んだ保存済みの状態を `previous_json` に残します。`editable` は作業下書きを重ねた内容（`get_draft` と同じ、`editing_state` を除く）で、削除では作業下書きの下にある記事本体を `base` にも残します。D1 の1行の上限に収まらないときは `base` を落とし、それでも収まらなければ `null` にします。
-- 行を足すたびに30日より古い行を消します。
-- 記録に失敗しても、済んだ書き込みはツールの失敗にしません（エラーをログに出します）。同じ内容は `{"event":"mcp.write",...}` の1行としてもログに出します。Workers Logs を切っているため、ログを見るときは `wrangler tail` などで受けます。
-- ブラウザーの編集画面からの保存（`/api/posts/[id]`）は記録しません。
+| 列                                | 内容                                                                                                                                                                                                                                                     |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `at`                              | 行を足した時刻（実行の前）                                                                                                                                                                                                                               |
+| `caller`                          | サービストークンの Client ID か email。匿名は `anonymous`、ヘッダーの資格情報を検証できなかったものは `unverified`                                                                                                                                       |
+| `origin`                          | 資格情報の出所。`mcp`（`/mcp` 用アプリ）、`login`（`/auth/login` のセッション）、`dev`（開発サーバーの管理者 Cookie）、匿名は `NULL`                                                                                                                     |
+| `scope`                           | 呼び出し元に許した段階（`read`〜`admin`）                                                                                                                                                                                                                |
+| `tool`・`post_id`                 | ツール名と記事ID（作成は実行の後に書く）                                                                                                                                                                                                                 |
+| `outcome`                         | `started`（実行前。結果を書けなかったものもこのまま残る）、`ok`、`failed`、`denied`                                                                                                                                                                      |
+| `note`                            | 補足。失敗したツールのエラーコード、`warning`（削除後の画像整理の失敗）、`unchanged`（何も変えない保存）、`version mismatch`・`not found`（前の状態を読まなかった理由）、`editable too large`・`base too large`・`snapshot too large`、`snapshot pruned` |
+| `previous_json`・`previous_bytes` | 置き換える前の状態（JSON）とそのバイト数                                                                                                                                                                                                                 |
+
+- 入力を catalog で検証してから前の状態を読みます。入力が不正なら行を足しません。
+- `save_draft` は作業下書きを重ねた内容（`get_draft` と同じ、`editing_state` を除く）を `editable` に残します。題・本文などが今の内容と同じ保存は前の状態を残さず `note` を `unchanged` にします。
+- `publish_saved_post` は公開で置き換わる記事本体（公開中の記事、未公開なら記事本体の下書き）を `base` に残します。
+- `delete_post` は `editable` と、作業下書きがあればその下の記事本体を `base` に残します。2つ合わせて1行（D1 の1行の上限に合わせて約1.8MB）に収まらなければ `base` と `editable` を別の行にし、片方しか収まらなければ公開中の記事（`base`）を優先して残します。
+- 渡された `expectedVersion` が今の版と違うときや記事が無いときは、ツールが何も変えずに失敗するため前の状態を読みません。ツールが `CONFLICT`・`REJECTED` などで失敗したときも、何も変わっていないため前の状態を消します（それ以外の失敗は途中まで進んだ可能性があるため残します）。
+- `publish_saved_post`・`delete_post`・`cleanup_unused_images` は、実行の前の行を足せなければ何も変えずに `AUDIT_UNAVAILABLE` で断ります。`create_draft`・`save_draft` は行を足せなくても実行し、結果に `auditRecorded: false` を付けます。
+- 記事を消した後の配信用画像の整理に失敗しても、削除は成功として結果に `warning` を付けて返します（再試行させない）。残った配信用画像は毎時の定期処理が回収します。
+- 段階や認証が足りずに断った書き込みの試み（`FORBIDDEN`・`UNAUTHORIZED`）は、前の状態なしの `denied` 行として残します。直近1分に20行を超える拒否は残さず、拒否の行は新しい100行までにします。拒否の行は拒否の行だけを押し出し、書き込みの記録を消しません。資格情報を検証できずにルートで401にしたもの（本文を読む前に断るため、ツールが分からない）は残しません。
+- 行を足す前に、挿入とは別の文で古いものを消します。30日より古い行、拒否以外の行のうち新しい200行を超えるもの、`previous_json` の合計が50MBを超える分（古い行から `previous_json` を消し、行は残して `note` に `snapshot pruned` を足す）です。消すのに失敗しても行は足します。
+- 成功した書き込みは `{"event":"mcp.write",...}` の1行としてもログに出します（`wrangler tail` で受けるときのため）。
+- ブラウザーの編集画面からの保存（`/api/posts/[id]`）とブラウザーの WebMCP（`/api/webmcp`）は記録しません。
 
 本番の記録を読む例です。
 
 ```sh
-cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --sql "SELECT id,at,caller,tool,post_id,previous_json IS NOT NULL AS has_previous FROM mcp_audit ORDER BY id DESC LIMIT 20"
+cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --sql "SELECT id,at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes FROM mcp_audit ORDER BY id DESC LIMIT 20"
 ```
 
-上書きや削除を手で戻すときは、その行の `previous_json` を取り出し、`editable` の題・本文（`body` は Tiptap JSON）などをブラウザーの編集画面か `save_draft` で書き戻します。
+上書きや削除を手で戻すときは、その行の `previous_json` を取り出し、`editable` または `base` の題・本文（`body` は Tiptap JSON）などをブラウザーの編集画面か `save_draft` で書き戻します。
 
 ```sh
 cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --sql "SELECT previous_json FROM mcp_audit WHERE id=123"
 ```
+
+本文が参照する配信用画像（`/images/variants/...`）は、記事を消したり別の本文で上書きしたりして参照がなくなると、猶予の後に定期処理が R2 と台帳から消します。元画像は消しません。そのため `previous_json` の本文を書き戻しても、画像のノードが既に消えた配信用画像を指していることがあります。書き戻す前に、本文の配信用画像が `list_images` の `variants` に残っているかを確かめます。消えていれば、元画像を `/manage/images` から取り出し、ブラウザーの編集画面でその画像を挿入し直して配信用画像を作り直してから保存します（配信用画像への変換はブラウザーで行うため、`save_draft` だけでは作り直せません）。数式・Mermaid の描画も同じく編集画面で描画を保存し直します。
 
 旧 `MCP_CLIENTS` シークレットと `Authorization: Bearer` トークンは不要になりました。登録していれば削除してよい。
 

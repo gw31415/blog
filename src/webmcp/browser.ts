@@ -116,6 +116,8 @@ export function registerTools(
 export interface EditorBridge {
   dirty(): boolean;
   editing(): boolean;
+  /** 編集画面で開いている記事のID。 */
+  postId(): string;
 }
 let editor: EditorBridge | undefined;
 export function setEditorBridge(value: EditorBridge) {
@@ -155,6 +157,19 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         canLeave();
         await navigate(responseText(result, "url"));
         return result;
+      }
+      if (name === "save_draft") {
+        // 編集画面で開いている記事をサーバーで保存すると、編集画面の版が古くなり、そこでの次の保存が CONFLICT になる。
+        // その記事は編集画面のツール（update_draft・save_post）で保存してもらう。
+        if (editor && (editor.editing() || editor.dirty())) {
+          const post = await remote("get_draft", { identifier: input.identifier }, signal);
+          if (responseText(post, "id") === editor.postId())
+            throw new ToolError(
+              "BUSY",
+              "この記事は編集画面で開いています。編集画面のupdate_draftとsave_postで保存してください",
+            );
+        }
+        return remote(name, input, signal);
       }
       if (name === "publish_saved_post") {
         // 開いている編集画面の未保存の変更は公開に含まれないため、先に保存か破棄を求める。

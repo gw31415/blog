@@ -17,6 +17,12 @@ import { ANONYMOUS_BODY_BYTES, MAX_BODY_BYTES } from "./request-body";
 import { mcpToolNames, respondTo, type McpResponse } from "./mcp";
 import { authorizeMcp, requiredScope, scopeLevels, toolScopes } from "./mcp-auth";
 import { serverToolNames } from "./webmcp";
+import {
+  AUDIT_DENIED_PER_MINUTE,
+  AUDIT_MAX_DENIED_ROWS,
+  AUDIT_MAX_ROWS,
+  AUDIT_MAX_SNAPSHOT_BYTES,
+} from "./mcp-audit";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
 vi.mock("~/dev/manager", () => ({
@@ -97,8 +103,13 @@ function setup(mcpScopes?: string) {
     MCP_ACCESS_AUD: mcpAudience,
     MCP_ACCESS_SCOPES: mcpScopes,
   };
+  /** テストごとに差し替えられる D1 と R2。 */
+  const env: { DB: D1Database; IMAGES: { delete(key: string): Promise<void> } } = {
+    DB: test.db,
+    IMAGES: { delete: async () => {} },
+  };
   const eventOf = (request: Request, manager: boolean) => ({
-    platform: { env: { DB: test.db, IMAGES: { delete: async () => {} } } },
+    platform: { env },
     env: { get: (name: string) => (Object.hasOwn(config, name) ? config[name] : undefined) },
     url: new URL(request.url),
     request,
@@ -124,7 +135,7 @@ function setup(mcpScopes?: string) {
       name,
       keys,
     );
-  return { ...test, call, authorize, config };
+  return { ...test, call, authorize, config, env };
 }
 /** ルートの疑似 event。send / json の引数を記録し、error は status を持つ Error を返す。 */
 function route(
@@ -218,7 +229,11 @@ const upTo = (scope: keyof typeof scopeLevels) =>
 
 /** mcp_audit の行。 */
 const rows = (sql: Sql) =>
-  sql.prepare("SELECT caller,tool,post_id,previous_json FROM mcp_audit ORDER BY id").all();
+  sql
+    .prepare(
+      "SELECT caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes FROM mcp_audit ORDER BY id",
+    )
+    .all();
 const previousOf = (value: unknown) => {
   if (!isRecord(value) || typeof value.previous_json !== "string")
     throw new Error("previous_json がありません");
@@ -809,6 +824,40 @@ describe("MCP authorization", () => {
     expect(next.items).toHaveLength(1);
   });
 
+  it("keeps the search cursor short for control characters and lone surrogates", async () => {
+    const { call, sql } = setup();
+    // 制御文字と孤立サロゲートは JSON で6文字（埋め込むと7文字）になる。条件を埋め込むと上限を超えていた。
+    const query = "\u0001".repeat(100) + "\ud800".repeat(50) + "\udfff".repeat(50);
+    const tag = "\u0001".repeat(100);
+    for (let index = 1; index <= 21; index += 1)
+      sql
+        .prepare(
+          "INSERT INTO posts(id,status,title,tags,created_at,updated_at,published_at,body_json) VALUES(?,?,?,?,'2026-09-01','2026-09-01','2026-09-01',?)",
+        )
+        .run(
+          postId(index),
+          "published",
+          query,
+          JSON.stringify([tag]),
+          JSON.stringify(EMPTY_DOCUMENT),
+        );
+    const first = data(await call(tool(1, "search_posts", { query, tag })));
+    expect(first.items).toHaveLength(20);
+    const cursor = text(first.next);
+    expect(cursor.length).toBeLessThan(100);
+    const next = data(await call(tool(2, "search_posts", { query, tag, cursor })));
+    expect(next.items).toHaveLength(1);
+    // 別の条件（孤立サロゲートだけが違うものも）には使えない。
+    for (const other of [
+      { query: query.replace("\ud800", "\udbff"), tag },
+      { query, tag: "\u0002".repeat(100) },
+      { tag },
+    ])
+      expect(failureText(await call(tool(3, "search_posts", { ...other, cursor })))).toBe(
+        "INVALID_INPUT: 検索条件とカーソルが一致しません",
+      );
+  });
+
   it("treats null arguments as none and reports the published URL after an alias change", async () => {
     const { call } = setup(scopes({ identity: "publisher", scopes: ["publish"] }));
     expect(
@@ -947,10 +996,17 @@ describe("MCP authorization", () => {
 
   it("resolves the caller and its level from the verified token", async () => {
     const { authorize } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
-    const anonymous = { clientId: null, owner: false, level: scopeLevels.read, manager: false };
+    const anonymous = {
+      clientId: null,
+      origin: null,
+      owner: false,
+      level: scopeLevels.read,
+      manager: false,
+    };
     // /mcp 用アプリのサービストークンは common_name が id で、対応付けした段階を持つ。
     expect(await authorize("get_post", assertion(await serviceToken("writer")))).toEqual({
       clientId: "writer",
+      origin: "mcp",
       owner: false,
       level: scopeLevels["draft-write"],
       manager: true,
@@ -958,12 +1014,14 @@ describe("MCP authorization", () => {
     // 対応付けのない /mcp 用トークンは読み取りだけ。/auth/login のセッションは email で全スコープ。
     expect(await authorize("get_post", assertion(await serviceToken("unknown")))).toEqual({
       clientId: "unknown",
+      origin: "mcp",
       owner: false,
       level: scopeLevels.read,
       manager: false,
     });
     expect(await authorize("get_post", session(await userToken("owner@example.test")))).toEqual({
       clientId: "owner@example.test",
+      origin: "login",
       owner: true,
       level: scopeLevels.admin,
       manager: true,
@@ -986,7 +1044,7 @@ describe("MCP authorization", () => {
         ...assertion(await serviceToken("unknown")),
         ...session(owner),
       }),
-    ).toEqual({ clientId: "unknown", ...readOnly });
+    ).toEqual({ clientId: "unknown", origin: "mcp", ...readOnly });
     // ヘッダーでも Cookie でも、どちらのアプリのトークンかは AUD で決まる。
     expect(await authorize("get_post", assertion(owner))).toMatchObject({
       clientId: "owner@example.test",
@@ -1001,10 +1059,14 @@ describe("MCP authorization", () => {
       await authorize("get_post", {
         Cookie: `CF_Authorization=${owner}; CF_Authorization=${owner}`,
       }),
-    ).toEqual({ clientId: null, ...readOnly });
+    ).toEqual({ clientId: null, origin: null, ...readOnly });
     // AUD が空の経路は検証しない。
     config.ACCESS_AUD = "";
-    expect(await authorize("get_post", session(owner))).toEqual({ clientId: null, ...readOnly });
+    expect(await authorize("get_post", session(owner))).toEqual({
+      clientId: null,
+      origin: null,
+      ...readOnly,
+    });
     expect(await authorize("get_post", assertion(await serviceToken("writer")))).toMatchObject({
       clientId: "writer",
     });
@@ -1013,6 +1075,7 @@ describe("MCP authorization", () => {
     config.MCP_ACCESS_AUD = loginAudience;
     expect(await authorize("get_post", assertion(owner))).toEqual({
       clientId: "owner@example.test",
+      origin: "mcp",
       ...readOnly,
     });
     expect(await authorize("get_post", session(owner))).toMatchObject({
@@ -1099,8 +1162,46 @@ describe("MCP authorization", () => {
   });
 });
 
+/** 公開中の記事と、あれば作業下書き。本文は1段落で、text で大きさを決める。 */
+const doc = (filler: string) =>
+  JSON.stringify({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: filler }] }],
+  });
+function withDraft(sql: Sql, id: string, base: string, draft: string | null) {
+  sql
+    .prepare(
+      "INSERT INTO posts(id,status,title,tags,created_at,updated_at,published_at,body_json) VALUES(?,'published','公開中の題','[]','2026-09-01','2026-09-01','2026-09-01',?)",
+    )
+    .run(id, doc(base));
+  if (draft !== null)
+    sql
+      .prepare(
+        "INSERT INTO post_drafts(id,title,tags,body_json,published_at,updated_at,save_token) VALUES(?,'作業中の題','[]',?,'2026-09-01','2026-09-02','token')",
+      )
+      .run(id, doc(draft));
+}
+/** 過去の行を直接足す。 */
+const past = (
+  sql: Sql,
+  values: { at?: string; outcome?: string; caller?: string; previous?: string; bytes?: number },
+) =>
+  sql
+    .prepare(
+      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes) VALUES(?,?,'admin','save_draft',?,?,?)",
+    )
+    .run(
+      values.at ?? new Date().toISOString(),
+      values.caller ?? "earlier",
+      values.outcome ?? "ok",
+      values.previous ?? null,
+      values.bytes ?? 0,
+    );
+const count = (sql: Sql, where: string) =>
+  Number(sql.prepare(`SELECT COUNT(*) AS n FROM mcp_audit WHERE ${where}`).get()?.n);
+
 describe("MCP audit", () => {
-  it("records successful writes with the state a save replaced, and nothing for reads or denials", async () => {
+  it("records writes with the caller, scope and the state a save replaced, and denied writes without it", async () => {
     const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     const headers = assertion(await serviceToken("writer"));
     const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
@@ -1118,6 +1219,7 @@ describe("MCP audit", () => {
         body: kept,
       }),
     );
+    expect(saved).not.toHaveProperty("auditRecorded");
     data(
       await run(4, "save_draft", {
         identifier: id,
@@ -1126,7 +1228,7 @@ describe("MCP audit", () => {
         body: EMPTY_DOCUMENT,
       }),
     );
-    // 段階の不足と読み取りは記録しない。
+    // 段階の不足は前の状態なしの denied として残し、読み取りは残さない。
     expect(
       failureText(
         await run(5, "publish_saved_post", {
@@ -1136,11 +1238,27 @@ describe("MCP audit", () => {
       ),
     ).toBe(forbidden);
     data(await run(6, "list_drafts", {}));
+    // 匿名の書き込みも、認証の不足として残す。
+    expect(errorOf(await call(tool(7, "save_draft", { identifier: id })))).toMatchObject(
+      unauthorized,
+    );
     const recorded = rows(sql);
-    expect(recorded.map((row) => [row.caller, row.tool, row.post_id])).toEqual([
-      ["writer", "create_draft", id],
-      ["writer", "save_draft", id],
-      ["writer", "save_draft", id],
+    expect(
+      recorded.map((row) => [
+        row.caller,
+        row.origin,
+        row.scope,
+        row.tool,
+        row.post_id,
+        row.outcome,
+        row.note,
+      ]),
+    ).toEqual([
+      ["writer", "mcp", "draft-write", "create_draft", id, "ok", null],
+      ["writer", "mcp", "draft-write", "save_draft", id, "ok", null],
+      ["writer", "mcp", "draft-write", "save_draft", id, "ok", null],
+      ["writer", "mcp", "draft-write", "publish_saved_post", null, "denied", "FORBIDDEN"],
+      ["anonymous", null, "read", "save_draft", null, "denied", "UNAUTHORIZED"],
     ]);
     expect(recorded[0].previous_json).toBeNull();
     expect(previousOf(recorded[1]).editable).toMatchObject({
@@ -1153,6 +1271,51 @@ describe("MCP audit", () => {
     expect(replaced).toMatchObject({ id, title: "一回目", body: kept, updated_at: saved.version });
     expect(replaced).not.toHaveProperty("editing_state");
     expect(previousOf(recorded[2])).not.toHaveProperty("base");
+    expect(recorded[2].previous_bytes).toBe(
+      new TextEncoder().encode(text(recorded[2].previous_json)).byteLength,
+    );
+    expect(recorded.slice(3).map((row) => row.previous_json)).toEqual([null, null]);
+  });
+
+  it("validates the input before reading the previous state and skips saves that change nothing", async () => {
+    const { call, sql } = setup();
+    const owner = session(await userToken("owner@example.test"));
+    insert(sql, postId(1), "published", "公開中の題");
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), owner);
+    // 入力が不正なら、前の状態を読まず、行も足さない。
+    expect(failureText(await run(1, "save_draft", { identifier: postId(1), title: "題" }))).toBe(
+      "INVALID_INPUT: expectedVersionが必要です",
+    );
+    expect(
+      failureText(await run(2, "delete_post", { identifier: postId(1), expectedVersion: 1 })),
+    ).toBe("INVALID_INPUT: expectedVersionの形式が不正です");
+    expect(rows(sql)).toEqual([]);
+    // 何も変えない保存は前の状態を残さず、理由を note に書く。
+    const same = data(
+      await run(3, "save_draft", {
+        identifier: postId(1),
+        expectedVersion: "2026-09-01",
+        title: "公開中の題",
+        body: EMPTY_DOCUMENT,
+      }),
+    );
+    // 古い版の保存は何も変えずに失敗し、前の状態を残さない。
+    expect(
+      failureText(
+        await run(4, "save_draft", {
+          identifier: postId(1),
+          expectedVersion: "2026-09-01",
+          title: "別の題",
+        }),
+      ),
+    ).toMatch(/^CONFLICT: /);
+    expect(
+      rows(sql).map((row) => [row.tool, row.post_id, row.outcome, row.note, row.previous_json]),
+    ).toEqual([
+      ["save_draft", postId(1), "ok", "unchanged", null],
+      ["save_draft", postId(1), "failed", "version mismatch; CONFLICT", null],
+    ]);
+    expect(same.version).not.toBe("2026-09-01");
   });
 
   it("keeps both the working draft and the post beneath it when a post is deleted", async () => {
@@ -1172,8 +1335,11 @@ describe("MCP audit", () => {
     const [, removed] = rows(sql);
     expect(removed).toMatchObject({
       caller: "owner@example.test",
+      origin: "login",
+      scope: "admin",
       tool: "delete_post",
       post_id: postId(1),
+      outcome: "ok",
     });
     expect(previousOf(removed)).toMatchObject({
       editable: { id: postId(1), title: "作業中の題", has_draft: 1 },
@@ -1181,27 +1347,196 @@ describe("MCP audit", () => {
     });
   });
 
-  it("drops rows past the retention period and never fails a write over the record", async () => {
-    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
-    const headers = assertion(await serviceToken("writer"));
-    const old = new Date(Date.now() - 31 * 86_400_000).toISOString();
-    const recent = new Date(Date.now() - 29 * 86_400_000).toISOString();
-    for (const at of [old, recent])
-      sql
-        .prepare("INSERT INTO mcp_audit(at,caller,tool,post_id,previous_json) VALUES(?,?,?,?,?)")
-        .run(at, "earlier", "create_draft", null, null);
-    data(await call(tool(1, "create_draft", { requestId: "retention" }), headers));
-    expect(sql.prepare("SELECT at FROM mcp_audit WHERE caller='earlier'").all()).toEqual([
-      { at: recent },
+  it("splits an oversized delete snapshot into two rows and keeps the published post first", async () => {
+    const { call, sql } = setup();
+    const owner = session(await userToken("owner@example.test"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), owner);
+    // 3バイトの文字で、どちらも1行に収まるが、合わせると収まらない大きさ。
+    withDraft(sql, postId(1), "公".repeat(350_000), "作".repeat(350_000));
+    data(await run(1, "delete_post", { identifier: postId(1), expectedVersion: "2026-09-02" }));
+    const split = rows(sql);
+    expect(split.map((row) => [row.tool, row.post_id, row.outcome, row.note])).toEqual([
+      ["delete_post", postId(1), "ok", null],
+      ["delete_post", postId(1), "ok", null],
     ]);
-    // 記録に失敗しても、済んだ書き込みはツールの失敗にしない。
+    expect(previousOf(split[0])).toMatchObject({ base: { title: "公開中の題" } });
+    expect(previousOf(split[0])).not.toHaveProperty("editable");
+    expect(previousOf(split[1])).toMatchObject({ editable: { title: "作業中の題" } });
+    // 作業下書きが1行に収まらなければ、公開中の記事だけを残す。
+    withDraft(sql, postId(2), "公".repeat(350_000), "作".repeat(650_000));
+    data(await run(2, "delete_post", { identifier: postId(2), expectedVersion: "2026-09-02" }));
+    const [kept, ...rest] = rows(sql).slice(2);
+    expect(rest).toEqual([]);
+    expect(kept).toMatchObject({ post_id: postId(2), note: "editable too large" });
+    expect(Object.keys(previousOf(kept))).toEqual(["base"]);
+  });
+
+  it("keeps the published post a publication replaces", async () => {
+    const { call, sql } = setup();
+    const owner = session(await userToken("owner@example.test"));
+    withDraft(sql, postId(1), "公開中の本文", "作業中の本文");
+    data(
+      await call(
+        tool(1, "publish_saved_post", { identifier: postId(1), expectedVersion: "2026-09-02" }),
+        owner,
+      ),
+    );
+    const [published] = rows(sql);
+    expect(published).toMatchObject({ tool: "publish_saved_post", outcome: "ok" });
+    expect(previousOf(published)).toMatchObject({
+      base: {
+        id: postId(1),
+        title: "公開中の題",
+        status: "published",
+        body: JSON.parse(doc("公開中の本文")),
+      },
+    });
+    expect(sql.prepare("SELECT title FROM posts WHERE id=?").get(postId(1))?.title).toBe(
+      "作業中の題",
+    );
+  });
+
+  it("reports a delete whose media cleanup failed as done, after recording what it removed", async () => {
+    const { call, sql, env, db } = setup();
+    const owner = session(await userToken("owner@example.test"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), owner);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    // 回収待ちの配信用画像を R2 から消せない。
+    sql.exec(
+      "INSERT INTO image_originals(id,object_key) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FAV','images/originals/01ARZ3NDEKTSV4RRFFQ69G5FAV')",
+    );
+    sql.exec(
+      "INSERT INTO media_variants(id,kind,original_id,recipe,object_key,content_hash,mime,width,height,state,created_at) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FAW.webp','raster','01ARZ3NDEKTSV4RRFFQ69G5FAV','w800','images/variants/01ARZ3NDEKTSV4RRFFQ69G5FAW.webp','h','image/webp',800,600,'deleting',0)",
+    );
+    const removeImage = vi.fn(async () => {
+      throw new Error("R2 unavailable");
+    });
+    env.IMAGES = { delete: removeImage };
+    insert(sql, postId(1), "published", "消す記事");
+    expect(
+      data(await run(1, "delete_post", { identifier: postId(1), expectedVersion: "2026-09-01" })),
+    ).toEqual({ deleted: postId(1), originalsPreserved: true });
+    expect(removeImage).toHaveBeenCalledWith("images/variants/01ARZ3NDEKTSV4RRFFQ69G5FAW.webp");
+    expect(statusOf(sql, postId(1))).toBeUndefined();
+    // D1 側の整理が失敗しても、削除は成功として警告を付けて返す（定期処理が回収する）。
+    insert(sql, postId(2), "published", "もう一つ");
+    const failing = {
+      prepare(query: string) {
+        if (query.startsWith("DELETE FROM media_upload_leases")) throw new Error("D1 unavailable");
+        return db.prepare(query);
+      },
+      batch: (statements: D1PreparedStatement[]) => db.batch(statements),
+    };
+    // eslint-disable-next-line typescript/no-unsafe-type-assertion
+    env.DB = failing as unknown as D1Database;
+    expect(
+      data(await run(2, "delete_post", { identifier: postId(2), expectedVersion: "2026-09-01" })),
+    ).toEqual({
+      deleted: postId(2),
+      originalsPreserved: true,
+      warning: "記事は削除しました。配信用画像の整理は失敗したため、定期処理で回収します",
+    });
+    expect(statusOf(sql, postId(2))).toBeUndefined();
+    const recorded = rows(sql);
+    expect(recorded.map((row) => [row.post_id, row.outcome, row.note])).toEqual([
+      [postId(1), "ok", null],
+      [postId(2), "ok", "warning"],
+    ]);
+    expect(previousOf(recorded[1])).toMatchObject({ editable: { title: "もう一つ" } });
+    error.mockRestore();
+  });
+
+  it("refuses irreversible tools without a record, but still saves drafts and says so", async () => {
+    const { call, sql } = setup(scopes({ identity: "admin", scopes: ["admin"] }));
+    const headers = assertion(await serviceToken("admin"));
+    const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
+    insert(sql, postId(1), "published", "公開中の題");
+    insert(sql, postId(2), "draft", "公開前の題");
     sql.exec("DROP TABLE mcp_audit");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const refused =
+      "AUDIT_UNAVAILABLE: 操作を記録できないため実行しませんでした。時間をおいて再試行してください";
     expect(
-      data(await call(tool(2, "create_draft", { requestId: "unrecorded" }), headers)),
-    ).toHaveProperty("id");
-    expect(error).toHaveBeenCalledWith("MCP audit failed", "create_draft", expect.anything());
+      failureText(
+        await run(1, "delete_post", { identifier: postId(1), expectedVersion: "2026-09-01" }),
+      ),
+    ).toBe(refused);
+    expect(statusOf(sql, postId(1))).toBe("published");
+    expect(
+      failureText(
+        await run(2, "publish_saved_post", {
+          identifier: postId(2),
+          expectedVersion: "2026-09-01",
+        }),
+      ),
+    ).toBe(refused);
+    expect(statusOf(sql, postId(2))).toBe("draft");
+    expect(failureText(await run(3, "cleanup_unused_images", {}))).toBe(refused);
+    // 下書きの保存と作成は記録できなくても済ませ、記録できなかったことを結果に付ける。
+    expect(
+      data(
+        await run(4, "save_draft", {
+          identifier: postId(1),
+          expectedVersion: "2026-09-01",
+          title: "記録なしの保存",
+        }),
+      ),
+    ).toMatchObject({ id: postId(1), auditRecorded: false });
+    expect(data(await run(5, "create_draft", { requestId: "unrecorded" }))).toMatchObject({
+      auditRecorded: false,
+    });
+    expect(error).toHaveBeenCalledWith("MCP audit failed", "delete_post", expect.anything());
     error.mockRestore();
+  });
+
+  it("prunes old rows, the oldest rows over the cap and the oldest snapshots over the size cap", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("writer"));
+    past(sql, { at: new Date(Date.now() - 31 * 86_400_000).toISOString(), caller: "expired" });
+    for (let index = 0; index < AUDIT_MAX_ROWS + 5; index++) past(sql, { caller: `row${index}` });
+    for (let index = 0; index < 5; index++) past(sql, { outcome: "denied", caller: "denied" });
+    const third = Math.ceil(AUDIT_MAX_SNAPSHOT_BYTES / 2.5);
+    for (const caller of ["oldest", "middle", "newest"])
+      past(sql, { caller, previous: "{}", bytes: third });
+    data(await call(tool(1, "create_draft", { requestId: "pruned" }), headers));
+    expect(count(sql, "caller='expired'")).toBe(0);
+    // 拒否以外の行は上限まで（新しい行を含む）、拒否の行は書き込みに押し出されない。
+    expect(count(sql, "outcome<>'denied'")).toBe(AUDIT_MAX_ROWS);
+    expect(count(sql, "outcome='denied'")).toBe(5);
+    expect(count(sql, "caller='row0'")).toBe(0);
+    // 前の状態は合計の上限を超える古いものから消し、行は残す。
+    expect(
+      sql
+        .prepare(
+          "SELECT caller,previous_json,previous_bytes,note FROM mcp_audit WHERE caller IN ('oldest','middle','newest') ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { caller: "oldest", previous_json: null, previous_bytes: 0, note: "snapshot pruned" },
+      { caller: "middle", previous_json: "{}", previous_bytes: third, note: null },
+      { caller: "newest", previous_json: "{}", previous_bytes: third, note: null },
+    ]);
+  });
+
+  it("limits denied rows by rate and by their own cap without evicting writes", async () => {
+    const { call, sql } = setup();
+    const reader = assertion(await serviceToken("reader"));
+    const earlier = new Date(Date.now() - 120_000).toISOString();
+    past(sql, { caller: "write" });
+    for (let index = 0; index < AUDIT_MAX_DENIED_ROWS; index++)
+      past(sql, { at: earlier, outcome: "denied", caller: "earlier" });
+    for (let index = 0; index < AUDIT_DENIED_PER_MINUTE + 5; index++)
+      expect(
+        failureText(await call(tool(index, "delete_post", { identifier: postId(1) }), reader)),
+      ).toBe(forbidden);
+    expect(count(sql, "caller='reader'")).toBe(AUDIT_DENIED_PER_MINUTE);
+    expect(count(sql, "outcome='denied'")).toBe(AUDIT_MAX_DENIED_ROWS);
+    expect(count(sql, "caller='write'")).toBe(1);
+    expect(
+      sql
+        .prepare("SELECT origin,scope,tool,note FROM mcp_audit WHERE caller='reader' LIMIT 1")
+        .get(),
+    ).toEqual({ origin: "mcp", scope: "read", tool: "delete_post", note: "FORBIDDEN" });
   });
 });
 

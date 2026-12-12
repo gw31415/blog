@@ -5,6 +5,7 @@ import {
   registerTools,
   remote,
   responseText,
+  setEditorBridge,
   type ModelContext,
   type RegisteredTool,
 } from "./browser";
@@ -172,4 +173,46 @@ it("saves drafts without a confirmation", async () => {
   expect(await tool("save_draft").execute(versionedInput)).toMatchObject({ ok: true });
   expect(calls).toEqual([{ name: "save_draft", input: versionedInput }]);
   expect(confirm).not.toHaveBeenCalled();
+});
+it.each([
+  ["editing", { editing: true, dirty: false }],
+  ["holding unsaved changes", { editing: false, dirty: true }],
+])("refuses save_draft for the post the editor is %s", async (_, state) => {
+  const confirm = vi.fn(() => true);
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "POST", version: "v1" }, save_draft: { status: "draft" } },
+    confirm,
+  );
+  const disconnect = setEditorBridge({
+    dirty: () => state.dirty,
+    editing: () => state.editing,
+    postId: () => "POST",
+  });
+  try {
+    // 開いている記事は編集画面の版が古くならないように断る。
+    expect(await tool("save_draft").execute(versionedInput)).toMatchObject({
+      ok: false,
+      error: { code: "BUSY" },
+    });
+    expect(calls).toEqual([{ name: "get_draft", input: { identifier: "post" } }]);
+  } finally {
+    disconnect();
+  }
+});
+it("saves another post while the editor is open", async () => {
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "OTHER", version: "v1" }, save_draft: { status: "draft" } },
+    () => true,
+  );
+  const disconnect = setEditorBridge({
+    dirty: () => true,
+    editing: () => true,
+    postId: () => "POST",
+  });
+  try {
+    expect(await tool("save_draft").execute(versionedInput)).toMatchObject({ ok: true });
+    expect(calls.map(({ name }) => name)).toEqual(["get_draft", "save_draft"]);
+  } finally {
+    disconnect();
+  }
 });
