@@ -206,3 +206,32 @@ it("returns accepted render keys so artifacts are uploaded once", async () => {
   // 状態と生成物の読み取り（並行）と、条件付き書き込みのbatchだけ。参照中の生成物にleaseは要らない。
   expect(trips()).toBe(3);
 });
+
+it("reports a duplicate alias as a correctable 422, not a version conflict", async () => {
+  const { db } = setup();
+  const owner = await createDraft(db);
+  await savePostContent(db, owner, {
+    ...content("owner"),
+    alias: "shared-name",
+    expectedVersion: (await findPost(db, owner))!.updated_at,
+    saveId: "owner-0001",
+  });
+  const id = await createDraft(db);
+  const base = (await findPost(db, id))!.updated_at;
+  await expect(
+    savePostContent(db, id, {
+      ...content("other"),
+      alias: "shared-name",
+      expectedVersion: base,
+      saveId: "other-0001",
+    }),
+  ).rejects.toMatchObject({ status: 422 });
+  // 別名を直せば、同じ基準の版のまま次の保存が通る。
+  await savePostContent(db, id, {
+    ...content("other"),
+    alias: "own-name",
+    expectedVersion: base,
+    saveId: "other-0002",
+  });
+  expect((await findPost(db, id))!.title).toBe("other");
+});

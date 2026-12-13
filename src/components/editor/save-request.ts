@@ -4,6 +4,8 @@ import { SaveFailure, type SaveResult } from "./draft-autosave";
 /** keepalive の要求本文はブラウザー全体で64KiBまで。余裕を残して送るかを決める。 */
 export const KEEPALIVE_LIMIT = 60_000;
 const TIMEOUT = 45_000;
+/** ページを隠すときの保存。戻ってきた「完了」がこの応答を長く待たないよう短くする。 */
+const KEEPALIVE_TIMEOUT = 15_000;
 
 /** サーバーが生成物を保持している描画キー。以後の保存ではキーだけを送る。 */
 export const acceptedRenderKeys = new Set<string>();
@@ -103,7 +105,7 @@ export async function sendDraftSave(
       redirect: "manual",
       headers: { "Content-Type": "application/json" },
       body,
-      signal: keepalive ? undefined : AbortSignal.timeout(TIMEOUT),
+      signal: AbortSignal.timeout(keepalive ? KEEPALIVE_TIMEOUT : TIMEOUT),
     });
   } catch {
     throw new SaveFailure("network", NETWORK);

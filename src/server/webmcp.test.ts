@@ -412,7 +412,7 @@ it("saves working drafts without touching the published revision and publishes o
   expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(target)?.n).toBe(0);
 });
 
-it("reports version and alias conflicts as CONFLICT and passes other validation errors through", async () => {
+it("reports version conflicts as CONFLICT, alias collisions as INVALID_INPUT, and passes other validation errors through", async () => {
   const { db, sql } = setup(),
     event = toolEvent(db);
   const missing = postId("FFF");
@@ -442,7 +442,7 @@ it("reports version and alias conflicts as CONFLICT and passes other validation 
       { identifier: b, expectedVersion: await version(b), alias: "same-name" },
       manager,
     ),
-  ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("エイリアス") });
+  ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("URL別名") });
   expect(sql.prepare("SELECT canonical_alias FROM post_drafts WHERE id=?").get(b)).toBeUndefined();
   // 公開前の検証は保存・公開のメッセージのまま伝える。競合ではないため ToolError にしない。
   const emptyTitle = { identifier: a, expectedVersion: await version(a) };

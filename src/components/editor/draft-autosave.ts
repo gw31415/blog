@@ -327,6 +327,8 @@ export function createDraftAutosaver(options: {
   };
   const flushNow = async (intent: SaveIntent) => {
     clear();
+    // ページを隠したときの保存が実行中なら、その結果を待つ間も保存中と示す。
+    if (inflight) emit("saving");
     await settle();
     if (disposed) return;
     if (options.busy()) {
@@ -373,7 +375,10 @@ export function createDraftAutosaver(options: {
       if (disposed || edits === confirmed) return;
       backup(true);
       if (inflight || latched || options.online?.() === false || options.busy()) return;
-      if (now() < retryAt) return;
+      // タブの切り替えのたびに送らない。送信の間隔・失敗後の待機・再送しない入力・変換中は、
+      // 端末の写しだけを残し、戻ってからの通常の予定に任せる。
+      if (now() < retryAt || now() < lastSendAt + timing.minGap) return;
+      if (edits === stalledAt || options.composing?.()) return;
       clear();
       void attempt("save", true).catch(() => {});
     },

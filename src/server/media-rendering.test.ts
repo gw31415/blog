@@ -315,7 +315,7 @@ describe("current article alias", () => {
     expect((await findPost(db, a))?.id).toBe(a);
     await savePostContent(db, b, input("old-name"));
     expect((await findPost(db, "old-name"))?.id).toBe(b);
-    await expect(savePostContent(db, b, input("new-name"))).rejects.toThrow("CONFLICT");
+    await expect(savePostContent(db, b, input("new-name"))).rejects.toMatchObject({ status: 422 });
     expect((await findPost(db, "new-name"))?.id).toBe(a);
     await savePostContent(db, a, input(""));
     expect(await findPost(db, "new-name")).toBeNull();

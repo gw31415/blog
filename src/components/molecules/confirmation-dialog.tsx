@@ -9,6 +9,9 @@ export const ConfirmationDialog = component$<{
   subject: string;
   description: string;
   confirmLabel: string;
+  /** 取り消しと確定の間に置く、もう一つの選択肢（例: 写しの破棄）。 */
+  secondaryLabel?: string;
+  onSecondary$?: QRL<() => void | Promise<void>>;
   busy: boolean;
   error: string;
   onConfirm$: QRL<() => void | Promise<void>>;
@@ -37,6 +40,11 @@ export const ConfirmationDialog = component$<{
         >
           キャンセル
         </button>
+        {props.secondaryLabel && (
+          <button type="button" disabled={props.busy} onClick$={props.onSecondary$}>
+            {props.secondaryLabel}
+          </button>
+        )}
         <button
           type="button"
           class="delete-confirm"

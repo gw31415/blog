@@ -1,7 +1,8 @@
 // 長い記事を約3分間、人の速さで編集し、その間のリクエストを種類ごとに数える。
 // 使い方: devを起動したうえで
 //   BLOG_TEST_URL=http://127.0.0.1:4173 node tests/perf/edit-request-budget.mjs [秒数]
-// CHROMIUM_PATH で使うChromiumを指定できる。本番やCloudflareには接続しない。
+// CHROMIUM_PATH で使うChromiumを指定できる。保存が毎分 BUDGET_PER_MINUTE（既定6）回を超えるか、
+// 「完了」で閉じられないか、編集が保存されなければ終了コード1で終わる。本番やCloudflareには接続しない。
 import { chromium } from "@playwright/test";
 
 const base = process.env.BLOG_TEST_URL ?? "http://127.0.0.1:4173";
@@ -130,7 +131,11 @@ console.log(
   ),
 );
 // 「完了」は保存して閲覧に戻る。戻れなければ理由を出す。
-await page.locator(".article-header-edit, .article-sticky-edit").filter({ visible: true }).first().click();
+await page
+  .locator(".article-header-edit, .article-sticky-edit")
+  .filter({ visible: true })
+  .first()
+  .click();
 const closed = await page
   .waitForSelector("[data-editor-mode=view]", { state: "attached", timeout: 20_000 })
   .then(
@@ -145,5 +150,12 @@ const status = await page.evaluate(() => ({
 const saved = await api("get_post", { identifier: id });
 const ok = JSON.stringify(saved.body).includes("文章");
 console.log(JSON.stringify({ doneClosedEditor: closed, status, savedBodyHasEdits: ok }));
+// 編集中の保存は毎分数回まで（BUDGET_PER_MINUTE で変更）。超えたら失敗にする。
+const budget = Number(process.env.BUDGET_PER_MINUTE ?? 6);
+const perMinute = (counts.get("POST /api/posts/:id") ?? 0) / (elapsed / 60);
+if (perMinute > budget || !closed || !ok) {
+  console.error(`budget exceeded or edit lost: ${perMinute.toFixed(2)}/min (budget ${budget})`);
+  process.exitCode = 1;
+}
 await api("delete_post", { identifier: id, expectedVersion: saved.version });
 await browser.close();

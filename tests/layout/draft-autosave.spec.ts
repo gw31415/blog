@@ -99,10 +99,14 @@ for (const width of [1280, 390]) {
       await expect(publicPage.locator("article")).toContainText("private working body");
       // Repeated edit/done cycles retain layout and do not create a dirty revision.
       const before = await page.locator("article").boundingBox();
+      // ボタンは表示中の文言どおりに動く。描き替わるのを待ってから押す。
+      const toggle = page.locator(".article-header-edit");
       for (let i = 0; i < 2; i++) {
-        await page.locator(".article-header-edit").click();
+        await expect(toggle).toHaveText("編集");
+        await toggle.click();
         await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
-        await page.locator(".article-header-edit").click();
+        await expect(toggle).toHaveText("完了");
+        await toggle.click();
         await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "view");
       }
       const after = await page.locator("article").boundingBox();
@@ -227,6 +231,89 @@ test("captures metadata immediately before publish and Done while input handlers
     await expect(title).toHaveText("immediate draft");
   } finally {
     await reader.close();
+    const post = await call("get_post", { identifier: id });
+    await call("delete_post", { identifier: id, expectedVersion: post.version });
+  }
+});
+
+test("a local copy left by failed saves is chosen before editing, with a warning when the server moved on", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90000);
+  await page.context().addCookies([{ name: "blog_dev_manager", value: "1", url: baseURL! }]);
+  const call = async (name: string, input: object) =>
+    (
+      await (
+        await page.request.post(`${baseURL}/api/webmcp`, {
+          headers: { Origin: baseURL! },
+          data: { name, input },
+        })
+      ).json()
+    ).data;
+  const { id } = await call("create_draft", { requestId: `backup-${Date.now()}` });
+  try {
+    await page.route(`**/api/posts/${id}`, (route) => route.abort());
+    await page.goto(`/blog/${id}?edit=1`);
+    const body = page.locator("article .ProseMirror");
+    await expect(body).toHaveAttribute("contenteditable", "true");
+    await body.click();
+    await page.keyboard.type("only on this device");
+    await expect(page.locator(".editor-error")).toBeVisible(SAVE_WAIT);
+    // 通知は閉じられ、状態は見出しに残る。
+    await page.locator(".editor-error").getByRole("button", { name: "閉じる" }).click();
+    await expect(page.locator(".editor-error")).toHaveCount(0);
+    await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("保存失敗");
+    // 写しを残したまま、別の場所で記事が更新される。
+    const post = await call("get_post", { identifier: id });
+    const other = await page.request.post(`${baseURL}/api/posts/${id}`, {
+      headers: { Origin: baseURL! },
+      data: {
+        formatVersion: 2,
+        bodyFormat: "tiptap-json",
+        contentSchemaVersion: 1,
+        title: "other device",
+        subtitle: "",
+        description: "",
+        tags: [],
+        publishedAt: "",
+        alias: "",
+        body: { type: "doc", content: [{ type: "paragraph" }] },
+        intent: "save",
+        expectedVersion: post.version,
+        saveId: `other-${Date.now()}`,
+        recoverSaveIds: [],
+        renderArtifacts: [],
+      },
+    });
+    expect(other.ok(), await other.text()).toBe(true);
+    await page.unroute(`**/api/posts/${id}`);
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.goto(`/blog/${id}`);
+    await page.locator(".article-header-edit").click();
+    const dialog = page.locator(
+      "dialog#restore-backup, dialog[aria-labelledby='restore-backup-title']",
+    );
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("別の場所で更新");
+    // 選ぶまでは編集を始めない。
+    await expect(page.locator("article")).not.toHaveAttribute("data-editor-mode", "edit");
+    await dialog.getByRole("button", { name: "復元" }).click();
+    await expect(body).toContainText("only on this device");
+    await expect
+      .poll(
+        async () => JSON.stringify((await call("get_post", { identifier: id })).body),
+        SAVE_WAIT,
+      )
+      .toContain("only on this device");
+    // 保存に成功したら写しは消え、次に開いても選択は出ない。
+    await page.locator(".article-header-edit").click();
+    await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "view");
+    await page.reload();
+    await page.locator(".article-header-edit").click();
+    await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
+    await expect(dialog).toBeHidden();
+  } finally {
     const post = await call("get_post", { identifier: id });
     await call("delete_post", { identifier: id, expectedVersion: post.version });
   }

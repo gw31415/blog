@@ -17,7 +17,12 @@ export const onPost: RequestHandler = async (event) => {
     if (length > 6_000_000) throw new SaveRejected(413, "入力が長すぎます");
     const text = await event.request.text();
     if (text.length > 6_000_000) throw new SaveRejected(413, "入力が長すぎます");
-    const values: unknown = JSON.parse(text);
+    let values: unknown;
+    try {
+      values = JSON.parse(text);
+    } catch {
+      throw new Error("入力が不正です");
+    }
     if (!isRecord(values)) throw new Error("入力が不正です");
     const result = await savePostContent(
       database(event),
@@ -27,12 +32,28 @@ export const onPost: RequestHandler = async (event) => {
     );
     event.json(200, result);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "保存できませんでした。";
-    const status =
-      error instanceof SaveRejected ? error.status : message.startsWith("CONFLICT:") ? 409 : 400;
-    event.json(status, {
-      code: status === 409 ? "CONFLICT" : status === 413 ? "TOO_LARGE" : "INVALID",
-      message,
+    const message = error instanceof Error ? error.message : "";
+    if (error instanceof SaveRejected) {
+      event.json(error.status, {
+        code: error.status === 413 ? "TOO_LARGE" : error.status === 422 ? "ALIAS_TAKEN" : "INVALID",
+        message: error.message,
+      });
+      return;
+    }
+    if (message.startsWith("CONFLICT:")) {
+      event.json(409, { code: "CONFLICT", message });
+      return;
+    }
+    // 入力の誤りは利用者向けの日本語の文で投げる。それ以外（D1・R2の一時的な失敗、実装の誤り）は
+    // 400にすると次の入力まで再送されないため、500で返して自動保存の間隔を空けた再試行に任せる。
+    if (/[\u3040-\u30ff\u3400-\u9fff]/.test(message)) {
+      event.json(400, { code: "INVALID", message });
+      return;
+    }
+    console.error("save failed", error);
+    event.json(500, {
+      code: "SERVER",
+      message: "サーバーで一時的に保存できませんでした。入力は残っています。自動で再試行します。",
     });
   }
 };

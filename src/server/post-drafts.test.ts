@@ -163,7 +163,7 @@ it("preserves drafts on failed media publication, enforces alias reservation and
       ...content("reserved"),
       expectedVersion: (await findPost(db, b))!.updated_at,
     }),
-  ).rejects.toThrow("CONFLICT");
+  ).rejects.toMatchObject({ status: 422 });
   await expect(
     savePostContent(db, a, {
       ...content("reserved"),

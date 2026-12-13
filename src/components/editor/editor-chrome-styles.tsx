@@ -68,6 +68,10 @@ const editorChromeStyles = css`
   }
 
   @media (hover: hover) {
+    & .editor-error-actions > :hover {
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+    }
     & .document-command-actions button:not([type="submit"]):not(:disabled):hover {
       color: var(--link);
     }
@@ -104,6 +108,45 @@ const editorChromeStyles = css`
     box-shadow: 4px 4px 0 var(--chrome-shadow);
     font: var(--small-size) / 1.5 var(--sans);
     text-align: start;
+  }
+
+  & .editor-error > p {
+    margin: 0;
+  }
+
+  /* 閉じれば本文を覆わない（WCAG 2.2 2.4.11）。状態は見出しの「保存失敗」等に残る。 */
+  & .editor-error-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  & .editor-error-actions > a,
+  & .editor-error-actions > button {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--chrome-control);
+    margin: 0;
+    padding: 0 10px;
+    color: var(--link);
+    -webkit-text-fill-color: currentcolor;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  & .editor-error-actions > :focus-visible {
+    outline: 2px solid var(--red);
+    outline-offset: -2px;
+  }
+
+  & .editor-error-actions > :active {
+    background: var(--highlight);
   }
 
   /* ─────────────────────────────

@@ -97,8 +97,14 @@ interface EditorUiState {
   tags: string[];
   status: "draft" | "published";
   alias: string;
-  /** 端末に、サーバーの内容と異なる未保存の写しがある。 */
+  /** 端末に、サーバーの内容と異なる未保存の写しがある。編集はその扱いを選ぶまで始めない。 */
   restorable: boolean;
+  /** 写しを書いた日時（表示用）。 */
+  restoreSavedAt: string;
+  /** 写しの基準の版より後に、サーバーの記事が更新されている。 */
+  restoreStale: boolean;
+  /** 利用者が閉じたエラー通知の文。同じ文は再表示しない。 */
+  dismissedError: string;
 }
 
 /** 端末の写しの復元・破棄。編集ランタイムの外で動く。 */
@@ -142,6 +148,8 @@ const ArticleEditorLifecycle = component$(
     onSave$?: ArticleShellProps["onSave$"];
   }) => {
     const { ui, controller, formattingToolbar, editorMount } = props;
+    /** 最後に見たメタデータ。保存の応答で変わった値はここを先に更新し、変更として数えない。 */
+    const metadataSnapshot = useSignal<string>();
     useTask$(({ cleanup, track }) => {
       const ready = track(() => ui.editorReady);
       if (ready) cleanup(() => controller.value?.destroy());
@@ -253,19 +261,32 @@ const ArticleEditorLifecycle = component$(
             ui.saveState = state;
             ui.saving = state === "saving";
             ui.error = message ?? "";
+            // 解消したら、次に同じ失敗が起きたときに通知を出し直す。
+            if (!ui.error) ui.dismissedError = "";
             if (state === "error" || state === "auth") ui.publishing = false;
           },
           saved: (result, intent) => {
             if (intent !== "save") ui.publishing = false;
             ui.status = result.status;
-            if (!ui.publishedAt && result.publishedAt)
+            if (!ui.publishedAt && result.publishedAt) {
               ui.publishedAt = result.publishedAt.slice(0, 10);
+              // サーバーが決めた公開日は保存済みの内容。メタデータの変更として数えない。
+              metadataSnapshot.value = JSON.stringify([
+                ui.title,
+                ui.subtitle,
+                ui.description,
+                ui.tags,
+                ui.publishedAt,
+                ui.alias,
+              ]);
+            }
             ui.hasDraft = result.hasDraft;
             document.dispatchEvent(new Event("blog:article-saved"));
           },
           backup: postId
             ? (draft) => {
-                // 復元を選ぶまでは以前の写しを上書きも削除もしない。
+                // 復元か破棄を選ぶまでは編集を始めないので、ここに来るのは選んだ後だけ。
+                // 念のため、選ぶ前の写しは上書きも削除もしない。
                 if (ui.restorable) return;
                 if (draft) writeDraftBackup(postId, props.version ?? "", draft);
                 else clearDraftBackup(postId);
@@ -280,14 +301,26 @@ const ArticleEditorLifecycle = component$(
           if (sameDraft(candidate.draft, read())) {
             clearDraftBackup(postId);
             candidate = null;
-          } else ui.restorable = true;
+          } else {
+            ui.restorable = true;
+            ui.restoreSavedAt = new Date(candidate.savedAt).toLocaleString("ja-JP", {
+              dateStyle: "medium",
+              timeStyle: "short",
+            });
+            ui.restoreStale = !!candidate.baseVersion && candidate.baseVersion !== props.version;
+          }
         }
         props.backupActions.value = noSerialize({
           async restore() {
             const backup = candidate;
             if (!backup || !postId) return;
+            // 選んだので編集を始められる。編集に入れなければ、写しの選択に戻す。
+            ui.restorable = false;
             if (ui.mode !== "edit") await props.enterEdit$();
-            if (ui.mode !== "edit") return;
+            if (ui.mode !== "edit") {
+              ui.restorable = true;
+              return;
+            }
             let replaced = false;
             try {
               replaced = !!controller.value?.replaceDocument(backup.draft.body);
@@ -295,7 +328,9 @@ const ArticleEditorLifecycle = component$(
               replaced = false;
             }
             if (!replaced) {
-              ui.error = "端末の写しの本文を復元できませんでした。写しは残しています。";
+              ui.error =
+                "端末の写しの本文は形式が合わず復元できませんでした。保存済みの内容で編集しています。";
+              candidate = null;
               return;
             }
             writeArticleMetadata(backup.draft, metadataRoot);
@@ -372,7 +407,6 @@ const ArticleEditorLifecycle = component$(
     );
 
     // Qwikの状態を通るメタデータの変更（日付・タグ・WebMCP・復元）も同じ予定にまとめる。
-    const metadataSnapshot = useSignal<string>();
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(
       ({ track }) => {
@@ -485,6 +519,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const formattingToolbar = useSignal<HTMLElement>();
   const unpublishDialog = useSignal<HTMLDialogElement>();
   const unpublishError = useSignal("");
+  const restoreDialog = useSignal<HTMLDialogElement>();
   const controller = useSignal<NoSerialize<EditorController>>();
   const autosaver = useSignal<NoSerialize<DraftAutosaver>>();
   const backupActions = useSignal<NoSerialize<BackupActions>>();
@@ -504,6 +539,9 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     status: props.publicationStatus ?? "published",
     alias: props.canonicalAlias ?? "",
     restorable: false,
+    restoreSavedAt: "",
+    restoreStale: false,
+    dismissedError: "",
   });
   const presentation = createArticlePresentation(ui);
 
@@ -520,6 +558,13 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     // Let the busy control paint before the editor mounts in one long task; the button
     // then never shows a stale "edit" action for an article that is already editable.
     await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    // 端末に未保存の写しがあれば、復元か破棄を選んでから編集する。選ぶ前に編集すると、
+    // その入力の写しを書く場所が無くなる（古い写しを上書きできない）。
+    if (ui.restorable) {
+      ui.mode = "view";
+      restoreDialog.value?.showModal();
+      return;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         if (!controller.value) {
@@ -573,8 +618,16 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       ui.publishing = false;
     }
   });
-  const restoreBackup$ = $(() => backupActions.value?.restore());
-  const discardBackup$ = $(() => backupActions.value?.discard());
+  const openRestore$ = $(() => restoreDialog.value?.showModal());
+  const restoreBackup$ = $(async () => {
+    restoreDialog.value?.close();
+    await backupActions.value?.restore();
+  });
+  const discardBackup$ = $(async () => {
+    restoreDialog.value?.close();
+    backupActions.value?.discard();
+    await enterEdit$();
+  });
   const enterView$ = $(async () => {
     if (!canSwitchToView(ui.mode) || ui.publishing) return;
     await saveDraft$();
@@ -627,8 +680,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               restorable={ui.restorable}
               onPublish$={publish$}
               onRetry$={$(() => saveDraft$())}
-              onRestore$={restoreBackup$}
-              onDiscard$={discardBackup$}
+              onRestore$={openRestore$}
               onEditIntent$={preloadEditor$}
               onEditRequest$={enterEdit$}
               onDoneRequest$={enterView$}
@@ -655,8 +707,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 restorable={ui.restorable}
                 onPublish$={publish$}
                 onRetry$={$(() => saveDraft$())}
-                onRestore$={restoreBackup$}
-                onDiscard$={discardBackup$}
+                onRestore$={openRestore$}
                 onEditIntent$={preloadEditor$}
                 onEditRequest$={enterEdit$}
                 onDoneRequest$={enterView$}
@@ -718,10 +769,45 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         )}
       </VirtualKeyboardViewport>
 
-      {ui.error && (
-        <p class="editor-error" role="alert">
-          {ui.error}
-        </p>
+      {ui.error && ui.error !== ui.dismissedError && (
+        <div class="editor-error" role="alert">
+          <p>{ui.error}</p>
+          <div class="editor-error-actions">
+            {ui.saveState === "auth" && (
+              // 入力を残したまま別のタブでログインし、戻って「再試行」を押す。
+              <a href="/auth/login" target="_blank" rel="noopener">
+                ログイン
+              </a>
+            )}
+            <button
+              type="button"
+              onClick$={() => {
+                ui.dismissedError = ui.error;
+              }}
+            >
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
+      {props.canEdit !== false && (
+        <ConfirmationDialog
+          id="restore-backup"
+          dialog={restoreDialog}
+          title="この端末に未保存の写しがあります"
+          subject={`${ui.restoreSavedAt} の写し`}
+          description={
+            ui.restoreStale
+              ? "写しを残した後に、記事が別の場所で更新されています。復元すると、その更新を写しの内容で置き換えます。"
+              : "前に保存できなかった編集です。復元して続けるか、写しを破棄して保存済みの内容で編集します。"
+          }
+          confirmLabel="復元"
+          secondaryLabel="写しを破棄"
+          busy={false}
+          error=""
+          onConfirm$={restoreBackup$}
+          onSecondary$={discardBackup$}
+        />
       )}
       {props.canEdit !== false && (
         <ConfirmationDialog

@@ -19,33 +19,23 @@ export const ArticleEditControls = component$(
     onDoneRequest$: QRL<() => void>;
     onPublish$: QRL<() => void>;
     onRetry$: QRL<() => void>;
+    /** 写しの復元・破棄を選ぶダイアログを開く。 */
     onRestore$?: QRL<() => void>;
-    onDiscard$?: QRL<() => void>;
   }) => {
     return (
       <div css={styles} class="article-edit-controls">
         {props.restorable && (
-          <>
-            <span data-backup-status>未保存の写し</span>
-            <button
-              type="button"
-              class="article-draft-action"
-              data-restore-backup
-              title="この端末に残っている未保存の編集を復元する"
-              onClick$={props.onRestore$}
-            >
-              復元
-            </button>
-            <button
-              type="button"
-              class="article-draft-action"
-              data-discard-backup
-              title="この端末に残っている未保存の編集を破棄する"
-              onClick$={props.onDiscard$}
-            >
-              破棄
-            </button>
-          </>
+          // 復元・破棄は確認ダイアログで選ぶ。狭い画面でもヘッダーの行に収まるよう1つにまとめる。
+          <button
+            type="button"
+            class="article-draft-action"
+            data-restore-backup
+            aria-haspopup="dialog"
+            title="この端末に残っている未保存の編集を復元または破棄する"
+            onClick$={props.onRestore$}
+          >
+            端末の写し
+          </button>
         )}
         {(props.editable || props.hasDraft || props.publishing) && (
           <>
@@ -62,12 +52,6 @@ export const ArticleEditControls = component$(
                         ? "要ログイン"
                         : "下書き保存済み"}
             </span>
-            {props.saveState === "auth" && (
-              // 入力を残したまま別のタブでログインし、戻って再試行する。
-              <a class="article-draft-action" href="/auth/login" target="_blank" rel="noopener">
-                ログイン
-              </a>
-            )}
             {(props.saveState === "error" || props.saveState === "auth") && (
               <button type="button" class="article-draft-action" onClick$={props.onRetry$}>
                 再試行

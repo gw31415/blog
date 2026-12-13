@@ -489,3 +489,61 @@ it("accepts the server-assigned first publication date without creating another 
   expect(save).toHaveBeenCalledOnce();
   saver.dispose();
 });
+
+it("sends at most one keepalive per send gap when the page is hidden repeatedly", async () => {
+  const t = setup();
+  t.change("a");
+  t.saver.leave();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.save).toHaveBeenCalledTimes(1);
+  // タブを何度も切り替えても、送信の間隔内は端末の写しだけを書く。
+  for (const title of ["b", "c", "d"]) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    t.change(title);
+    t.saver.leave();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  expect(t.save).toHaveBeenCalledTimes(1);
+  expect(t.backup).toHaveBeenCalledWith(expect.objectContaining({ title: "d" }));
+  // 間隔が明ければ通常の予定で最新を1回送る。
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(t.sentTitles()).toEqual(["a", "d"]);
+  t.saver.dispose();
+});
+
+it("does not send on hide while composing or after the server rejected the input", async () => {
+  const save = vi
+    .fn<Save>()
+    .mockRejectedValueOnce(new SaveFailure("invalid", "入力が不正です"))
+    .mockResolvedValue(result);
+  const t = setup(save);
+  t.composing(true);
+  t.change("変換中");
+  t.saver.leave();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.save).not.toHaveBeenCalled();
+  t.composing(false);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(t.save).toHaveBeenCalledTimes(1);
+  // 入力不正は次の入力まで、ページを隠しても再送しない。
+  await vi.advanceTimersByTimeAsync(20_000);
+  t.saver.leave();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.save).toHaveBeenCalledTimes(1);
+  t.saver.dispose();
+});
+
+it("shows saving while Done waits for a keepalive save still in flight", async () => {
+  const m = manual();
+  const t = setup(m.save);
+  t.change("hidden");
+  t.saver.leave();
+  await vi.advanceTimersByTimeAsync(0);
+  const done = t.saver.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.state).toHaveBeenLastCalledWith("saving", "");
+  m.resolve();
+  await done;
+  expect(t.state).toHaveBeenLastCalledWith("saved", "");
+  t.saver.dispose();
+});

@@ -396,10 +396,24 @@ export async function savePostContent(
     );
   }
   const result = await db.batch(statements);
-  if (!result[0]?.meta.changes)
-    throw new Error(
-      "CONFLICT: 記事の変更またはエイリアスの重複があります。入力を保持して再取得してください",
-    );
+  if (!result[0]?.meta.changes) {
+    // 失敗の理由を分けるのは失敗したときだけにし、通常の保存にD1の往復を足さない。
+    // 別名の重複は入力の誤りで、版の競合と違って別名を直せば次の保存で通る。
+    if (
+      alias &&
+      (await db
+        .prepare(
+          "SELECT 1 FROM posts WHERE canonical_alias=? AND id<>? UNION ALL SELECT 1 FROM post_drafts WHERE canonical_alias=? AND id<>? LIMIT 1",
+        )
+        .bind(alias, id, alias, id)
+        .first())
+    )
+      throw new SaveRejected(
+        422,
+        `URL別名「${alias}」は別の記事で使われています。別の名前にしてください`,
+      );
+    throw new Error("CONFLICT: 記事が変更されています。入力を保持したまま再読込してください");
+  }
   return {
     version: now,
     status: intent === "save" ? old.status : intent === "publish" ? "published" : "draft",

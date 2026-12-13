@@ -1,7 +1,15 @@
 import { withDraftRequest } from "./webmcp-request";
 import type { RequestEventCommon } from "@qwik.dev/router";
 import { canManagePosts, requireManager } from "./access";
-import { database, findPost, canonicalPath, deletePost, savePostContent, type Post } from "./posts";
+import {
+  database,
+  findPost,
+  canonicalPath,
+  deletePost,
+  savePostContent,
+  SaveRejected,
+  type Post,
+} from "./posts";
 import { exportArticle, type ExportTarget } from "../content/export-article";
 import { formatShortDate } from "../content/article";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT } from "../content/document";
@@ -179,6 +187,9 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
     // 条件付き更新の失敗は再取得を促す競合として返す。それ以外の検証エラーはそのまま伝える。
     if (error instanceof Error && error.message.startsWith("CONFLICT"))
       throw new ToolError("CONFLICT", error.message);
+    // 別名の重複は再取得ではなく別名の修正で解決する入力の誤り。
+    if (error instanceof SaveRejected && error.status === 422)
+      throw new ToolError("INVALID_INPUT", error.message);
     throw error;
   }
 }

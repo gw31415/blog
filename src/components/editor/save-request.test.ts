@@ -150,10 +150,20 @@ describe("sendDraftSave", () => {
     });
   });
 
-  it("小さい本文は keepalive で送る", async () => {
+  it("小さい本文は keepalive で送り、応答を待ち続けないよう期限を付ける", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => json(200, ok));
     await sendDraftSave("/api/posts/x", { a: 1 }, true, fetcher);
-    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ keepalive: true, signal: undefined });
+    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ keepalive: true });
+    expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("別名の重複（422）は入力の誤りとして次の入力まで再送しない", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      json(422, { code: "ALIAS_TAKEN", message: "URL別名「a」は別の記事で使われています。" }),
+    );
+    await expect(sendDraftSave("/api/posts/x", {}, false, fetcher)).rejects.toMatchObject({
+      kind: "invalid",
+    });
   });
 
   it("通信の失敗は network として扱う", async () => {
