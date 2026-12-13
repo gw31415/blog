@@ -2,6 +2,7 @@ import { readArticleMetadata } from "../components/editor/article-metadata";
 import type { SaveIntent } from "../server/posts";
 import type { JSONContent } from "@tiptap/core";
 import type { EditorController } from "../components/editor/editor-controller";
+import { POST_LIMITS } from "../content/post-limits";
 import { normalizeDocument } from "../content/document";
 import { formatShortDate, normalizeSingleLine } from "../content/article";
 import { catalog, ToolError, inputText, type Input } from "./catalog";
@@ -77,8 +78,11 @@ export function registerEditorTools(binding: EditorBinding) {
       );
   };
   const validate = async (data: ReturnType<typeof read>, publication: boolean) => {
-    normalizeDocument(data.body);
-    if (JSON.stringify(data.body).length > 500000)
+    const body = normalizeDocument(data.body);
+    if (
+      JSON.stringify(data.body).length > POST_LIMITS.body ||
+      JSON.stringify(body).length > POST_LIMITS.body
+    )
       throw new ToolError("INVALID_INPUT", "本文が長すぎます");
     if (data.title.length > 200 || (publication && !data.title.trim()))
       throw new ToolError("INVALID_INPUT", "公開時は200文字以内のタイトルが必要です");
@@ -95,8 +99,8 @@ export function registerEditorTools(binding: EditorBinding) {
         import("../content/validate-publication"),
         import("../components/editor/mermaid-renderer"),
       ]);
-      await validatePublication(data.body);
-      await validateMermaidDocument(data.body);
+      await validatePublication(body);
+      await validateMermaidDocument(body);
     }
   };
   const applyMetadata = (data: ReturnType<typeof read>) => {

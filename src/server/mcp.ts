@@ -14,12 +14,12 @@ import {
   beginAudit,
   failedAudit,
   finishAudit,
+  finishSuccessfulAudit,
   IRREVERSIBLE_TOOLS,
   previousState,
   recordDenied,
   resultPostId,
   type AuditCaller,
-  type AuditResult,
 } from "./mcp-audit";
 import { database } from "./posts";
 import { executeServerTool, serverToolNames } from "./webmcp";
@@ -139,31 +139,21 @@ async function auditedCall(
     if (required)
       throw unrecorded("操作を記録できないため実行しませんでした。時間をおいて再試行してください");
   }
-  const finish = async (result: AuditResult) => {
-    if (!rows) return;
-    try {
-      await finishAudit(db, rows, result);
-    } catch (error) {
-      console.error("MCP audit failed", name, error);
-    }
-  };
   let result: unknown;
   try {
     // 別名で指定された場合も、前の状態を読んだ記事の ID で実行する。
     const target = previous.postId ? { ...input, identifier: previous.postId } : input;
     result = await executeServerTool(event, name, target, access);
   } catch (error) {
-    await finish(failedAudit(error));
+    if (rows) {
+      try {
+        await finishAudit(db, rows, failedAudit(error));
+      } catch (auditError) {
+        console.error("MCP audit failed", name, auditError);
+      }
+    }
     throw error;
   }
-  await finish({
-    outcome: "ok",
-    postId: resultPostId(result),
-    // 置き換えた内容を記録した書き込みの版だけを残す（何も変えない保存などで、他人の内容を自分の版に見せかけない）。
-    version:
-      hasSnapshot && isRecord(result) && typeof result.version === "string" ? result.version : null,
-    note: isRecord(result) && typeof result.warning === "string" ? "warning" : null,
-  });
   // wrangler tail でも追えるように1行のログも出す（Workers Logs は切っているため、記録の正本は mcp_audit）。
   console.info(
     JSON.stringify({
@@ -173,7 +163,7 @@ async function auditedCall(
       id: resultPostId(result),
     }),
   );
-  return rows || !isRecord(result) ? result : { ...result, auditRecorded: false };
+  return finishSuccessfulAudit(db, rows, result, hasSnapshot);
 }
 /** 段階の不足で断った書き込みの試みを記録する。記録できなくても応答は変えない。 */
 async function auditDenied(event: RequestEventCommon, name: string, access: McpAccess) {

@@ -162,6 +162,7 @@ export function parsePostInput(values: Record<string, unknown>) {
   if (tags.length > POST_LIMITS.tags || tags.some((tag) => tag.length > POST_LIMITS.tag))
     throw new ValidationError(`タグは${POST_LIMITS.tags}個まで、各${POST_LIMITS.tag}文字以内です`);
   const body = normalizeDocument(raw);
+  if (JSON.stringify(body).length > POST_LIMITS.body) throw new ValidationError("本文が長すぎます");
   // 1件の記事を操作記録（mcp_audit）の1行に収める上限。WebMCP・MCP の入力の上限と同じ。
   if (JSON.stringify({ title, subtitle, description, tags, body }).length > POST_LIMITS.total)
     throw new ValidationError("入力が長すぎます");

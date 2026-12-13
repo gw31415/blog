@@ -1199,7 +1199,7 @@ const past = (
 ) =>
   sql
     .prepare(
-      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,previous_json,previous_bytes,post_id,pinned) VALUES(?,?,'mcp','admin',?,?,?,?,?,?)",
+      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,previous_json,previous_bytes,post_id,pinned,operation_id) VALUES(?,?,'mcp','admin',?,?,?,?,?,?,?)",
     )
     .run(
       values.at ?? new Date().toISOString(),
@@ -1210,6 +1210,7 @@ const past = (
       values.bytes ?? 0,
       values.post ?? null,
       values.pinned ? 1 : 0,
+      crypto.randomUUID(),
     );
 const count = (sql: Sql, where: string) =>
   Number(sql.prepare(`SELECT COUNT(*) AS n FROM mcp_audit WHERE ${where}`).get()?.n);

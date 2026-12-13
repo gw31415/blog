@@ -135,6 +135,17 @@ function canLeave() {
   if (editor?.dirty())
     throw new ToolError("UNSAVED_CHANGES", "未保存の変更があります。保存してから移動してください");
 }
+// 取得・確認中に編集画面が切り替わることがある。保存済みの版を画面の外から進めない。
+function guardEditor(id: string, publishing: boolean) {
+  if (publishing) canLeave();
+  if (editor && editor.postId() === id && (editor.dirty() || editor.editing()))
+    throw new ToolError(
+      "BUSY",
+      publishing
+        ? "この記事は編集画面で開いています。編集画面のpublish_postで公開してください"
+        : "この記事は編集画面で開いています。編集画面のupdate_draftとsave_postで保存してください",
+    );
+}
 export function registerSiteTools(manager: boolean, navigate: (url: string) => Promise<unknown>) {
   return registerTools(
     catalog.filter((entry) => entry.scope !== "editor" && (manager || entry.scope === "public")),
@@ -158,27 +169,20 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         await navigate(responseText(result, "url"));
         return result;
       }
-      if (name === "save_draft") {
-        // 編集画面で開いている記事をサーバーで保存すると、編集画面の版が古くなり、そこでの次の保存が CONFLICT になる。
-        // その記事は編集画面のツール（update_draft・save_post）で保存してもらう。
-        if (editor && (editor.editing() || editor.dirty())) {
-          const post = await remote("get_draft", { identifier: input.identifier }, signal);
-          if (responseText(post, "id") === editor.postId())
-            throw new ToolError(
-              "BUSY",
-              "この記事は編集画面で開いています。編集画面のupdate_draftとsave_postで保存してください",
-            );
-        }
-        return remote(name, input, signal);
-      }
-      if (name === "publish_saved_post") {
-        // 開いている編集画面の未保存の変更は公開に含まれないため、先に保存か破棄を求める。
-        canLeave();
+      if (name === "save_draft" || name === "publish_saved_post") {
+        const publishing = name === "publish_saved_post";
+        if (publishing) canLeave();
+        else if (!editor) return remote(name, input, signal);
         const post = await remote("get_draft", { identifier: input.identifier }, signal);
-        if (responseText(post, "version") !== input.expectedVersion)
-          throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
-        confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
-        return remote(name, input, signal);
+        const id = responseText(post, "id");
+        guardEditor(id, publishing);
+        if (publishing) {
+          if (responseText(post, "version") !== input.expectedVersion)
+            throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
+          confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
+          guardEditor(id, publishing);
+        }
+        return remote(name, { ...input, identifier: id }, signal);
       }
       if (name === "delete_post") {
         canLeave();

@@ -76,7 +76,7 @@ DB保存時の版は `src/content/document.ts` の `FORMAT_VERSION=1` と `migra
 
 `description`もプレーンテキストとする。直接編集の`#`、`*`等は文字として扱う。記事上部の副題の下で直接編集し、幅に応じて自然に折り返す。新たなEnter/Shift+Enterによる改行を抑止し、貼付けの改行は半角空白に変換する。既存値の改行は読込・未変更保存で保持する。本文とは独立した記事メタデータとして既存の保存経路を使う。
 
-保存入力の長さには上限を設ける（長さはJavaScriptの文字列長、つまりUTF-16のコード単位で数える）。`title`は200、`subtitle`・`description`は各5,000、`tags`は1,000個まで・各100、`body`はJSON文字列で500,000まで。さらに正規化後の`title`・`subtitle`・`description`・`tags`・`body`をまとめたJSON文字列で550,000までとする。超える入力は保存せず検証エラーにする。ブラウザーの保存経路（`parsePostInput`）とWebMCP・MCPの`save_draft`（`src/webmcp/catalog.ts`）は同じ上限を使う。1件の記事を1行の操作記録（`mcp_audit`、約1.8MB）に収めるための上限であり、本文スキーマや版番号は変えない。
+保存入力の長さには上限を設ける（長さはJavaScriptの文字列長、つまりUTF-16のコード単位で数える）。`title`は200、`subtitle`・`description`は各5,000、`tags`は1,000個まで・各100、`body`はJSON文字列で500,000まで。本文は入力をJSONとして解釈した直後と、既定属性を補う正規化後（保存する`body_json`）の両方で`JSON.stringify`の長さを確認する。超過時に本文を切り詰めたり属性を除いたりしない。既存記事の読込にはこの上限を適用しない。さらに正規化後の`title`・`subtitle`・`description`・`tags`・`body`をまとめたJSON文字列で550,000までとする。超える入力は保存せず検証エラーにする。ブラウザーの保存経路（`parsePostInput`）とWebMCP・MCPの`save_draft`（`src/webmcp/catalog.ts`）は同じ上限を使う。1件の記事を1行の操作記録（`mcp_audit`、約1.8MB）に収めるための上限であり、本文スキーマや版番号は変えない。
 
 日時の表現は[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6)に従い、正規保存はUTCの`Z`表記とする。作成・更新・公開という各日時の意味は、本ブログ独自の定義である。
 

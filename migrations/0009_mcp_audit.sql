@@ -7,6 +7,7 @@
 -- the large previous_json so reading it does not walk the snapshot's overflow pages.
 CREATE TABLE mcp_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  operation_id TEXT NOT NULL, -- shared by all recovery fragments of one call
   at TEXT NOT NULL,
   caller TEXT NOT NULL,
   origin TEXT CHECK(origin IS NULL OR origin IN ('login','mcp','dev')),
@@ -20,6 +21,7 @@ CREATE TABLE mcp_audit (
   previous_bytes INTEGER NOT NULL DEFAULT 0,
   previous_json TEXT CHECK(previous_json IS NULL OR json_valid(previous_json))
 );
+CREATE INDEX mcp_audit_operation ON mcp_audit(operation_id);
 CREATE INDEX mcp_audit_at ON mcp_audit(at);
 CREATE INDEX mcp_audit_post ON mcp_audit(post_id, at);
 CREATE INDEX mcp_audit_outcome ON mcp_audit(outcome, id);

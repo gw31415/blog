@@ -68,3 +68,25 @@ it("caps the metadata of a browser save like the MCP input, so a post fits one a
     }),
   ).toThrow("入力が長すぎます");
 });
+
+const headingRecord = (text: string) => ({
+  formatVersion: 2,
+  contentSchemaVersion: CONTENT_SCHEMA_VERSION,
+  bodyFormat: "tiptap-json",
+  status: "draft",
+  title: "記録",
+  body: { type: "doc", content: [{ type: "heading", content: [{ type: "text", text }] }] },
+});
+it("round trips the serialized heading with its default level at the saved body limit", () => {
+  const overhead = JSON.stringify(parsePostInput(headingRecord("題")).body).length - 1;
+  const text = "題".repeat(POST_LIMITS.body - overhead);
+  const input = headingRecord(text);
+  const saved = JSON.stringify(parsePostInput(input).body);
+  expect(saved).toHaveLength(POST_LIMITS.body);
+  const reread = parsePostInput({ ...input, body: saved });
+  expect(reread.body.content?.[0]).toEqual({ ...input.body.content[0], attrs: { level: 2 } });
+  expect(JSON.stringify(reread.body)).toBe(saved);
+  const next = headingRecord(text + "字");
+  expect(JSON.stringify(next.body).length).toBeLessThan(POST_LIMITS.body);
+  expect(() => parsePostInput(next)).toThrow("本文が長すぎます");
+});

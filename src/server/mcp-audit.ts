@@ -148,6 +148,7 @@ const irreversible = (tool: string) => (IRREVERSIBLE_TOOLS.includes(tool) ? 1 : 
 /**
  * 足す前に、保持期間・前の状態の合計・行数の上限を超える分を消す。挿入とは別の文で実行し、
  * 消せなくても記録は足す（記録を残すことを優先する）。
+ * 分割した行は同じ日時・種類で挿入し、容量と行数は操作ごとの合計を最新の行ID順に数える。
  * - 前の状態の合計は、IRREVERSIBLE_TOOLS の行を優先して残し、それ以外の行の古いものから previous_json を消す（行は残す）。
  *   IRREVERSIBLE_TOOLS 以外の行を足すときは、IRREVERSIBLE_TOOLS の前の状態を消さない（合計が一時的に上限を超えてもよい）。
  *   固定の前の状態（pinned: その呼び出し元が記録つきの書き込みで自分で書いたのではない内容）も、save_draft などの行を
@@ -165,13 +166,29 @@ async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: D
     await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
     await db
       .prepare(
-        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,kind,pinned,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY kind DESC,pinned DESC,id DESC) AS total FROM (SELECT id,previous_bytes,pinned,tool IN (${irreversibleList}) AS kind FROM mcp_audit WHERE previous_json IS NOT NULL)) WHERE total>?${irreversible(tool) ? "" : " AND kind=0 AND pinned=0"})`,
+        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned'
+         WHERE operation_id IN (
+           SELECT operation_id FROM (
+             SELECT operation_id,kind,pinned,
+               SUM(cost) OVER (ORDER BY kind DESC,pinned DESC,newest DESC) AS total
+             FROM (
+               SELECT operation_id,MAX(id) AS newest,MAX(tool IN (${irreversibleList})) AS kind,
+                 MAX(pinned) AS pinned,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) AS cost
+               FROM mcp_audit WHERE previous_json IS NOT NULL GROUP BY operation_id
+             )
+           ) WHERE total>?${irreversible(tool) ? "" : " AND kind=0 AND pinned=0"})`,
       )
       .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - cost, 0))
       .run();
     await db
       .prepare(
-        `DELETE FROM mcp_audit WHERE id IN (SELECT id FROM mcp_audit WHERE outcome<>'denied' AND previous_json IS NULL AND (tool IN (${irreversibleList}))=? ORDER BY id DESC LIMIT -1 OFFSET ?)`,
+        `DELETE FROM mcp_audit WHERE operation_id IN (
+           SELECT operation_id FROM (
+             SELECT operation_id,SUM(COUNT(*)) OVER (ORDER BY MAX(id) DESC) AS total
+             FROM mcp_audit WHERE outcome<>'denied' AND previous_json IS NULL
+               AND (tool IN (${irreversibleList}))=? GROUP BY operation_id
+           ) WHERE total>?
+         )`,
       )
       .bind(irreversible(tool), Math.max(AUDIT_MAX_ROWS - bare, 0))
       .run();
@@ -196,12 +213,13 @@ export async function beginAudit(
   // 同じ出所・呼び出し元・段階で書いた版だけを自分の版とする。固定分の上限は段階をまたいで数える。
   // 管理者本人の前の状態は常に固定する（draft-write の保存し直しで押し出させない）。
   // 管理者本人以外は、固定の前の状態の合計が上限を超えるなら足さない。判定と挿入は1つの文で行う。
+  const operationId = crypto.randomUUID();
   const inserted = await db.batch<{ id: number }>(
     snapshots.map((snapshot) =>
       db
         .prepare(
-          `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes,pinned,previous_json)
-           SELECT ?1,?2,?3,?4,?5,?6,'started',?7,?8,p,?9 FROM (
+          `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes,pinned,previous_json,operation_id)
+           SELECT ?1,?2,?3,?4,?5,?6,'started',?7,?8,p,?9,?11 FROM (
              SELECT CASE WHEN ?9 IS NULL OR ?10 IS NULL THEN 0
                WHEN ?3 IN ('login','dev') THEN 1
                ELSE NOT EXISTS(
@@ -225,6 +243,7 @@ export async function beginAudit(
           snapshot.bytes,
           snapshot.json,
           tool === "save_draft" ? (previous.version ?? null) : null,
+          operationId,
         ),
     ),
   );
@@ -258,9 +277,13 @@ export function failedAudit(error: unknown): AuditResult {
 /** beginAudit の行に結果を書く。 */
 export async function finishAudit(db: D1Database, ids: number[], result: AuditResult) {
   const note = result.note ?? null;
-  await db
+  const { meta } = await db
     .prepare(
-      `UPDATE mcp_audit SET outcome=?,post_id=COALESCE(?,post_id),version=?,note=CASE WHEN ? IS NULL THEN note WHEN note IS NULL THEN ? ELSE note||'; '||? END${result.dropSnapshot ? ",previous_json=NULL,previous_bytes=0" : ""} WHERE id IN (SELECT value FROM json_each(?))`,
+      `UPDATE mcp_audit SET outcome=?,post_id=COALESCE(?,post_id),version=?,note=CASE WHEN ? IS NULL THEN note WHEN note IS NULL THEN ? ELSE note||'; '||? END${result.dropSnapshot ? ",previous_json=NULL,previous_bytes=0" : ""}
+       WHERE operation_id=(
+         SELECT operation_id FROM mcp_audit WHERE id IN (SELECT value FROM json_each(?))
+         GROUP BY operation_id HAVING COUNT(*)=?
+       )`,
     )
     .bind(
       result.outcome,
@@ -270,8 +293,10 @@ export async function finishAudit(db: D1Database, ids: number[], result: AuditRe
       note,
       note,
       JSON.stringify(ids),
+      ids.length,
     )
     .run();
+  if (meta.changes !== ids.length) throw new Error("MCP audit finalization incomplete");
 }
 /**
  * 段階が足りずに断った書き込みの試み（FORBIDDEN）を前の状態なしで記録する。資格情報を検証できた呼び出し元にだけ使う
@@ -287,7 +312,7 @@ export async function recordDenied(
 ): Promise<boolean> {
   const { meta } = await db
     .prepare(
-      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,note) SELECT ?,?,?,?,?,'denied',? WHERE (SELECT COUNT(*) FROM mcp_audit WHERE outcome='denied' AND caller=? AND at>?)<?",
+      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,note,operation_id) SELECT ?,?,?,?,?,'denied',?,? WHERE (SELECT COUNT(*) FROM mcp_audit WHERE outcome='denied' AND caller=? AND at>?)<?",
     )
     .bind(
       now.toISOString(),
@@ -296,6 +321,7 @@ export async function recordDenied(
       who.scope,
       tool,
       code,
+      crypto.randomUUID(),
       who.caller,
       new Date(now.getTime() - 60_000).toISOString(),
       AUDIT_DENIED_PER_MINUTE,
@@ -320,4 +346,38 @@ export function resultPostId(result: unknown): string | null {
   if (!isRecord(result)) return null;
   if (typeof result.id === "string") return result.id;
   return typeof result.deleted === "string" ? result.deleted : null;
+}
+
+/** 実行後の記録の失敗で、成功した書き込みを再実行させない。 */
+export async function finishSuccessfulAudit(
+  db: D1Database,
+  rows: number[] | null,
+  result: unknown,
+  hasSnapshot: boolean,
+) {
+  if (!rows) return isRecord(result) ? { ...result, auditRecorded: false } : result;
+  try {
+    await finishAudit(db, rows, {
+      outcome: "ok",
+      postId: resultPostId(result),
+      // 置き換えた内容を記録した書き込みの版だけを残す（何も変えない保存などで、他人の内容を自分の版に見せかけない）。
+      version:
+        hasSnapshot && isRecord(result) && typeof result.version === "string"
+          ? result.version
+          : null,
+      note: isRecord(result) && typeof result.warning === "string" ? "warning" : null,
+    });
+
+    return result;
+  } catch (error) {
+    console.error("MCP audit finalization failed", error);
+    const data: Record<string, unknown> = isRecord(result) ? result : { result };
+    const warning =
+      "操作は成功しましたが、監査記録の結果更新が未完了です。操作を再実行しないでください。";
+    return {
+      ...data,
+      auditRecorded: false,
+      warning: typeof data.warning === "string" ? data.warning + " " + warning : warning,
+    };
+  }
 }

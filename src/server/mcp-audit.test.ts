@@ -5,6 +5,8 @@ import { EMPTY_DOCUMENT } from "../content/document";
 import { ToolError } from "../webmcp/catalog";
 import {
   AUDIT_CALLER_PINNED_BYTES,
+  AUDIT_MAX_SNAPSHOT_BYTES,
+  finishSuccessfulAudit,
   AUDIT_ROW_COST_BYTES,
   beginAudit,
   failedAudit,
@@ -43,7 +45,7 @@ let sql: DatabaseSync;
 function auditDatabase() {
   sql = new DatabaseSync(":memory:");
   sql.exec(`CREATE TABLE mcp_audit (
-    id INTEGER PRIMARY KEY, at, caller, origin, scope, tool, post_id, outcome, note,
+    id INTEGER PRIMARY KEY, operation_id TEXT NOT NULL, at, caller, origin, scope, tool, post_id, outcome, note,
     version, pinned, previous_bytes, previous_json
   )`);
   return sqliteAdapter(sql);
@@ -88,10 +90,11 @@ it("counts pinned bytes across MCP scopes separately from the owner's history", 
   const cost = previous.snapshots[0].bytes + AUDIT_ROW_COST_BYTES;
   // 過去の固定分は出所ごとに合計値だけを置く。
   const seed = sql.prepare(`INSERT INTO mcp_audit
-    (at,caller,origin,scope,tool,outcome,pinned,previous_bytes,previous_json)
-    VALUES(?,?,?,'admin','save_draft','ok',1,?,'{}')`);
-  seed.run(now.toISOString(), owner.caller, owner.origin, cost);
+    (operation_id,at,caller,origin,scope,tool,outcome,pinned,previous_bytes,previous_json)
+    VALUES(?,?,?,?,'admin','save_draft','ok',1,?,'{}')`);
+  seed.run("owner", now.toISOString(), owner.caller, owner.origin, cost);
   seed.run(
+    "writer",
     now.toISOString(),
     writer.caller,
     writer.origin,
@@ -159,4 +162,83 @@ it("releases a snapshot only for a known pre-write failure", async () => {
     { note: "FAILED", previous_bytes: previous.snapshots[0].bytes },
     { note: "FAILED", previous_bytes: previous.snapshots[0].bytes },
   ]);
+});
+
+const recovery = {
+  postId: draft.id,
+  snapshots: [{ base: { title: "公開版" } }, { editable: { title: "改訂版" } }].map((part) => {
+    const json = JSON.stringify(part);
+    return { json, bytes: new TextEncoder().encode(json).length, note: null };
+  }),
+};
+it("keeps or prunes the complete deletion history in newest operation order", async () => {
+  const db = auditDatabase();
+  const first = await beginAudit(db, owner, "delete_post", recovery, now);
+  await finishAudit(db, first, { outcome: "ok" });
+  const second = await beginAudit(db, owner, "delete_post", recovery, now);
+  const result = { deleted: draft.id };
+  expect(await finishSuccessfulAudit(db, second, result, true)).toBe(result);
+  const history = sql.prepare("SELECT operation_id,previous_json FROM mcp_audit ORDER BY id");
+  expect(sql.prepare("SELECT COUNT(*) AS n FROM mcp_audit WHERE outcome='ok'").get()?.n).toBe(4);
+  const rows = history.all();
+  expect(rows[0].operation_id).toBe(rows[1].operation_id);
+  expect(rows[2].operation_id).toBe(rows[3].operation_id);
+  expect(rows[0].operation_id).not.toBe(rows[2].operation_id);
+  // 既存の履歴の容量を集計値で表し、古い操作の片方だけが入る残量にする。
+  sql
+    .prepare("UPDATE mcp_audit SET previous_bytes=? WHERE id=?")
+    .run(AUDIT_MAX_SNAPSHOT_BYTES - 4 * AUDIT_ROW_COST_BYTES, second[0]);
+  await beginAudit(db, owner, "cleanup_unused_images", { postId: null, snapshots: [] }, now);
+  expect(
+    history
+      .all()
+      .slice(0, 4)
+      .map((row) => row.previous_json),
+  ).toEqual([null, null, ...recovery.snapshots.map((part) => part.json)]);
+});
+it("reports a completed write when only part of the audit is available", async () => {
+  const db = auditDatabase();
+  const ids = await beginAudit(db, owner, "delete_post", recovery, now);
+  sql.prepare("DELETE FROM mcp_audit WHERE id=?").run(ids[1]);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await finishSuccessfulAudit(
+      db,
+      ids,
+      { deleted: draft.id, warning: "画像整理は保留" },
+      true,
+    );
+    expect(result).toMatchObject({
+      deleted: draft.id,
+      auditRecorded: false,
+      warning: expect.stringMatching(/画像整理は保留.*成功.*未完了.*再実行しない/),
+    });
+    expect(sql.prepare("SELECT outcome,previous_json FROM mcp_audit").get()).toEqual({
+      outcome: "started",
+      previous_json: recovery.snapshots[0].json,
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("preserves both started records when the final update is unavailable", async () => {
+  const db = auditDatabase();
+  const ids = await beginAudit(db, owner, "delete_post", recovery, now);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(db, "prepare").mockImplementationOnce(() => {
+    throw new Error("update unavailable");
+  });
+  try {
+    expect(await finishSuccessfulAudit(db, ids, { deleted: draft.id }, true)).toMatchObject({
+      deleted: draft.id,
+      auditRecorded: false,
+      warning: expect.stringContaining("成功"),
+    });
+    expect(sql.prepare("SELECT outcome,previous_json FROM mcp_audit ORDER BY id").all()).toEqual(
+      recovery.snapshots.map((part) => ({ outcome: "started", previous_json: part.json })),
+    );
+  } finally {
+    log.mockRestore();
+  }
 });

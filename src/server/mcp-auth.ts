@@ -1,6 +1,6 @@
 import type { RequestEventCommon } from "@qwik.dev/router";
 import type { JWTVerifyGetKey } from "jose";
-import { accessToken, verifyAccessToken } from "./access";
+import { accessToken, verifyAccessToken, type VerifiedAccessToken } from "./access";
 import { ToolError } from "../webmcp/catalog";
 import { isRecord } from "../content/record";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
@@ -54,8 +54,8 @@ interface ScopeGrant {
   scopes: Scope[];
 }
 /** email は大文字小文字を区別しないため、比べる前にそろえる。Client ID はそのまま比べる。 */
-const normalizeIdentity = (identity: string) =>
-  identity.includes("@") ? identity.toLowerCase() : identity;
+const normalizeIdentity = (identity: string, kind: Caller["kind"]) =>
+  kind === "email" ? identity.toLowerCase() : identity;
 /**
  * MCP_ACCESS_SCOPES（identity・scopes のJSON配列）の対応付け。秘密は含まない。
  * 解析できない設定は対応付けなしとして扱い、/mcp 用トークンには読み取りだけを残す（安全側に倒す）。
@@ -72,7 +72,7 @@ function grants(event: AuthEvent): ScopeGrant[] {
   return value.flatMap((item: unknown) => {
     if (!isRecord(item) || typeof item.identity !== "string" || !item.identity) return [];
     const scopes = Array.isArray(item.scopes) ? item.scopes.filter(isScope) : [];
-    return [{ identity: normalizeIdentity(item.identity), scopes }];
+    return [{ identity: item.identity, scopes }];
   });
 }
 /** トークンの出所。login は /auth/login を保護するアプリのセッション、mcp は /mcp 用アプリのトークン。 */
@@ -80,6 +80,8 @@ type TokenOrigin = "login" | "mcp";
 export interface Caller {
   identity: string;
   origin: TokenOrigin;
+  source: "header" | "cookie";
+  kind: "email" | "service";
 }
 /**
  * Access のトークンから呼び出し元を特定する。トークンはヘッダーを優先し、ヘッダーがなければ Cookie を使う（フォールバックしない）。
@@ -98,7 +100,8 @@ export function identifyCaller(event: AuthEvent, getKey?: JWTVerifyGetKey): Prom
 }
 async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Caller | null> {
   const token = accessToken(event.request);
-  if (!token) return null;
+  if (!token || (token.source === "cookie" && event.request.headers.has("CF-Access-Client-Id")))
+    return null;
   const loginAudience = event.env.get("ACCESS_AUD")?.trim() || undefined;
   const mcpAudience = event.env.get("MCP_ACCESS_AUD")?.trim() || undefined;
   const verified = await verifyAccessToken(
@@ -109,9 +112,16 @@ async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Cal
     },
     getKey,
   );
-  if (!verified) return null;
+  return verified && verifiedCaller(verified, token.source, loginAudience, mcpAudience);
+}
+export function verifiedCaller(
+  verified: VerifiedAccessToken,
+  source: Caller["source"],
+  loginAudience: string | undefined,
+  mcpAudience: string | undefined,
+): Caller | null {
   const order: [TokenOrigin, string | undefined][] =
-    token.source === "header"
+    source === "header"
       ? [
           ["mcp", mcpAudience],
           ["login", loginAudience],
@@ -122,12 +132,15 @@ async function identify(event: AuthEvent, getKey?: JWTVerifyGetKey): Promise<Cal
         ];
   for (const [origin, audience] of order) {
     if (!audience || !verified.audiences.includes(audience)) continue;
-    if (origin === "login") {
-      if (verified.email && verified.subject) return { identity: verified.email, origin };
-      continue;
-    }
-    const identity = verified.email ?? verified.commonName;
-    if (identity) return { identity, origin };
+    if (verified.email && verified.subject)
+      return {
+        identity: normalizeIdentity(verified.email, "email"),
+        kind: "email",
+        origin,
+        source,
+      };
+    if (origin === "mcp" && verified.commonName)
+      return { identity: verified.commonName, kind: "service", origin, source };
   }
   return null;
 }
@@ -146,7 +159,7 @@ export interface McpAccess {
  * サービストークンの Client ID だけが届く場合（Access が受け付けず JWT を付けなかった）も同じ。
  */
 export function unverifiedCredential(request: Request, caller: Caller | null): ToolError | null {
-  if (caller) return null;
+  if (caller?.source === "header") return null;
   if (request.headers.has("Cf-Access-Jwt-Assertion"))
     return new ToolError("UNAUTHORIZED", "Access のトークンを確認できません");
   if (request.headers.has("CF-Access-Client-Id"))
@@ -165,8 +178,11 @@ export async function resolveMcpAccess(
   event: AuthEvent,
   getKey?: JWTVerifyGetKey,
 ): Promise<McpAccess> {
+  const caller = await identifyCaller(event, getKey);
+  const rejected = unverifiedCredential(event.request, caller);
+  if (rejected) throw rejected;
   // dev の管理者 Cookie はすべてのスコープを持つ。本番の Access セッションは以下のアイデンティティ解決で扱う。
-  if (isDevManager(event))
+  if (isDevManager(event) && caller?.source !== "header")
     return {
       clientId: "access",
       origin: "dev",
@@ -174,18 +190,14 @@ export async function resolveMcpAccess(
       level: scopeLevels.admin,
       manager: true,
     };
-  const caller = await identifyCaller(event, getKey);
-  const rejected = unverifiedCredential(event.request, caller);
-  if (rejected) throw rejected;
   let level: number = scopeLevels.read;
   if (caller?.origin === "login") {
     // /auth/login の利用者はサイトの管理画面と同じく管理者として扱う。MCP だけを狭めても同じ Cookie で
     // 管理画面を使えるため、対応付けは /mcp 用アプリのトークンにだけ当てる。
     level = scopeLevels.admin;
   } else if (caller) {
-    const identity = normalizeIdentity(caller.identity);
     for (const grant of grants(event))
-      if (grant.identity === identity)
+      if (normalizeIdentity(grant.identity, caller.kind) === caller.identity)
         for (const scope of grant.scopes) level = Math.max(level, scopeLevels[scope]);
   }
   return {
