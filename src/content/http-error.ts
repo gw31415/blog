@@ -4,73 +4,76 @@ export type HttpErrorKind = "not-found" | "thrown";
 export type HttpErrorCopy = {
   title: string;
   lead: string;
+  /** Meta description; the same sentence as the lead. */
+  description: string;
   /** Show the return-to-sender stamp (404 cases only). */
   stamp: boolean;
-  /** Muted "HTTP 403" line for statuses that are not 404. */
-  statusLine?: string;
-  /** The thrown message, when it says more than the router default. */
+  /** Muted "HTTP 404" line, shown for every status. */
+  statusLine: string;
+  /** The thrown message, when it says more than the router default (non-404 only). */
   detail?: string;
-  /** Offer a reload link (5xx). */
-  reload: boolean;
+  /** Offer the login link (403). */
+  login: boolean;
 };
 
 const ROUTER_DEFAULT_MESSAGE = "Server Error";
+
+function page(
+  title: string,
+  lead: string,
+  status: number,
+  extra: Partial<Pick<HttpErrorCopy, "stamp" | "detail" | "login">> = {},
+): HttpErrorCopy {
+  return {
+    title,
+    lead,
+    description: lead,
+    stamp: false,
+    login: false,
+    statusLine: `HTTP ${status}`,
+    ...extra,
+  };
+}
 
 export function errorPageCopy(
   kind: HttpErrorKind,
   status: number,
   message?: unknown,
 ): HttpErrorCopy {
-  if (kind === "not-found" || status === 404) {
-    return kind === "not-found"
-      ? {
-          title: "ページが見つかりません",
-          lead: "お探しのページは見つかりませんでした。URLが変わったか、ページがなくなった可能性があります。",
-          stamp: true,
-          reload: false,
-        }
-      : {
-          title: "記事が見つかりません",
-          lead: "この記事は公開を終えたか、URLが変わった可能性があります。記事一覧から探してみてください。",
-          stamp: true,
-          reload: false,
-        };
-  }
+  if (kind === "not-found")
+    return page(
+      "ページが見つかりません",
+      "URLが間違っているか、ページが移動・削除された可能性があります。",
+      404,
+      { stamp: true },
+    );
+  // Only blog/[id] (and its .md branch) throws 404 today: a missing article.
+  if (status === 404)
+    return page(
+      "記事が見つかりません",
+      "URLが間違っているか、記事が削除・非公開になった可能性があります。",
+      404,
+      { stamp: true },
+    );
   const detail =
     typeof message === "string" && message.trim() && message !== ROUTER_DEFAULT_MESSAGE
       ? message
       : undefined;
-  const statusLine = `HTTP ${status}`;
   if (status === 403)
-    return {
-      title: "このページは表示できません",
-      lead: "閲覧する権限がありません。",
-      stamp: false,
-      statusLine,
+    return page("このページは表示できません", "このページを表示する権限がありません。", status, {
       detail,
-      reload: false,
-    };
+      login: true,
+    });
+  if (status === 400)
+    return page("リクエストを処理できません", "URLの指定に誤りがある可能性があります。", status, {
+      detail,
+    });
+  // No route throws a 5xx ServerError today; this is the fallback for one that may later.
   if (status >= 500)
-    return {
-      title: "一時的に表示できません",
-      lead: "時間をおいて、もう一度お試しください。",
-      stamp: false,
-      statusLine,
+    return page("一時的に表示できません", "時間をおいて、もう一度お試しください。", status, {
       detail,
-      reload: true,
-    };
-  return {
-    title: "リクエストを処理できません",
-    lead: "URLの指定に誤りがある可能性があります。",
-    stamp: false,
-    statusLine,
+    });
+  return page("リクエストを処理できません", "このリクエストは処理できませんでした。", status, {
     detail,
-    reload: false,
-  };
-}
-
-/** First sentence of the lead, for the meta description. */
-export function firstSentence(text: string): string {
-  const end = text.indexOf("。");
-  return end === -1 ? text : text.slice(0, end + 1);
+  });
 }

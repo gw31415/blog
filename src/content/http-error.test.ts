@@ -1,24 +1,36 @@
 import { describe, expect, it } from "vite-plus/test";
-import { errorPageCopy, firstSentence } from "./http-error";
+import { errorPageCopy } from "./http-error";
 
 describe("errorPageCopy", () => {
   it("stamps an unmatched URL", () => {
     const copy = errorPageCopy("not-found", 404);
-    expect(copy).toMatchObject({ title: "ページが見つかりません", stamp: true, reload: false });
-    expect(copy.statusLine).toBeUndefined();
+    expect(copy).toMatchObject({
+      title: "ページが見つかりません",
+      lead: "URLが間違っているか、ページが移動・削除された可能性があります。",
+      stamp: true,
+      statusLine: "HTTP 404",
+      login: false,
+    });
+    expect(copy.description).toBe(copy.lead);
   });
   it("stamps a thrown 404 as a missing article, ignoring the message", () => {
     const copy = errorPageCopy("thrown", 404, "記事が見つかりません。");
-    expect(copy).toMatchObject({ title: "記事が見つかりません", stamp: true });
+    expect(copy).toMatchObject({
+      title: "記事が見つかりません",
+      lead: "URLが間違っているか、記事が削除・非公開になった可能性があります。",
+      stamp: true,
+      statusLine: "HTTP 404",
+    });
     expect(copy.detail).toBeUndefined();
   });
-  it("explains 403 with the thrown message", () => {
+  it("explains 403 with the thrown message and offers the login", () => {
     expect(errorPageCopy("thrown", 403, "Cloudflare Accessへのログインが必要です")).toMatchObject({
       title: "このページは表示できません",
+      lead: "このページを表示する権限がありません。",
       statusLine: "HTTP 403",
       detail: "Cloudflare Accessへのログインが必要です",
       stamp: false,
-      reload: false,
+      login: true,
     });
   });
   it("hides the router default message", () => {
@@ -26,30 +38,27 @@ describe("errorPageCopy", () => {
     expect(errorPageCopy("thrown", 403, { x: 1 }).detail).toBeUndefined();
     expect(errorPageCopy("thrown", 403, "  ").detail).toBeUndefined();
   });
-  it("covers other 4xx", () => {
-    expect(errorPageCopy("thrown", 400)).toMatchObject({
+  it("separates 400 from other 4xx", () => {
+    expect(errorPageCopy("thrown", 400, "未対応のMarkdown形式です")).toMatchObject({
       title: "リクエストを処理できません",
+      lead: "URLの指定に誤りがある可能性があります。",
       statusLine: "HTTP 400",
+      detail: "未対応のMarkdown形式です",
     });
-    expect(errorPageCopy("thrown", 415, "未対応のMarkdown形式です").detail).toBe(
-      "未対応のMarkdown形式です",
-    );
+    expect(errorPageCopy("thrown", 429)).toMatchObject({
+      title: "リクエストを処理できません",
+      lead: "このリクエストは処理できませんでした。",
+      statusLine: "HTTP 429",
+      login: false,
+    });
   });
-  it("offers a reload for 5xx only", () => {
-    expect(errorPageCopy("thrown", 503)).toMatchObject({
+  it("keeps a plain 5xx fallback without a reload offer", () => {
+    const copy = errorPageCopy("thrown", 503);
+    expect(copy).toMatchObject({
       title: "一時的に表示できません",
+      lead: "時間をおいて、もう一度お試しください。",
       statusLine: "HTTP 503",
-      reload: true,
     });
-    expect(errorPageCopy("thrown", 429).reload).toBe(false);
-  });
-});
-
-describe("firstSentence", () => {
-  it("cuts at the first full stop", () => {
-    expect(firstSentence(errorPageCopy("not-found", 404).lead)).toBe(
-      "お探しのページは見つかりませんでした。",
-    );
-    expect(firstSentence("句点なし")).toBe("句点なし");
+    expect(copy).not.toHaveProperty("reload");
   });
 });

@@ -10,18 +10,38 @@ const missingArticle = "/blog/no-such-article-for-the-error-page";
 const STAMP = "あて所に尋ねあたりません";
 
 /** Distinguishes the new error page from Qwik's built-in error box. */
-async function expectErrorPage(page: Page, title: string) {
-  await expect(page.locator("#journal #articles-title")).toHaveText(title);
+async function expectErrorPage(page: Page, title: string, description?: string) {
+  await expect(page.locator("#journal h1")).toHaveText(title);
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page).toHaveTitle(`${title} - amas.dev`);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
+  if (description) {
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", description);
+    await expect(page.locator("#journal .lead")).toHaveText(description);
+  }
   const crumb = page.locator("[data-site-header]");
   await expect(crumb).toContainText(title);
   await expect(crumb.getByRole("link", { name: "amas.dev" })).toHaveAttribute("href", "/");
-  await expect(page.locator(".more").getByRole("link", { name: "記事一覧へ" })).toHaveAttribute(
-    "href",
-    "/",
-  );
+  await expect(
+    page.locator("#journal .actions").getByRole("link", { name: "記事一覧へ" }),
+  ).toHaveAttribute("href", "/");
+  await expect(
+    page.locator("#journal .actions").getByRole("link", { name: "もう一度読み込む" }),
+  ).toHaveCount(0);
+  // Neither the home page's column ids nor its list status block are reused here.
+  await expect(page.locator("#articles, #articles-title, .more")).toHaveCount(0);
+}
+
+const NOT_FOUND_LEAD = "URLが間違っているか、ページが移動・削除された可能性があります。";
+const ARTICLE_LEAD = "URLが間違っているか、記事が削除・非公開になった可能性があります。";
+
+/** The stamp is decoration: the heading and the status line already say it. */
+async function expectStamp(page: Page, present: boolean) {
+  const stamp = page.locator("#journal .postmark");
+  if (!present) return expect(stamp).toHaveCount(0);
+  await expect(stamp).toHaveText(STAMP);
+  await expect(stamp).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator("#journal .status")).toHaveText("HTTP 404");
 }
 
 test.describe("unmatched URLs", () => {
@@ -32,17 +52,10 @@ test.describe("unmatched URLs", () => {
 
     const navigated = await page.goto(missingPage);
     expect(navigated?.status()).toBe(404);
-    await expectErrorPage(page, "ページが見つかりません");
-    await expect(page.locator("#journal")).toContainText(
-      "お探しのページは見つかりませんでした。URLが変わったか、ページがなくなった可能性があります。",
-    );
-    const stamp = page.locator("p.postmark");
-    await expect(stamp).toContainText(STAMP);
-    await expect(stamp).toContainText("404");
-    await expect(page.locator(".more").getByRole("link", { name: "もう一度読み込む" })).toHaveCount(
-      0,
-    );
-    await expect(page.locator(".more")).not.toContainText("HTTP");
+    await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
+    await expectStamp(page, true);
+    await expect(page.locator("#journal .postmark")).not.toContainText("404");
+    await expect(page.locator("#journal .actions a")).toHaveCount(1);
   });
 
   test("2: a trailing slash is a 404, not a redirect", async ({ page, request }) => {
@@ -82,13 +95,8 @@ test.describe("missing articles", () => {
     const navigated = await page.goto(missingArticle);
     expect(navigated?.status()).toBe(404);
     expect(navigated?.headers()["cache-control"]).toBe("no-store");
-    await expectErrorPage(page, "記事が見つかりません");
-    await expect(page.locator("#journal")).toContainText(
-      "この記事は公開を終えたか、URLが変わった可能性があります。記事一覧から探してみてください。",
-    );
-    const stamp = page.locator("p.postmark");
-    await expect(stamp).toContainText(STAMP);
-    await expect(stamp).toContainText("404");
+    await expectErrorPage(page, "記事が見つかりません", ARTICLE_LEAD);
+    await expectStamp(page, true);
   });
 
   test("4: Accept */* keeps the qwik-json 404 that the editor tests rely on", async ({
@@ -114,27 +122,66 @@ test.describe("missing articles", () => {
     }
     const navigated = await page.goto(`${missingArticle}.md`);
     expect(navigated?.status()).toBe(404);
-    await expectErrorPage(page, "記事が見つかりません");
-    await expect(page.locator("p.postmark")).toContainText(STAMP);
+    await expectErrorPage(page, "記事が見つかりません", ARTICLE_LEAD);
+    await expectStamp(page, true);
   });
 
-  test("7: the SPA loader data request returns a JSON envelope, not HTML", async ({ request }) => {
-    // Client navigation fetches /<route>/q-loader-<id>.<manifest>.json. The id is not
-    // needed for this check: the router answers loader paths itself, before any page.
-    for (const accept of ["*/*", BROWSER_ACCEPT]) {
-      const response = await request.get(`${missingArticle}/q-loader-nope.dev.json`, {
-        headers: { Accept: accept },
-      });
-      expect(response.status()).toBe(404);
-      expect(response.headers()["content-type"]).toContain("application/json");
-      const body = await response.text();
-      expect(body).not.toContain("<html");
-      expect(() => JSON.parse(body)).not.toThrow();
-    }
+  test("7: client navigation to a missing article ends on the error page", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+    // The router fetches the route's loader data for a client navigation. Capture that
+    // request (its file name differs between dev and a production build) instead of
+    // guessing it.
+    const loaderUrls: string[] = [];
+    const documents: { url: string; status: number }[] = [];
+    page.on("response", (response) => {
+      const url = new URL(response.url());
+      if (/^\/blog\/[^/]+\/q-loader-[^/]+\.json$/.test(url.pathname))
+        loaderUrls.push(response.url());
+      if (response.request().resourceType() === "document")
+        documents.push({ url: url.pathname, status: response.status() });
+    });
+    // Make a header Link point at the missing article: the router treats the click as a
+    // client navigation, and loads the article route's data.
+    await page
+      .locator(".site-link")
+      .first()
+      .evaluate((link, path) => link.setAttribute("href", path), missingArticle);
+    await page.locator(`.site-link[href="${missingArticle}"]`).first().click();
+    // Without the fallback the URL changes but the home page stays, with an uncaught error.
+    await expect(page.locator("#journal h1")).toHaveText("記事が見つかりません");
+    expect(new URL(page.url()).pathname).toBe(missingArticle);
+    await expectErrorPage(page, "記事が見つかりません", ARTICLE_LEAD);
+    await expectStamp(page, true);
+    expect(documents).toContainEqual({ url: missingArticle, status: 404 });
+
+    // The data endpoint itself: a browser-style Accept would get the page (see 3); the
+    // router's own request carries no HTML Accept and gets the error inside a JSON envelope.
+    expect(loaderUrls.length).toBeGreaterThan(0);
+    const envelope = await request.get(loaderUrls[0], {
+      headers: { Accept: "*/*" },
+    });
+    const body = await envelope.text();
+    expect(envelope.headers()["content-type"]).toContain("application/json");
+    expect(body).not.toContain("<html");
+    expect(body).toContain("記事が見つかりません。");
+  });
+
+  test("7b: client navigation to a missing page and Back keep working", async ({ page }) => {
+    await page.goto(missingPage, { waitUntil: "networkidle" });
+    await page.evaluate(() => Reflect.set(window, "__spaMarker", true));
+    await page.locator("[data-site-header]").getByRole("link", { name: "amas.dev" }).click();
+    await expect(page.locator("#journal h1")).toHaveText("最近の記事");
+    await page.goBack();
+    await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
+    await expectStamp(page, true);
+    expect(await page.evaluate(() => Reflect.get(window, "__spaMarker"))).toBe(true);
   });
 });
 
-test("6: endpoints keep their status and body type and never get the page", async ({ request }) => {
+test("6: endpoints keep their status and never get the page", async ({ request }) => {
   const cases: { method: "GET" | "POST"; path: string; status: number; headers?: object }[] = [
     { method: "GET", path: "/images/variants/bad-id", status: 404 },
     { method: "GET", path: "/media/variants/bad-id", status: 404 },
@@ -147,17 +194,22 @@ test("6: endpoints keep their status and body type and never get the page", asyn
       headers: { Origin: "https://wrong-origin.example" },
     },
   ];
-  for (const { method, path, status, headers } of cases) {
-    const response = await request.fetch(path, {
-      method,
-      data: method === "POST" ? "{}" : undefined,
-      headers: { Accept: "*/*", ...headers },
-    });
-    expect(response.status(), path).toBe(status);
-    expect(response.headers()["content-type"], path).toContain("application/qwik-json");
-    const body = await response.text();
-    expect(body, path).not.toContain("postmark");
-    expect(body, path).not.toContain("articles-title");
+  for (const accept of ["*/*", BROWSER_ACCEPT]) {
+    for (const { method, path, status, headers } of cases) {
+      const response = await request.fetch(path, {
+        method,
+        data: method === "POST" ? "{}" : undefined,
+        headers: { Accept: accept, ...headers },
+      });
+      const label = `${method} ${path} (${accept})`;
+      expect(response.status(), label).toBe(status);
+      if (accept === "*/*")
+        expect(response.headers()["content-type"], label).toContain("application/qwik-json");
+      const body = await response.text();
+      expect(body, label).not.toContain("error-title");
+      expect(body, label).not.toContain("postmark");
+      expect(body, label).not.toContain("journal");
+    }
   }
 });
 
@@ -167,19 +219,24 @@ test("8: /manage/images without access shows the 403 page with the Access messag
 }) => {
   // `pnpm dev` grants manager only with the blog_dev_manager cookie, so a fresh
   // context is anonymous and /manage/images throws 403 just as it does without an
-  // Access session. No skip is needed under dev; this was verified on the base.
+  // Access session.
   const raw = await request.get("/manage/images", { headers: html });
   expect(raw.status()).toBe(403);
   const navigated = await page.goto("/manage/images");
   expect(navigated?.status()).toBe(403);
-  await expectErrorPage(page, "このページは表示できません");
-  await expect(page.locator("#journal")).toContainText("閲覧する権限がありません。");
-  await expect(page.locator("#journal")).toContainText("Cloudflare Accessへのログインが必要です");
-  await expect(page.locator(".more")).toContainText("HTTP 403");
-  await expect(page.locator("p.postmark")).toHaveCount(0);
-  await expect(page.locator(".more").getByRole("link", { name: "もう一度読み込む" })).toHaveCount(
-    0,
+  await expectErrorPage(
+    page,
+    "このページは表示できません",
+    "このページを表示する権限がありません。",
   );
+  await expect(page.locator("#journal")).toContainText("Cloudflare Accessへのログインが必要です");
+  await expect(page.locator("#journal .status")).toHaveText("HTTP 403");
+  await expectStamp(page, false);
+  // The way in: login goes through Access and returns to the home page.
+  await expect(
+    page.locator("#journal .actions").getByRole("link", { name: "ログイン" }),
+  ).toHaveAttribute("href", "/auth/login");
+  await expect(page.locator("#journal .actions a")).toHaveText(["記事一覧へ", "ログイン"]);
 });
 
 test("11: client navigation to an unmatched URL renders the page with the right title", async ({
@@ -202,66 +259,98 @@ test("11: client navigation to an unmatched URL renders the page with the right 
     }, missingPage);
   await page.locator(`.site-link[href="${missingPage}"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`${missingPage}$`));
-  await expectErrorPage(page, "ページが見つかりません");
+  await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
   expect(await page.evaluate(() => Reflect.get(window, "__spaMarker"))).toBe(true);
   expect(documents).toEqual([]);
-  await expect(page.locator("p.postmark")).toContainText(STAMP);
+  await expectStamp(page, true);
+});
+
+test("keyboard: skip link, then the way on, with a visible focus ring", async ({ page }) => {
+  await page.goto(missingPage, { waitUntil: "networkidle" });
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "本文へ移動" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe("journal");
+  await page.keyboard.press("Tab");
+  const back = page.locator("#journal .actions").getByRole("link", { name: "記事一覧へ" });
+  await expect(back).toBeFocused();
+  const ring = await back.evaluate((link) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--red)";
+    link.parentElement!.appendChild(probe);
+    const red = getComputedStyle(probe).color;
+    probe.remove();
+    const style = getComputedStyle(link);
+    return {
+      red,
+      style: style.outlineStyle,
+      width: style.outlineWidth,
+      color: style.outlineColor,
+      offset: style.outlineOffset,
+    };
+  });
+  expect(ring).toMatchObject({ style: "solid", width: "2px", offset: "4px" });
+  expect(ring.color).toBe(ring.red);
 });
 
 for (const [width, height, inset] of [
   [390, 844, 20],
   [1280, 800, 68],
 ] as const) {
-  test(`12: layout at ${width}px`, async ({ page }) => {
+  test(`12: layout at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await page.goto(missingPage, { waitUntil: "networkidle" });
-    await expectErrorPage(page, "ページが見つかりません");
+    await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
 
     const m = await page.evaluate(() => {
-      const [h1Box, journalBox, stampBox, footerBox] = [
-        "#articles-title",
+      const root = document.documentElement;
+      const boxes = [
         "#journal",
-        "p.postmark",
+        "#journal .lead",
+        "#journal .postmark",
+        "#journal .status",
         ".page-footer",
       ].map((selector) => document.querySelector(selector)!.getBoundingClientRect().toJSON());
-      const root = document.documentElement;
-      // Resolve --red through a probe inside the theme scope (it is not defined on :root).
+      // --red and --link are scoped to the theme, not :root: resolve them inside it.
       const probe = document.createElement("span");
-      probe.style.color = "var(--red)";
-      document.querySelector("p.postmark")!.parentElement!.appendChild(probe);
-      const red = getComputedStyle(probe).color;
+      document.querySelector("#journal .actions")!.appendChild(probe);
+      const resolve = (token: string) => {
+        probe.style.color = `var(${token})`;
+        return getComputedStyle(probe).color;
+      };
+      const link = resolve("--link");
       probe.remove();
-      const stamp = document.querySelector("p.postmark")!;
-      const style = getComputedStyle(stamp);
-      const lead = document.querySelector("#journal > p, #journal p:not(.postmark)")!;
-      // The h1 carries its inset as padding, so its text starts at the content edge.
-      const h1Text =
-        h1Box.left +
-        parseFloat(getComputedStyle(document.querySelector("#articles-title")!).paddingLeft);
+      const stamp = getComputedStyle(document.querySelector("#journal .postmark")!);
+      const action = getComputedStyle(document.querySelector("#journal .actions a")!);
+      const status = getComputedStyle(document.querySelector("#journal .status")!);
+      const lead = getComputedStyle(document.querySelector("#journal .lead")!);
+      const h1 = document.querySelector("#journal h1")!;
       return {
-        h1Text,
+        // The h1 carries its inset as padding, so its text starts at the content edge.
+        h1Text: h1.getBoundingClientRect().left + parseFloat(getComputedStyle(h1).paddingLeft),
         scrollWidth: root.scrollWidth,
         clientWidth: root.clientWidth,
         scrollHeight: root.scrollHeight,
-        innerHeight: innerHeight,
-        h1: h1Box,
-        journal: journalBox,
-        lead: lead.getBoundingClientRect().toJSON(),
-        stamp: stampBox,
-        footer: footerBox,
-        links: [...document.querySelectorAll(".more a")].map(
-          (a) => a.getBoundingClientRect().height,
+        innerHeight,
+        journal: boxes[0],
+        lead: boxes[1],
+        stamp: boxes[2],
+        status: boxes[3],
+        footer: boxes[4],
+        actions: [...document.querySelectorAll("#journal .actions a")].map((a) =>
+          a.getBoundingClientRect().toJSON(),
         ),
-        red,
+        link,
+        action: { color: action.color, fontSize: action.fontSize, textAlign: action.textAlign },
+        leadStyle: { fontSize: lead.fontSize, textWrap: lead.textWrap },
+        statusSize: status.fontSize,
         stampStyle: {
-          color: style.color,
-          borderTopWidth: style.borderTopWidth,
-          borderTopColor: style.borderTopColor,
-          opacity: Number(style.opacity),
-          mixBlendMode: style.mixBlendMode,
-          transform: style.transform,
-          display: style.display,
-          animationName: style.animationName,
+          radius: stamp.borderTopLeftRadius,
+          opacity: stamp.opacity,
+          transform: stamp.transform,
+          blend: stamp.mixBlendMode,
+          animationName: stamp.animationName,
         },
       };
     });
@@ -269,38 +358,46 @@ for (const [width, height, inset] of [
     // Nothing scrolls sideways, and a short page fills exactly one viewport.
     expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
     expect(m.scrollHeight).toBeLessThanOrEqual(m.innerHeight + 1);
-    // The footer sits at the bottom of the desk.
+    // The footer sits at the bottom of the desk, below the way on.
     expect(m.footer.bottom).toBeGreaterThan(m.innerHeight - 40);
     expect(m.footer.bottom).toBeLessThanOrEqual(m.innerHeight + 1);
-    expect(m.footer.top).toBeGreaterThan(m.stamp.bottom);
+    expect(m.footer.top).toBeGreaterThan(m.actions[m.actions.length - 1].bottom);
 
-    // Lead and h1 share one inset (20px <= 600, 68px >= 601), defined once.
+    // Lead, status and links share the h1's inset (20px <= 600, 68px >= 601), defined once.
     expect(Math.abs(m.h1Text - m.journal.left - inset)).toBeLessThanOrEqual(1);
     expect(Math.abs(m.lead.left - m.h1Text)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.status.left - m.h1Text)).toBeLessThanOrEqual(1);
+    for (const action of m.actions) expect(Math.abs(action.left - m.h1Text)).toBeLessThanOrEqual(1);
     // The stamp is left-aligned with them (rotation moves its box edge by a few px).
     expect(Math.abs(m.stamp.left - m.h1Text)).toBeLessThanOrEqual(8);
     expect(m.stamp.left).toBeGreaterThanOrEqual(0);
     expect(m.stamp.right).toBeLessThanOrEqual(m.clientWidth);
+    // Order: lead, stamp, status line, then the links.
+    expect(m.stamp.top).toBeGreaterThan(m.lead.bottom - 1);
+    expect(m.status.top).toBeGreaterThan(m.stamp.bottom - 8);
+    expect(m.actions[0].top).toBeGreaterThan(m.status.bottom - 1);
 
-    // Stamp look: ink, not a UI badge.
-    expect(m.stampStyle.color).toBe(m.red);
-    expect(m.stampStyle.borderTopColor).toBe(m.red);
-    expect(m.stampStyle.borderTopWidth).toBe("2px");
-    expect(m.stampStyle.mixBlendMode).toBe("multiply");
-    expect(m.stampStyle.opacity).toBeGreaterThanOrEqual(0.8);
-    expect(m.stampStyle.opacity).toBeLessThan(1);
-    expect(m.stampStyle.display).toBe("inline-block");
+    // The way on is the site's link colour at body size, left-aligned.
+    expect(m.action.color).toBe(m.link);
+    expect(m.action.fontSize).toBe(m.leadStyle.fontSize);
+    expect(m.leadStyle.textWrap).toBe("pretty");
+
+    // Stamp: square corners, full-strength ink, about -4deg, no blend, no motion.
+    expect(m.stampStyle.radius).toBe("0px");
+    expect(m.stampStyle.opacity).toBe("1");
+    expect(m.stampStyle.blend).toBe("normal");
     expect(m.stampStyle.animationName).toBe("none");
     const [a, b] = m.stampStyle.transform
       .replace(/matrix\(|\)/g, "")
       .split(",")
       .map(Number);
     const degrees = (Math.atan2(b, a) * 180) / Math.PI;
-    expect(degrees).toBeGreaterThan(-6);
-    expect(degrees).toBeLessThan(-2);
+    expect(degrees).toBeGreaterThan(-5);
+    expect(degrees).toBeLessThan(-3);
 
     // Tap targets are at least 44px tall on a phone.
-    if (width <= 600) for (const tall of m.links) expect(tall).toBeGreaterThanOrEqual(44);
-    await page.screenshot({ path: `.cache/not-found-${width}.png` });
+    if (width <= 600)
+      for (const action of m.actions) expect(action.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: testInfo.outputPath(`not-found-${width}.png`) });
   });
 }

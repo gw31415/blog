@@ -1,9 +1,9 @@
 import { component$ } from "@qwik.dev/core";
 import type { DocumentHead } from "@qwik.dev/router";
-import { HttpErrorNotice } from "~/components/organisms/http-error-notice";
-import { errorPageCopy, firstSentence } from "~/content/http-error";
+import { HttpErrorPage } from "~/components/templates/http-error-page";
+import { errorPageCopy } from "~/content/http-error";
 
-export default component$(() => <HttpErrorNotice kind="not-found" />);
+export default component$(() => <HttpErrorPage kind="not-found" />);
 
 const copy = errorPageCopy("not-found", 404);
 
@@ -11,7 +11,7 @@ const copy = errorPageCopy("not-found", 404);
 export const head: DocumentHead = {
   title: copy.title,
   meta: [
-    { name: "description", content: firstSentence(copy.lead) },
+    { name: "description", content: copy.description },
     { name: "robots", content: "noindex" },
   ],
 };

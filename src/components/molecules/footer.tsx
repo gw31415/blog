@@ -1,5 +1,6 @@
 import { component$, Slot } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
+import { BLOG_NAME, formatJapaneseEraYear } from "~/content/article";
 
 export const BlogFooter = component$<{ left: string; right: string }>((props) => (
   <footer css={blogFooterStyles} class="page-footer type-meta" data-layout-key="footer">
@@ -57,3 +58,13 @@ const blogFooterContainerStyles = css`
     --paper-inset: 1.5em;
   }
 `;
+
+/** The closing line shared by the home page and the error pages. */
+export const SiteFooter = component$(() => (
+  <BlogFooterContainer wide>
+    <BlogFooter
+      left={BLOG_NAME}
+      right={formatJapaneseEraYear(new Date().toISOString().slice(0, 10))}
+    />
+  </BlogFooterContainer>
+));

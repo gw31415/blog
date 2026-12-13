@@ -69,7 +69,9 @@ const archiveStyles = css`
     outline: 2px solid var(--link);
     outline-offset: 4px;
   }
-  & #articles {
+  /* The column that grows to hold the page: #articles on the home page. */
+  & #articles,
+  & .archive-column {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;

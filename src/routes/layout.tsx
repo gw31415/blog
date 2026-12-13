@@ -1,6 +1,7 @@
 import { WebMcpTools } from "~/components/molecules/webmcp-tools";
 import { canManagePosts } from "~/server/access";
-import { component$, Slot } from "@qwik.dev/core";
+import { component$, Slot, useVisibleTask$ } from "@qwik.dev/core";
+import { installRouteErrorFallback } from "~/browser/route-error-fallback";
 import { routeLoader$ } from "@qwik.dev/router";
 import { DevManagerToggle } from "~/components/molecules/dev-manager-toggle";
 import { DEV_MANAGER_COOKIE } from "~/dev/manager";
@@ -14,6 +15,11 @@ export const useWebMcpManager = routeLoader$((event) => canManagePosts(event));
 export default component$(() => {
   const enabled = useDevManager();
   const manager = useWebMcpManager();
+  // Client navigation to a route whose loader throws would otherwise leave the old page.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ cleanup }) => cleanup(installRouteErrorFallback()), {
+    strategy: "document-ready",
+  });
   return (
     <>
       <Slot />

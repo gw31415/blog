@@ -14,8 +14,7 @@ import { ArchiveLayout } from "~/components/templates/archive-layout";
 import { StreamStatus } from "~/components/molecules/stream-status";
 import { PostList } from "~/components/organisms/post-list";
 import { JournalHeading } from "~/components/organisms/journal-heading";
-import { BlogFooter, BlogFooterContainer } from "~/components/molecules/footer";
-import { BLOG_NAME, formatJapaneseEraYear } from "~/content/article";
+import { SiteFooter } from "~/components/molecules/footer";
 import { canManagePosts, requireManager } from "~/server/access";
 import { createDraft, database, deletePost, isUlid } from "~/server/posts";
 import { listPostPage } from "~/server/post-list";
@@ -331,12 +330,7 @@ export default component$(() => {
               ))}
           </StreamStatus>
           <div q:slot="stream-after" class="stream-footer">
-            <BlogFooterContainer wide>
-              <BlogFooter
-                left={BLOG_NAME}
-                right={formatJapaneseEraYear(new Date().toISOString().slice(0, 10))}
-              />
-            </BlogFooterContainer>
+            <SiteFooter />
           </div>
         </PostList>
       </section>

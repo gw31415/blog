@@ -11,14 +11,14 @@ for (const width of [390, 1280]) {
     const response = await page.goto("/__background-canvas-check", { waitUntil: "networkidle" });
     expect(response?.status()).toBe(404);
     await page.evaluate(() => {
-      for (const child of document.documentElement.querySelector("body")!.children) {
+      for (const child of document.body.children) {
         if (child instanceof HTMLElement && !/^(STYLE|SCRIPT|LINK)$/.test(child.tagName)) {
           child.style.display = "none";
         }
       }
       const short = document.createElement("div");
       short.style.height = "120px";
-      document.documentElement.querySelector("body")!.appendChild(short);
+      document.body.appendChild(short);
     });
     await expect(page.locator("body")).toHaveCSS("background-size", "14px 14px, 32px 32px");
     expect((await page.request.get("/assets/materials/fiber-paper-9142573283.avif")).ok()).toBe(
