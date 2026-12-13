@@ -8,6 +8,10 @@ export function testDatabase() {
     .filter((f) => f.endsWith(".sql"))
     .toSorted())
     sql.exec(readFileSync(`migrations/${file}`, "utf8"));
+  return { sql, db: sqliteAdapter(sql) };
+}
+
+export function sqliteAdapter(sql: DatabaseSync) {
   class Statement {
     constructor(
       public query: string,
@@ -52,5 +56,5 @@ export function testDatabase() {
   };
   // Real transactional SQLite with the subset of D1 used by these tests.
   // eslint-disable-next-line typescript/no-unsafe-type-assertion
-  return { sql, db: adapter as unknown as D1Database };
+  return adapter as unknown as D1Database;
 }

@@ -1199,7 +1199,7 @@ const past = (
 ) =>
   sql
     .prepare(
-      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes,post_id,pinned) VALUES(?,?,'admin',?,?,?,?,?,?)",
+      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,previous_json,previous_bytes,post_id,pinned) VALUES(?,?,'mcp','admin',?,?,?,?,?,?)",
     )
     .run(
       values.at ?? new Date().toISOString(),
@@ -1726,6 +1726,20 @@ describe("MCP audit", () => {
         .map((row) => row.pinned);
     expect(pinnedOf(postId(1))).toEqual([1, 1]);
     expect(pinnedOf(postId(2))).toEqual([1, 0]);
+    // 何も変えない保存は版を進めるが、置き換えた内容を残さないため自分の版にはならない。続く上書きの前の状態は固定。
+    insert(sql, postId(4), "draft", "持ち主の下書き");
+    data(
+      await call(
+        tool(1, "save_draft", {
+          identifier: postId(4),
+          expectedVersion: versionOf(postId(4)),
+          title: "持ち主の下書き",
+        }),
+        writer,
+      ),
+    );
+    await save(postId(4), "壊す");
+    expect(pinnedOf(postId(4))).toEqual([0, 1]);
     // 5. Q の大きな保存し直しで合計の上限を超えさせる。
     const large = Math.ceil(AUDIT_MAX_SNAPSHOT_BYTES / 10);
     for (let index = 0; index < 12; index++)

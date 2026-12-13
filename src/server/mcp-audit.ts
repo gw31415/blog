@@ -1,5 +1,6 @@
 import { isRecord } from "../content/record";
-import { ToolError, type Input } from "../webmcp/catalog";
+import { failure, ToolError, type Input } from "../webmcp/catalog";
+import type { Scope } from "./mcp-auth";
 import { findPost, type Post } from "./posts";
 
 /** 監査の行を残す日数。行を足す前に、これより古い行を消す。 */
@@ -39,10 +40,8 @@ const irreversibleList = IRREVERSIBLE_TOOLS.map((name) => `'${name}'`).join(",")
 /** 記録する呼び出し元。origin は資格情報の出所、scope は許した段階。 */
 export interface AuditCaller {
   caller: string;
-  origin: "login" | "mcp" | "dev" | null;
-  scope: string;
-  /** サイトの管理者本人（login・dev）以外。固定の前の状態（pinned）を足せる量に上限がある。 */
-  limited: boolean;
+  origin: "login" | "mcp" | "dev";
+  scope: Scope;
 }
 /** 1行に残す前の状態。json が null のときは note に理由を書く。 */
 export interface Snapshot {
@@ -109,7 +108,7 @@ function deleteSnapshots(postId: string, editable: Post, base: Post | null): Pre
  * - save_draft: 作業下書きを重ねた内容（get_draft と同じ）を editable に残す。何も変えない保存は残さない。
  * - publish_saved_post: 公開で置き換わる記事本体を base に残す。
  * - delete_post: editable と、作業下書きがあればその下の base。
- * 記事が見つからない・版が違うときは前の状態を読まない（呼び出し元は記録も実行もせずに NOT_FOUND や CONFLICT で断る）。
+ * 記事が見つからない・版が違うときは、記録も実行もせずに NOT_FOUND や CONFLICT で断る。
  * 返す snapshots の1つが1行になる。空なら前の状態を持たない1行にする。置き換わる内容が1行に収まらなければ incomplete。
  */
 export async function previousState(
@@ -119,12 +118,13 @@ export async function previousState(
 ): Promise<PreviousState> {
   if (tool !== "save_draft" && tool !== "publish_saved_post" && tool !== "delete_post")
     return { postId: null, snapshots: [] };
-  if (typeof input.identifier !== "string") return { postId: null, snapshots: [] };
+  if (typeof input.identifier !== "string")
+    throw new ToolError("INVALID_INPUT", "identifierが必要です");
   const editable = await findPost(db, input.identifier, true);
-  if (!editable) return { postId: null, snapshots: [omitted("not found")] };
+  if (!editable) throw new ToolError("NOT_FOUND", "記事が見つかりません");
   const postId = editable.id;
   if (editable.updated_at !== input.expectedVersion)
-    return { postId, snapshots: [omitted("version mismatch")] };
+    throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
   if (tool === "save_draft") {
     if (unchanged(editable, input)) return { postId, snapshots: [omitted("unchanged")] };
     return {
@@ -133,6 +133,8 @@ export async function previousState(
     };
   }
   const base = editable.has_draft ? await findPost(db, postId, false) : null;
+  // 作業下書きがあるときは、別に読んだ記事本体が必須。下書きで代用しない。
+  if (editable.has_draft && !base) throw new ToolError("NOT_FOUND", "記事が見つかりません");
   if (tool === "publish_saved_post") {
     // 作業下書きが無ければ、作業下書きを重ねた内容が記事本体そのもの。
     return single(postId, encode({ base: saved(base ?? editable) }));
@@ -191,13 +193,26 @@ export async function beginAudit(
 ): Promise<number[]> {
   const snapshots = previous.snapshots.length ? previous.snapshots : [omitted(null)];
   await prune(db, tool, snapshots, now);
-  // 前の状態が、この呼び出し元が記録つきの書き込み（ok）で自分で作った版でなければ固定（pinned）にする。
+  // 同じ出所・呼び出し元・段階で書いた版だけを自分の版とする。固定分の上限は段階をまたいで数える。
+  // 管理者本人の前の状態は常に固定する（draft-write の保存し直しで押し出させない）。
   // 管理者本人以外は、固定の前の状態の合計が上限を超えるなら足さない。判定と挿入は1つの文で行う。
   const inserted = await db.batch<{ id: number }>(
     snapshots.map((snapshot) =>
       db
         .prepare(
-          `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes,pinned,previous_json) SELECT ?1,?2,?3,?4,?5,?6,'started',?7,?8,p,?9 FROM (SELECT CASE WHEN ?9 IS NULL OR ?10 IS NULL THEN 0 ELSE NOT EXISTS(SELECT 1 FROM mcp_audit WHERE post_id=?6 AND caller=?2 AND outcome='ok' AND version=?10) END AS p) WHERE p=0 OR ?11=0 OR (SELECT COALESCE(SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}),0) FROM mcp_audit WHERE caller=?2 AND pinned=1 AND previous_json IS NOT NULL)+?8+${AUDIT_ROW_COST_BYTES}<=${AUDIT_CALLER_PINNED_BYTES} RETURNING id`,
+          `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes,pinned,previous_json)
+           SELECT ?1,?2,?3,?4,?5,?6,'started',?7,?8,p,?9 FROM (
+             SELECT CASE WHEN ?9 IS NULL OR ?10 IS NULL THEN 0
+               WHEN ?3 IN ('login','dev') THEN 1
+               ELSE NOT EXISTS(
+                 SELECT 1 FROM mcp_audit WHERE post_id=?6 AND caller=?2 AND origin=?3 AND scope=?4
+                   AND outcome='ok' AND version=?10 AND tool IN ('save_draft','publish_saved_post')
+                   AND note IS NOT 'unchanged'
+               ) END AS p
+           ) WHERE p=0 OR ?3 IN ('login','dev') OR (
+             SELECT COALESCE(SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}),0)
+             FROM mcp_audit WHERE caller=?2 AND origin=?3 AND pinned=1 AND previous_json IS NOT NULL
+           )+?8+${AUDIT_ROW_COST_BYTES}<=${AUDIT_CALLER_PINNED_BYTES} RETURNING id`,
         )
         .bind(
           now.toISOString(),
@@ -209,13 +224,12 @@ export async function beginAudit(
           snapshot.note,
           snapshot.bytes,
           snapshot.json,
-          IRREVERSIBLE_TOOLS.includes(tool) ? null : (previous.version ?? null),
-          who.limited ? 1 : 0,
+          tool === "save_draft" ? (previous.version ?? null) : null,
         ),
     ),
   );
   const ids = inserted.flatMap((result) => result.results.map((row) => row.id));
-  if (!ids.length && snapshots.length === 1 && who.limited)
+  if (!ids.length && who.origin === "mcp" && tool === "save_draft" && previous.version)
     throw new ToolError(
       "AUDIT_UNAVAILABLE",
       "この呼び出し元が残せる操作の記録の上限に達したため実行しませんでした。ブラウザーの編集画面から操作してください",
@@ -227,10 +241,19 @@ export interface AuditResult {
   outcome: "ok" | "failed";
   postId?: string | null;
   note?: string | null;
-  /** 書き込みが作った記事の版。この呼び出し元が次に同じ版を上書きしたとき、その前の状態を固定にしない。 */
+  /** 置き換え前の内容を記録した書き込みが作った記事の版。 */
   version?: string | null;
   /** 何も変えずに失敗したと分かっているときは、前の状態を消して上限の枠を空ける。 */
   dropSnapshot?: boolean;
+}
+/** 変更前に断ったと分かる失敗だけ、前の状態を破棄する。 */
+export function failedAudit(error: unknown): AuditResult {
+  const { code } = failure(error).error;
+  return {
+    outcome: "failed",
+    note: code,
+    dropSnapshot: ["NOT_FOUND", "CONFLICT", "INVALID_INPUT", "REJECTED"].includes(code),
+  };
 }
 /** beginAudit の行に結果を書く。 */
 export async function finishAudit(db: D1Database, ids: number[], result: AuditResult) {

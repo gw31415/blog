@@ -12,6 +12,7 @@ import {
 } from "./mcp-auth";
 import {
   beginAudit,
+  failedAudit,
   finishAudit,
   IRREVERSIBLE_TOOLS,
   previousState,
@@ -87,11 +88,11 @@ async function listTools(event: RequestEventCommon, id: RpcId): Promise<McpRespo
 }
 /** 記録する呼び出し元。書き込みと拒否の記録は、資格情報を検証できた呼び出し元にだけ足す。 */
 function auditCaller(access: McpAccess): AuditCaller {
+  if (!access.clientId || !access.origin) throw new Error("MCP audit caller is missing");
   return {
-    caller: access.clientId ?? "anonymous",
+    caller: access.clientId,
     origin: access.origin,
     scope: scopeName(access.level),
-    limited: !access.owner && access.origin !== "dev",
   };
 }
 const unrecorded = (message: string) => new ToolError("AUDIT_UNAVAILABLE", message);
@@ -118,24 +119,19 @@ async function auditedCall(
   access: McpAccess,
 ): Promise<unknown> {
   const input = validateInput(name, args);
+  const caller = auditCaller(access);
   const db = database(event);
   const previous = await previousState(db, name, input);
-  // 記事が無い・版が違う呼び出しは、記録も実行もせずに断る（ツールも同じ理由で何も変えずに失敗する）。
-  // 実行の前に別の保存が版を合わせても、前の状態を残さずに実行されることはない。
-  const skipped = previous.snapshots.length === 1 ? previous.snapshots[0].note : null;
-  if (skipped === "not found") throw new ToolError("NOT_FOUND", "記事が見つかりません");
-  if (skipped === "version mismatch")
-    throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
   if (previous.incomplete)
     throw unrecorded(
       "置き換わる内容が大きすぎて記録できないため実行しませんでした。ブラウザーの編集画面から操作してください",
     );
   // 前の状態を残す行があれば、その行を足せないときは実行しない。
-  const required =
-    IRREVERSIBLE_TOOLS.includes(name) || previous.snapshots.some((item) => item.json !== null);
+  const hasSnapshot = previous.snapshots.some((item) => item.json !== null);
+  const required = IRREVERSIBLE_TOOLS.includes(name) || hasSnapshot;
   let rows: number[] | null = null;
   try {
-    rows = await beginAudit(db, auditCaller(access), name, previous);
+    rows = await beginAudit(db, caller, name, previous);
   } catch (error) {
     // 呼び出し元の記録の上限は、そのまま理由を返す。
     if (error instanceof ToolError) throw error;
@@ -153,20 +149,19 @@ async function auditedCall(
   };
   let result: unknown;
   try {
-    result = await executeServerTool(event, name, input, access);
+    // 別名で指定された場合も、前の状態を読んだ記事の ID で実行する。
+    const target = previous.postId ? { ...input, identifier: previous.postId } : input;
+    result = await executeServerTool(event, name, target, access);
   } catch (error) {
-    // ToolError（版の競合・検証・見つからないなど）は何も変えずに失敗している。それ以外は途中まで進んだ可能性があるため前の状態を残す。
-    await finish({
-      outcome: "failed",
-      note: failure(error).error.code,
-      dropSnapshot: error instanceof ToolError,
-    });
+    await finish(failedAudit(error));
     throw error;
   }
   await finish({
     outcome: "ok",
     postId: resultPostId(result),
-    version: isRecord(result) && typeof result.version === "string" ? result.version : null,
+    // 置き換えた内容を記録した書き込みの版だけを残す（何も変えない保存などで、他人の内容を自分の版に見せかけない）。
+    version:
+      hasSnapshot && isRecord(result) && typeof result.version === "string" ? result.version : null,
     note: isRecord(result) && typeof result.warning === "string" ? "warning" : null,
   });
   // wrangler tail でも追えるように1行のログも出す（Workers Logs は切っているため、記録の正本は mcp_audit）。

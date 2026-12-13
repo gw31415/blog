@@ -197,14 +197,14 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
   } catch (error) {
     // 条件付き更新の失敗は再取得を促す競合として返す。保存・公開の検証で断られたものは理由ごと伝える。
     if (error instanceof ToolError) throw error;
-    if (error instanceof Error && error.message.startsWith("CONFLICT"))
+    if (error instanceof Error && error.message.startsWith("CONFLICT:"))
       throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
     if (error instanceof ValidationError) throw new ToolError("REJECTED", error.message);
     // D1・R2 の失敗や実装の不具合は内部の文言を含みうるため、ToolError にしない（MCP は管理者以外に一般的な文言を返す）。
     throw error;
   }
   // 保存は公開中のURLを変えない。公開は別名の変更を反映した公開後のURLを返す。書き込みの後の読み取りは
-  // 失敗しても書き込みを失敗に見せない（ToolError は何も変えていない失敗として記録の前の状態を消すため、ここでは投げない）。
+  // 失敗しても書き込みを失敗に見せない。変更前の検証エラーとは区別する。
   const current = intent === "publish" ? await findPost(db, post.id).catch(() => null) : null;
   return { ...result, id: post.id, url: canonicalPath(current ?? post) };
 }
