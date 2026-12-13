@@ -113,6 +113,7 @@ const httpErrorStyles = css`
   }
   &[data-return-letter] .lead {
     max-inline-size: 32em;
+    text-align: start;
   }
   &[data-return-letter] .actions {
     margin-top: 4px;
@@ -133,6 +134,7 @@ const httpErrorStyles = css`
   & .return-note .postmark {
     --stamp-gap: var(--paper);
     --stamp-size: var(--small-size);
+    --stamp-rule: 1px;
     box-sizing: border-box;
     max-inline-size: 100%;
   }
