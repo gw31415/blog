@@ -47,7 +47,7 @@ const editButtonStyles = css`
   line-height: inherit;
   cursor: pointer;
   touch-action: manipulation;
-  /* Grow the hit area to the pointer's needs without moving the label. */
+  /* 文字を動かさず、ポインターに合わせて当たり判定だけを広げる。 */
   &::after {
     content: "";
     position: absolute;
@@ -87,7 +87,7 @@ const editButtonStyles = css`
   @media (pointer: coarse) {
     --edit-button-hit: 44px;
   }
-  /* Pressed (and visible on touch, where there is no hover): outranks the hover rule. */
+  /* 押下中（hoverの無いタッチでも見える）。hoverの指定より優先する。 */
   &:not(:disabled):active {
     color: var(--link-hover);
     background: var(--highlight);

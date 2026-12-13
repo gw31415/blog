@@ -29,7 +29,7 @@ export function readArticleMetadata(
   return { ...fields, tags: [...new Set(tags)] };
 }
 
-/** Write browser-owned header fields; Qwik does not re-render them after mount. */
+/** ブラウザー所有のヘッダー欄に書き込む。Qwikはマウント後にこれらを再描画しない。 */
 export function writeArticleMetadata(
   data: { title: string; subtitle: string; description: string; tags: string[] },
   root: Pick<ParentNode, "querySelector"> | null = document,

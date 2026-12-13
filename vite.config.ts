@@ -66,9 +66,8 @@ export default defineConfig(async ({ command, mode }) => {
             if (!path.startsWith("/virtual:qstyle/") || !path.endsWith(".css")) return next();
             server.pluginContainer
               .load(`\0${path.slice(1)}`)
-              .then((loaded: unknown) => {
-                const css =
-                  typeof loaded === "string" ? loaded : (loaded as { code?: unknown } | null)?.code;
+              .then((loaded) => {
+                const css = typeof loaded === "string" ? loaded : loaded?.code;
                 if (typeof css !== "string") return next();
                 res.statusCode = 200;
                 res.setHeader("Content-Type", "text/css; charset=utf-8");

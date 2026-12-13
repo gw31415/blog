@@ -4,19 +4,18 @@ import { css } from "@qstyle/qwik";
 export type EditorIconName = "undo" | "redo" | "table" | "image" | "link";
 
 /*
- * One drawing grid for every editor glyph.
+ * 編集用のグリフはすべて同じ方眼で描く。
  *
- * - 24-unit viewBox shown at 18px: 1 unit = 0.75px, so the 2-unit stroke is 1.5px.
- * - Live area: outer ink spans 2⅔–21⅓ (14px at 1x), centred on 12. Frames sit on
- *   3⅔ and 20⅓, so at 1x their outer edges fall on whole pixels (2px and 16px).
- * - Straight strokes are placed so that both edges land on device pixels at 2x
- *   (centrelines on 1 + ⅔n units: 3⅔, 9, 9⅔, 15, 19⅔, 20⅓…); fills sit on ⅔n.
- *   A 1.5px stroke cannot be exact at 1x or 3x.
- * - Square caps and mitred joins, like the site's square ink-on-paper boxes. Curves
- *   remain only where they carry the meaning (the undo hook and the chain).
- * - Strokes that end on a frame use butt caps so nothing pokes through it.
- * - Undo and redo are open shapes; their ink box (about 19 by 17.5 units) is
- *   centred optically on the frames' centre, not aligned to the frames' edges.
+ * - 24単位のviewBoxを18pxで表示する。1単位 = 0.75pxで、2単位の線は1.5pxになる。
+ * - 描画域: 墨の外形は2⅔–21⅓（1xで14px）で、12を中心とする。枠線は3⅔と20⅓に置き、
+ *   1xで外側の縁が整数ピクセル（2pxと16px）に乗る。
+ * - 直線は2xで両縁がデバイスピクセルに乗る位置に置く（中心線は1 + ⅔n単位:
+ *   3⅔, 9, 9⅔, 15, 19⅔, 20⅓…）。塗りは⅔nに置く。1.5pxの線は1xと3xでは揃わない。
+ * - サイトの角張った墨と紙の箱に合わせ、線端は角、接合はマイター。曲線は意味を担う
+ *   箇所（undoの鉤とリンクの鎖）だけに残す。
+ * - 枠で終わる線は、枠から突き出ないようにbuttの線端にする。
+ * - undoとredoは開いた形なので、墨の外接箱（約19×17.5単位）を枠の縁ではなく
+ *   枠の中心に視覚的に揃える。
  */
 const ICONS: Record<EditorIconName, () => JSXOutput> = {
   undo: () => (
@@ -31,15 +30,15 @@ const ICONS: Record<EditorIconName, () => JSXOutput> = {
       <path d="M20 9.67H8.5a5 5 0 0 0 0 10H14" />
     </>
   ),
-  // A header row over two rows of two cells. The column sits at 12⅓ rather than 12
-  // so its stroke, like the others, covers whole device pixels at 2x.
+  // 見出し行の下に2行2列のセル。列の線は12ではなく12⅓に置き、他の線と同じく
+  // 2xで整数のデバイスピクセルを覆う。
   table: () => (
     <>
       <path d="M3.67 3.67h16.66v16.66H3.67zM3.67 9h16.66M3.67 15h16.66" />
       <path class="editor-icon-inner" d="M12.33 9v11.33" />
     </>
   ),
-  // Two 45° hills from frame to frame, and a 2.5px square sun.
+  // 枠から枠へ45°の山を二つと、2.5px角の太陽。
   image: () => (
     <>
       <path d="M3.67 3.67h16.66v16.66H3.67z" />
@@ -47,7 +46,7 @@ const ICONS: Record<EditorIconName, () => JSXOutput> = {
       <path class="editor-icon-fill" d="M14 6.67h3.33V10H14z" />
     </>
   ),
-  // Two open links and a bar, turned 45°: ink reaches the same 2⅔–21⅓ box.
+  // 開いた輪二つと棒を45°回す。墨は同じ2⅔–21⅓の箱に収まる。
   link: () => (
     <path
       d="M10.5 7.5h-4a4.5 4.5 0 0 0 0 9h4M13.5 7.5h4a4.5 4.5 0 0 1 0 9h-4M8.5 12h7"
@@ -56,7 +55,7 @@ const ICONS: Record<EditorIconName, () => JSXOutput> = {
   ),
 };
 
-/** Decorative glyph for an editor control; the control carries the accessible name. */
+/** 編集操作の装飾用グリフ。アクセシブルな名前は操作要素の側が持つ。 */
 export const EditorIcon = component$((props: { name: EditorIconName }) => (
   <svg
     css={editorIconStyles}

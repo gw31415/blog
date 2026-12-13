@@ -2,19 +2,19 @@ import { Slot, component$ } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
 
 /*
- * Editing chrome that the lazy editor runtime builds as plain DOM: the slash and
- * Mod+/ command list (command-palette.ts), its insert popovers and form dialogs,
- * the table row/column handles (table-controls.ts), invisible-character markers,
- * upload status, and the shell's error notice.
+ * 遅延ロードする編集ランタイムが素のDOMで作る編集部品: スラッシュと Mod+/ の
+ * コマンド候補（command-palette.ts）、その挿入ポップオーバーとフォームダイアログ、
+ * 表の行・列ハンドル（table-controls.ts）、不可視文字の記号、アップロード状態、
+ * シェルのエラー通知。
  *
- * qstyle cannot attach a scope to DOM created outside Qwik, so this boundary wraps
- * the article's dialog host and scopes those elements from above. None of these
- * rules takes part in the article's layout: everything here is fixed or absolute.
+ * qstyleはQwikの外で作られたDOMにスコープを付けられないため、この境界が記事の
+ * ダイアログの置き場を包み、上からスコープする。ここの指定はどれも記事のレイアウトに
+ * 参加しない（すべて fixed か absolute）。
  *
- * Sizing, shared by every control here:
- * - --chrome-control: 32px for a mouse or pen, 44px for touch (hit targets).
- * - --chrome-field-size: the small size for a mouse; the body size for touch, so
- *   iOS does not zoom the page when a field takes focus.
+ * ここの操作要素に共通の寸法:
+ * - --chrome-control: マウス・ペンでは32px、タッチでは44px（当たり判定）。
+ * - --chrome-field-size: マウスでは補助文字サイズ、タッチでは本文サイズ。iOSが
+ *   入力欄のfocusで画面を拡大しないようにする。
  */
 const editorChromeStyles = css`
   display: contents;
@@ -28,7 +28,7 @@ const editorChromeStyles = css`
     --chrome-focus: 2px solid var(--red);
   }
 
-  /* One block per media query: qstyle keeps only the last block of a repeated query. */
+  /* メディアクエリごとにブロックは1つ。qstyleは繰り返したクエリの最後のブロックしか残さない。 */
   @media (pointer: fine), (pointer: none) {
     & .editor-error,
     & .document-command-dialog,
@@ -42,13 +42,11 @@ const editorChromeStyles = css`
     }
   }
 
-  /* Touch handles. Along the axis: 44px, capped by the row's height or the column's
-     width (--table-handle-span, measured by table-controls.ts) so neighbouring
-     handles never overlap. Across it they grow away from the table: a row handle
-     to 44px into the margin, a column handle to 33px, which fills the one-line
-     margin above the table (its caption is inside the table's box) and no more.
-     Either reaches only 5px past the rule, inside the cell padding, so neither
-     covers the cell text. Insets count from the 12px box inside the 1px border. */
+  /* タッチのハンドル。軸方向は44pxで、行の高さ・列の幅（table-controls.ts が測る
+     --table-handle-span）で制限し、隣のハンドルと重ねない。軸と直交する方向は表の
+     外へ広げる。行のハンドルは余白へ44pxまで、列のハンドルは33pxまでで、表の上の
+     1行分の余白（題名は表の箱の中）をちょうど埋める。どちらも罫線から5pxだけ
+     セルのpaddingに入り、セルの文字を覆わない。insetは1pxの枠の内側の12pxの箱から数える。 */
   @media (pointer: coarse) {
     & .editor-error,
     & .document-command-dialog,
@@ -88,7 +86,7 @@ const editorChromeStyles = css`
   }
 
   /* ─────────────────────────────
-       Error notice
+       エラー通知
        ───────────────────────────── */
 
   & .editor-error {
@@ -109,7 +107,7 @@ const editorChromeStyles = css`
   }
 
   /* ─────────────────────────────
-       Form dialogs and insert popovers
+       フォームダイアログと挿入ポップオーバー
        ───────────────────────────── */
 
   & .document-command-dialog {
@@ -244,7 +242,7 @@ const editorChromeStyles = css`
     background: var(--ink);
   }
 
-  /* Pressed: the same tint as the toolbar's. */
+  /* 押下中はツールバーと同じ色を付ける。 */
   & .document-command-actions button:not([type="submit"]):not(:disabled):active,
   & .table-controls-menu button:not(:disabled):active {
     background: var(--highlight);
@@ -255,7 +253,7 @@ const editorChromeStyles = css`
     opacity: 0.5;
   }
 
-  /* Small, non-modal and attached to their toolbar button (spec §7.1). */
+  /* 小さく非モーダルで、ツールバーのボタンに接する（仕様 §7.1）。 */
   & .document-command-dialog.document-insert-popover {
     position: fixed;
     z-index: 100;
@@ -283,7 +281,7 @@ const editorChromeStyles = css`
     min-width: 0;
   }
 
-  /* "×" between the two counts sits on the fields' centre line. */
+  /* 二つの数の間の「×」を入力欄の中心線に置く。 */
   & .document-table-popover .document-command-fields > span {
     display: grid;
     place-items: center;
@@ -292,7 +290,7 @@ const editorChromeStyles = css`
   }
 
   /* ─────────────────────────────
-       Command list near the caret
+       キャレット付近のコマンド候補
        ───────────────────────────── */
 
   & .document-command-suggestions {
@@ -377,15 +375,15 @@ const editorChromeStyles = css`
     font: 0.85em / 1.5 var(--mono);
   }
 
-  /* The keyboard selection is filled; hover only tints (see the hover block above). */
+  /* キーボードで選んだ候補は塗り、hoverは色を付けるだけ（上のhoverのブロックを参照）。 */
   & .document-command-suggestions [role="option"][aria-selected="true"] {
     color: var(--paper);
     background: var(--ink);
   }
 
   /* ─────────────────────────────
-       Table row and column handles
-       Absolute overlays: they never take part in the table's layout.
+       表の行・列ハンドル
+       absoluteの重ね表示で、表のレイアウトに参加しない。
        ───────────────────────────── */
 
   & .table-controls {
@@ -402,8 +400,8 @@ const editorChromeStyles = css`
     display: none;
   }
 
-  /* A 14px square that touches the table's rule (see handlePosition), with a grip
-     of three 2px ink squares instead of a font-dependent ⋮ or ⋯ glyph. */
+  /* 表の罫線に接する14pxの正方形（handlePosition を参照）。つまみはフォントに依存する
+     ⋮・⋯ のグリフではなく、2pxの墨の正方形3つで描く。 */
   & .table-handle {
     --grip: linear-gradient(currentColor, currentColor);
     position: absolute;
@@ -442,7 +440,7 @@ const editorChromeStyles = css`
       calc(50% + 4px) 50%;
   }
 
-  /* Invisible hit area, sized per pointer above; it never covers the cell text. */
+  /* 見えない当たり判定。寸法は上のポインター別の指定に従い、セルの文字を覆わない。 */
   & .table-handle::after {
     content: "";
     position: absolute;
@@ -568,7 +566,7 @@ const editorChromeStyles = css`
   }
 
   /* ─────────────────────────────
-       Invisible characters and upload status
+       不可視文字とアップロード状態
        ───────────────────────────── */
 
   & .editor-invisible-characters {
@@ -606,7 +604,7 @@ const editorChromeStyles = css`
   }
 `;
 
-/** Scopes the editor runtime's plain-DOM chrome; see the comment above. */
+/** 編集ランタイムが素のDOMで作る部品をスコープする。上のコメントを参照。 */
 export const EditorChromeBoundary = component$(() => (
   <div css={editorChromeStyles} data-editor-chrome-boundary>
     <Slot />

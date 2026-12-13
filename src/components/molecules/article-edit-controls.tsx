@@ -115,14 +115,14 @@ const styles = css`
     text-decoration: none;
     touch-action: manipulation;
   }
-  /* Grow the hit area, not the text button: nothing beside it moves. */
+  /* 文字ボタンではなく当たり判定を広げ、隣の要素を動かさない。 */
   & > .article-draft-action::after {
     content: "";
     position: absolute;
     inset-block: min(0px, calc((100% - var(--edit-control-hit)) / 2));
     inset-inline: min(0px, calc((100% - var(--edit-control-hit)) / 2));
   }
-  /* Pressed: tinted, like the toolbar. The type selector outranks the hover rule. */
+  /* 押下中はツールバーと同じく色を付ける。型セレクターでhoverの指定より優先する。 */
   & > button.article-draft-action:not(:disabled):active {
     color: var(--link-hover);
     background: var(--highlight);
@@ -144,7 +144,7 @@ const styles = css`
       text-underline-offset: 0.2em;
     }
   }
-  /* Wider gaps on touch keep the grown hit areas from overlapping. */
+  /* タッチでは間隔を広げ、広げた当たり判定どうしを重ねない。 */
   @media (pointer: fine), (pointer: none) {
     --edit-control-hit: 32px;
     gap: 0.7em;

@@ -356,7 +356,7 @@ const articleShellStyles = css`
     caret-color: var(--red);
   }
 
-  /* Block hover outline while editing: in the (hover: hover) block below. */
+  /* 編集中のブロックのhover枠は、下の (hover: hover) のブロックにある。 */
 
   &
     .article-content
@@ -517,8 +517,8 @@ const articleShellStyles = css`
     }
   }
 
-  /* Forced colours for emphasis dots and ruby: in the single (forced-colors: active)
-     block below, as qstyle keeps only the last block of a repeated media query. */
+  /* 強調点とルビの強制カラーは下の唯一の (forced-colors: active) ブロックにある。
+     qstyleは同じメディアクエリの繰り返しのうち最後のブロックしか残さない。 */
 
   & mark {
     color: inherit;
@@ -825,7 +825,7 @@ const articleShellStyles = css`
     opacity: 1;
   }
 
-  /* The only (forced-colors: active) block: qstyle drops all but the last one. */
+  /* 唯一の (forced-colors: active) ブロック。qstyleは最後の1つ以外を捨てる。 */
   @media (forced-colors: active) {
     & .article-content[data-annotations-ready] em {
       text-emphasis-color: CanvasText;
@@ -1210,11 +1210,10 @@ const articleShellStyles = css`
     text-align: start;
   }
 
-  /* Square-language glyphs (an "i" in a square, a "!" in a triangle) drawn as masks
-     on the same 24-unit grid as the editor icons: no font, emoji or rounded frame.
-     At the 16px body size one pixel is 1.5 units: the 1px frames match the callout's
-     rules and the 2px marks are whole pixels, so both stay crisp at 1x and 2x. The
-     box keeps the former size and offset, so the label line does not move. */
+  /* 角張った記号（四角の中の「i」、三角の中の「!」）を、編集アイコンと同じ24単位の
+     方眼にマスクで描く。フォント・絵文字・角丸の枠は使わない。本文16pxでは1pxが
+     1.5単位で、1pxの枠は補足の罫線に揃い、2pxの印は整数ピクセルになるため、1xでも
+     2xでもくっきり描ける。箱は従来の寸法と位置を保ち、ラベルの行を動かさない。 */
   & .aside-label::before {
     --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.25 2.25h19.5v19.5H2.25z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.5 6h3v3h-3zM10.5 10.5h3V18h-3z'/%3E%3C/svg%3E");
     content: "";
@@ -1226,12 +1225,12 @@ const articleShellStyles = css`
     background-color: currentColor;
     -webkit-mask: var(--aside-icon) center / contain no-repeat;
     mask: var(--aside-icon) center / contain no-repeat;
-    /* A mask paints with its background, which forced colours would replace. */
+    /* マスクは背景で塗るため、強制カラーでは置き換えられてしまう。 */
     forced-color-adjust: none;
   }
 
-  /* Forced colours: see the (forced-colors: active) block above. qstyle keeps only
-     the last block of a repeated media query, so that block holds every such rule. */
+  /* 強制カラーは上の (forced-colors: active) ブロックを参照。qstyleは同じメディア
+     クエリの最後のブロックしか残さないため、その指定はすべてそこにまとめる。 */
   @media (forced-colors: none) {
     & .aside-label::before {
       color: var(--muted);
@@ -1329,8 +1328,8 @@ const articleShellStyles = css`
     }
   }
 
-  /* Source editor preview: the dock owns the editor; this replica of the article
-     surface stays here so it wins ties against the article rules above. */
+  /* ソース編集のプレビュー。編集欄はドックが持つ。記事面のこの複製はここに置き、
+     詳細度が同じときに上の記事の指定より優先させる。 */
   & .render-source-preview {
     font-size: var(--body-size);
     line-height: var(--body-leading);
@@ -1363,8 +1362,8 @@ const articleShellStyles = css`
   }
 `;
 
-// The chrome boundary wraps the dialog host (this data-qstyle-boundary element), so
-// popovers that the editor runtime appends here are inside its scope.
+// 編集部品の境界がダイアログの置き場（この data-qstyle-boundary 要素）を包むので、
+// 編集ランタイムがここに追加するポップオーバーもそのスコープに入る。
 export const ArticleStyleBoundary = component$(() => (
   <EditorChromeBoundary>
     <div class="article-style" css={articleShellStyles} data-qstyle-boundary>

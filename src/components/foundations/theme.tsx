@@ -144,9 +144,9 @@ const blogThemeStyles = css`
   --page-background: var(--surface-sheet);
   --paper: var(--surface-sheet);
   --paper-deep: #e9dfc7;
-  /* Fields and text on ink-filled buttons. */
+  /* 入力欄と、墨で塗ったボタン上の文字。 */
   --paper-bright: #fffaf0;
-  /* Editing chrome laid over the page (the bottom dock). */
+  /* ページの上に重ねる編集用の部品（下部のドック）。 */
   --chrome-surface: rgb(242 234 213 / 98%);
   --paper-stock: url("/assets/materials/fiber-paper-9142573283.avif");
   --paper-stock-size: 32px 32px;

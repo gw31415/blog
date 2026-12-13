@@ -371,7 +371,7 @@ const ArticleEditorLifecycle = component$(
       { strategy: "document-ready" },
     );
 
-    // Metadata edits made through Qwik state (date, tags, WebMCP, restore) join the same schedule.
+    // Qwikの状態を通るメタデータの変更（日付・タグ・WebMCP・復元）も同じ予定にまとめる。
     const metadataSnapshot = useSignal<string>();
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(
@@ -529,7 +529,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           content: props.initialContent ?? EMPTY_DOCUMENT,
           postId: props.postId,
           workingState: props.article.editingState,
-          // The document stays in the editor; autosave only counts the edit and reads it when sending.
+          // 文書はエディターに置いたままにし、自動保存は変更を数えて送るときに読む。
           onUpdate: () => autosaver.value?.touch(),
           onMathEdit: () => {},
         });

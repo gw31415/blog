@@ -3,7 +3,7 @@ import { css } from "@qstyle/qwik";
 import { EditorIcon, type EditorIconName } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
 
-/** Spec §7.1: exactly these five icon buttons, in this order, and nothing else. */
+/** 仕様 §7.1: この5つのアイコンボタンをこの順に置き、他は置かない。 */
 const TOOLS: { icon: EditorIconName; label: string; command: EditorCommand }[] = [
   { icon: "undo", label: "元に戻す", command: { type: "undo" } },
   { icon: "redo", label: "やり直す", command: { type: "redo" } },
@@ -17,8 +17,8 @@ const TOOLS: { icon: EditorIconName; label: string; command: EditorCommand }[] =
 ];
 
 /**
- * WAI-ARIA toolbar keys with a roving tabindex. It runs synchronously so Home/End
- * and the arrows cannot also scroll the editing viewport behind the toolbar.
+ * roving tabindex による WAI-ARIA のツールバーのキー操作。同期で処理し、Home/End と
+ * 矢印キーがツールバーの裏の編集画面までスクロールさせないようにする。
  */
 const rovingFocus = sync$((event: KeyboardEvent, toolbar: HTMLElement) => {
   const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
@@ -40,7 +40,7 @@ const rovingFocus = sync$((event: KeyboardEvent, toolbar: HTMLElement) => {
   buttons[next].focus();
 });
 
-/** A focused tool keeps the single tab stop, however focus arrived there. */
+/** focusがどの経路で来ても、focusされたボタンが唯一のタブ停止位置になる。 */
 const keepTabStop = sync$((event: FocusEvent, toolbar: HTMLElement) => {
   const target = event.target;
   if (!(target instanceof HTMLButtonElement) || target.parentElement !== toolbar) return;
@@ -50,8 +50,8 @@ const keepTabStop = sync$((event: FocusEvent, toolbar: HTMLElement) => {
 });
 
 /**
- * The bottom editing dock. Mathematics and Mermaid source editors replace the
- * toolbar in place (`editor-dock--source`, set by the editor runtime).
+ * 下部の編集ドック。数式・Mermaidのソース編集はその場でツールバーを置き換える
+ * （編集ランタイムが `editor-dock--source` を付ける）。
  */
 export const EditorDock = component$(
   (props: {
@@ -65,7 +65,7 @@ export const EditorDock = component$(
         role="toolbar"
         aria-label="本文の書式"
         aria-orientation="horizontal"
-        // Keep the caret in the text: a toolbar click must not take focus.
+        // キャレットを本文に残す。ツールバーのクリックでfocusを奪わない。
         preventdefault:mousedown
         onMouseDown$={() => {}}
         onKeyDown$={rovingFocus}
@@ -78,7 +78,7 @@ export const EditorDock = component$(
             title={tool.label}
             aria-label={tool.label}
             tabIndex={index === 0 ? 0 : -1}
-            // Anchors for the table and link popovers (command-palette.ts).
+            // 表とリンクのポップオーバーの基準位置（command-palette.ts）。
             data-insert-table={tool.icon === "table" ? "" : undefined}
             data-insert-link={tool.icon === "link" ? "" : undefined}
             onClick$={() => props.onCommand$(tool.command)}
@@ -105,14 +105,14 @@ const editorDockStyles = css`
   font-family: var(--sans);
   text-align: start;
 
-  /* The keyboard and the home indicator sit below this spacer. */
+  /* キーボードとホームインジケーターはこの余白の下にある。 */
   &::after {
     content: "";
     display: block;
     background: var(--page-background);
   }
 
-  /* Not "& *": the source editor's preview must keep the article's box model. */
+  /* 「& *」にしない。ソース編集のプレビューは記事のボックスモデルを保つ。 */
   & button {
     box-sizing: border-box;
     margin: 0;
@@ -120,7 +120,7 @@ const editorDockStyles = css`
     border: 0;
     border-radius: 0;
     background: transparent;
-    /* Longhands only: qstyle may reorder a shorthand after its longhands. */
+    /* 個別指定だけを使う。qstyleは一括指定を個別指定の後へ並べ替えることがある。 */
     font-family: inherit;
     font-size: var(--small-size);
     font-weight: inherit;
@@ -140,7 +140,7 @@ const editorDockStyles = css`
     opacity: 0.48;
   }
 
-  /* Same width and inset as the article body; tools spread evenly across it. */
+  /* 本文と同じ幅と余白で、ボタンを等間隔に並べる。 */
   & .editor-formatting {
     box-sizing: border-box;
     display: flex;
@@ -154,7 +154,7 @@ const editorDockStyles = css`
     border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   }
 
-  /* The glyph stays 18px; only the hit area grows to the pointer's needs. */
+  /* グリフは18pxのまま、当たり判定だけをポインターに合わせて広げる。 */
   & .editor-formatting > button {
     display: grid;
     place-items: center;
@@ -169,7 +169,7 @@ const editorDockStyles = css`
     background: var(--highlight);
   }
 
-  /* One block per media query: qstyle keeps only the last block of a repeated query. */
+  /* メディアクエリごとにブロックは1つ。qstyleは繰り返したクエリの最後のブロックしか残さない。 */
   @media (hover: hover) {
     & button:hover {
       color: var(--link);
@@ -196,13 +196,13 @@ const editorDockStyles = css`
     }
   }
 
-  /* The paper's phone inset; the dock is then the full 100vw by the rule above. */
+  /* スマートフォンでの紙の余白。ドックは上の指定で100vwいっぱいになる。 */
   @media (max-width: 600px) {
     --paper-inset: 1.5em;
   }
 
   /* ─────────────────────────────
-       Source editor (math, Mermaid)
+       ソース編集（数式・Mermaid）
        ───────────────────────────── */
 
   &.editor-dock--source {
