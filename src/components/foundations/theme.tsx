@@ -67,6 +67,8 @@ const blogThemeStyles = css`
     --line-strong: rgb(224 221 207 / 45%);
     --rule: var(--surface-rule);
     --faint: var(--muted);
+    --paper-bright: var(--surface-sheet);
+    --chrome-surface: color-mix(in srgb, var(--surface-sheet) 98%, transparent);
   }
   &.blog-theme[data-dark="true"] .paper {
     background-color: var(--surface-sheet);
@@ -142,6 +144,10 @@ const blogThemeStyles = css`
   --page-background: var(--surface-sheet);
   --paper: var(--surface-sheet);
   --paper-deep: #e9dfc7;
+  /* Fields and text on ink-filled buttons. */
+  --paper-bright: #fffaf0;
+  /* Editing chrome laid over the page (the bottom dock). */
+  --chrome-surface: rgb(242 234 213 / 98%);
   --paper-stock: url("/assets/materials/fiber-paper-9142573283.avif");
   --paper-stock-size: 32px 32px;
   --desk-texture:

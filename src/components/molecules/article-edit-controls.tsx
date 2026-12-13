@@ -100,12 +100,12 @@ const styles = css`
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.7em;
   height: 100%;
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 12px;
   & > .article-draft-action {
+    position: relative;
     border: 0;
     background: transparent;
     color: var(--link);
@@ -113,6 +113,19 @@ const styles = css`
     cursor: pointer;
     padding: 0.2em;
     text-decoration: none;
+    touch-action: manipulation;
+  }
+  /* Grow the hit area, not the text button: nothing beside it moves. */
+  & > .article-draft-action::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - var(--edit-control-hit)) / 2));
+    inset-inline: min(0px, calc((100% - var(--edit-control-hit)) / 2));
+  }
+  /* Pressed: tinted, like the toolbar. The type selector outranks the hover rule. */
+  & > button.article-draft-action:not(:disabled):active {
+    color: var(--link-hover);
+    background: var(--highlight);
   }
   & > .article-draft-action:disabled {
     opacity: 0.58;
@@ -123,5 +136,21 @@ const styles = css`
   }
   & > span {
     white-space: nowrap;
+  }
+  @media (hover: hover) {
+    & > .article-draft-action:not(:disabled):hover {
+      color: var(--link-hover);
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+    }
+  }
+  /* Wider gaps on touch keep the grown hit areas from overlapping. */
+  @media (pointer: fine), (pointer: none) {
+    --edit-control-hit: 32px;
+    gap: 0.7em;
+  }
+  @media (pointer: coarse) {
+    --edit-control-hit: 44px;
+    gap: 1.1em;
   }
 `;
