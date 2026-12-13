@@ -413,6 +413,77 @@ it("saves working drafts without touching the published revision and publishes o
   expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(target)?.n).toBe(0);
 });
 
+it("reports canonical URLs for the revision each save and publication committed", async () => {
+  const { db, sql, insert } = setup();
+  const id = postId("64");
+  insert(id, "published", "公開する題名");
+  sql.prepare("UPDATE posts SET canonical_alias=? WHERE id=?").run("published-url", id);
+  const event = toolEvent(db);
+  const original = record(await executeServerTool(event, "get_draft", { identifier: id }, manager));
+  const first = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      {
+        identifier: id,
+        expectedVersion: text(original.version),
+        alias: "next-url",
+      },
+      manager,
+    ),
+  );
+  const second = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      {
+        identifier: id,
+        expectedVersion: text(first.version),
+        title: "次の題名",
+      },
+      manager,
+    ),
+  );
+  expect(first.url).toBe("/blog/published-url");
+  expect(second.url).toBe("/blog/published-url");
+
+  const batch = db.batch.bind(db);
+  const spy = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+    const result = await batch(statements);
+    const published = await findPost(db, id, false);
+    if (!published) throw new Error("expected published revision");
+    await savePostContent(db, id, {
+      formatVersion: 2,
+      contentSchemaVersion: CONTENT_SCHEMA_VERSION,
+      bodyFormat: "tiptap-json",
+      expectedVersion: published.updated_at,
+      intent: "save",
+      title: published.title,
+      body: published.body,
+      alias: "future-draft-url",
+    });
+    return result;
+  });
+  try {
+    const published = record(
+      await executeServerTool(
+        event,
+        "publish_saved_post",
+        {
+          identifier: id,
+          expectedVersion: text(second.version),
+        },
+        manager,
+      ),
+    );
+    expect(published.url).toBe("/blog/next-url");
+    expect((await findPost(db, id, false))?.updated_at).toBe(published.version);
+    expect((await findPost(db, id, true))?.canonical_alias).toBe("future-draft-url");
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("reports version and alias conflicts as CONFLICT and other validation errors as REJECTED", async () => {
   const { db, sql } = setup(),
     event = toolEvent(db);

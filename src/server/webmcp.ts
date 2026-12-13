@@ -1,7 +1,15 @@
 import { withDraftRequest } from "./webmcp-request";
 import type { RequestEventCommon } from "@qwik.dev/router";
 import { canManagePosts, requireManager } from "./access";
-import { database, findPost, canonicalPath, deletePost, savePostContent, type Post } from "./posts";
+import {
+  database,
+  findPost,
+  canonicalPath,
+  deletePost,
+  normalizeAlias,
+  savePostContent,
+  type Post,
+} from "./posts";
 import { exportArticle, type ExportTarget } from "../content/export-article";
 import { formatShortDate } from "../content/article";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT } from "../content/document";
@@ -192,8 +200,21 @@ function draftValues(post: Post, input: Input) {
 }
 async function saveEditable(db: D1Database, post: Post, input: Input, intent: "save" | "publish") {
   let result: Awaited<ReturnType<typeof savePostContent>>;
+  let canonicalAlias: string | null;
   try {
-    result = await savePostContent(db, post.id, { ...draftValues(post, input), intent });
+    const values = draftValues(post, input);
+    if (intent === "publish") {
+      // この書き込みで使う別名を返す。後から作られた下書きの別名は公開URLではない。
+      canonicalAlias = normalizeAlias(values.alias);
+    } else {
+      const base = await db
+        .prepare("SELECT canonical_alias FROM posts WHERE id=?")
+        .bind(post.id)
+        .first<{ canonical_alias: string | null }>();
+      if (!base) throw new ToolError("NOT_FOUND", "記事が見つかりません");
+      canonicalAlias = base.canonical_alias;
+    }
+    result = await savePostContent(db, post.id, { ...values, intent });
   } catch (error) {
     // 条件付き更新の失敗は再取得を促す競合として返す。保存・公開の検証で断られたものは理由ごと伝える。
     if (error instanceof ToolError) throw error;
@@ -203,10 +224,12 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
     // D1・R2 の失敗や実装の不具合は内部の文言を含みうるため、ToolError にしない（MCP は管理者以外に一般的な文言を返す）。
     throw error;
   }
-  // 保存は公開中のURLを変えない。公開は別名の変更を反映した公開後のURLを返す。書き込みの後の読み取りは
-  // 失敗しても書き込みを失敗に見せない。変更前の検証エラーとは区別する。
-  const current = intent === "publish" ? await findPost(db, post.id).catch(() => null) : null;
-  return { ...result, id: post.id, url: canonicalPath(current ?? post) };
+  // 版の条件付き更新が通った場合だけ、その版に対応する公開URLを返す。
+  return {
+    ...result,
+    id: post.id,
+    url: canonicalPath({ id: post.id, canonical_alias: canonicalAlias }),
+  };
 }
 type Context = {
   event: RequestEventCommon;

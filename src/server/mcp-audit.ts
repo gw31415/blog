@@ -214,15 +214,18 @@ async function prune(
       .prepare(
         `DELETE FROM mcp_audit WHERE operation_id IN (
            SELECT operation_id FROM (
-             SELECT operation_id,MAX(outcome='started') AS active,
-               SUM(COUNT(*)) OVER (ORDER BY MAX(outcome='started') DESC,MAX(id) DESC) AS total
-             FROM mcp_audit GROUP BY operation_id
-             HAVING MAX(previous_json IS NOT NULL)=0 AND MAX(outcome='denied')=0
-               AND MAX(tool IN (${irreversibleList}))=?
-           ) WHERE active=0 AND total>?
+             SELECT operation_id,active,kind,
+               SUM(row_count) OVER (PARTITION BY kind ORDER BY active DESC,newest DESC) AS total
+             FROM (
+               SELECT operation_id,MAX(id) AS newest,MAX(outcome='started') AS active,
+                 MAX(tool IN (${irreversibleList})) AS kind,COUNT(*) AS row_count
+               FROM mcp_audit GROUP BY operation_id
+               HAVING MAX(previous_json IS NOT NULL)=0 AND MAX(outcome='denied')=0
+             )
+           ) WHERE active=0 AND total>CASE WHEN kind=?1 THEN ?2 ELSE ?3 END
          )`,
       )
-      .bind(irreversible(tool), Math.max(AUDIT_MAX_ROWS - bare, 0))
+      .bind(irreversible(tool), Math.max(AUDIT_MAX_ROWS - bare, 0), AUDIT_MAX_ROWS)
       .run();
   } catch (error) {
     console.error("MCP audit prune failed", error);

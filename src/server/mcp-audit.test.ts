@@ -391,3 +391,28 @@ it("keeps an active bare row and removes both rows of a completed group at the c
     0,
   );
 });
+
+it("keeps the draft row budget when a delete makes a draft snapshot bare", async () => {
+  const db = auditDatabase();
+  const seed = sql.prepare(
+    "INSERT INTO mcp_audit(operation_id,at,caller,scope,tool,outcome,previous_bytes,previous_json) VALUES (?,?,'editor','admin','save_draft','ok',?,?)",
+  );
+  seed.run(
+    "old-snapshot",
+    now.toISOString(),
+    AUDIT_MAX_SNAPSHOT_BYTES - AUDIT_ROW_COST_BYTES,
+    "{}",
+  );
+  for (let i = 0; i < AUDIT_MAX_ROWS; i++) seed.run("draft-" + i, now.toISOString(), 0, null);
+  await beginAudit(db, owner, "delete_post", recovery, now);
+  expect(
+    sql
+      .prepare(
+        "SELECT COUNT(*) AS n FROM mcp_audit WHERE tool='save_draft' AND previous_json IS NULL",
+      )
+      .get()?.n,
+  ).toBe(AUDIT_MAX_ROWS);
+  expect(
+    sql.prepare("SELECT operation_id FROM mcp_audit WHERE operation_id='old-snapshot'").get(),
+  ).toBeUndefined();
+});
