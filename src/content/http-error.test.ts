@@ -16,25 +16,26 @@ describe("errorPageCopy", () => {
     const copy = errorPageCopy("thrown", 404, "記事が見つかりません。");
     expect(copy).toMatchObject({
       title: "記事が見つかりません",
-      lead: "URLが間違っているか、記事が削除されたか、非公開になった可能性があります。",
+      lead: "URLが間違っているか、記事が削除または非公開になった可能性があります。",
       stamp: true,
       statusLine: "HTTP 404",
     });
     expect(copy.detail).toBeUndefined();
   });
-  it("explains 403 with the thrown message, ended like a sentence", () => {
-    expect(errorPageCopy("thrown", 403, "Cloudflare Accessへのログインが必要です")).toMatchObject({
+  it("explains 403 for readers without printing the Access wording", () => {
+    const copy = errorPageCopy("thrown", 403, "Cloudflare Accessへのログインが必要です");
+    expect(copy).toMatchObject({
       title: "このページは表示できません",
-      lead: "閲覧に権限が必要なページです。",
+      lead: "このページは管理者だけが見られます。",
       statusLine: "HTTP 403",
-      detail: "Cloudflare Accessへのログインが必要です。",
       stamp: false,
     });
+    expect(copy.detail).toBeUndefined();
   });
-  it("hides the router default message", () => {
-    expect(errorPageCopy("thrown", 403, "Server Error").detail).toBeUndefined();
-    expect(errorPageCopy("thrown", 403, { x: 1 }).detail).toBeUndefined();
-    expect(errorPageCopy("thrown", 403, "  ").detail).toBeUndefined();
+  it("prints only allow-listed thrown messages", () => {
+    expect(errorPageCopy("thrown", 400, "入力が長すぎます").detail).toBeUndefined();
+    expect(errorPageCopy("thrown", 400, "Server Error").detail).toBeUndefined();
+    expect(errorPageCopy("thrown", 400, { x: 1 }).detail).toBeUndefined();
   });
   it("separates 400 from other 4xx", () => {
     expect(errorPageCopy("thrown", 400, "未対応のMarkdown形式です")).toMatchObject({

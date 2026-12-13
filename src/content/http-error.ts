@@ -8,11 +8,15 @@ export type HttpErrorCopy = {
   stamp: boolean;
   /** Muted "HTTP 404" line, shown for every status. */
   statusLine: string;
-  /** The thrown message, when it says more than the router default (4xx other than 404 only). */
+  /** A thrown message that is safe and useful to show readers (see SHOWN_MESSAGES). */
   detail?: string;
 };
 
-const ROUTER_DEFAULT_MESSAGE = "Server Error";
+/**
+ * Thrown messages are written for logs and API clients ("log in to Cloudflare Access"), so
+ * they are not printed as a rule. Only these are reader-facing: add one here on purpose.
+ */
+const SHOWN_MESSAGES = new Set(["未対応のMarkdown形式です"]);
 
 function page(
   title: string,
@@ -45,20 +49,14 @@ export function errorPageCopy(
   if (status === 404)
     return page(
       "記事が見つかりません",
-      "URLが間違っているか、記事が削除されたか、非公開になった可能性があります。",
+      "URLが間違っているか、記事が削除または非公開になった可能性があります。",
       404,
       { stamp: true },
     );
   const thrown = typeof message === "string" ? message.trim() : "";
-  // The thrown text is written for logs and API clients: end it like the sentences around it.
-  const detail =
-    thrown && thrown !== ROUTER_DEFAULT_MESSAGE
-      ? /[。.!?！？]$/.test(thrown)
-        ? thrown
-        : `${thrown}。`
-      : undefined;
+  const detail = SHOWN_MESSAGES.has(thrown) ? `${thrown}。` : undefined;
   if (status === 403)
-    return page("このページは表示できません", "閲覧に権限が必要なページです。", status, { detail });
+    return page("このページは表示できません", "このページは管理者だけが見られます。", status);
   if (status === 400)
     return page("リクエストを処理できません", "URLの指定に誤りがある可能性があります。", status, {
       detail,

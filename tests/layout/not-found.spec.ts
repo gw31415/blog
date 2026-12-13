@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 // Error pages (issue #8). Cases follow the numbered list in the design spec.
 // Pure HTTP checks use the `request` fixture with an explicit Accept header so the
@@ -35,7 +35,7 @@ async function expectErrorPage(page: Page, title: string, description?: string) 
 }
 
 const NOT_FOUND_LEAD = "URLが間違っているか、ページが移動・削除された可能性があります。";
-const ARTICLE_LEAD = "URLが間違っているか、記事が削除されたか、非公開になった可能性があります。";
+const ARTICLE_LEAD = "URLが間違っているか、記事が削除または非公開になった可能性があります。";
 
 /** The stamp is decoration: the heading and the status line already say it. */
 async function expectStamp(page: Page, present: boolean) {
@@ -184,7 +184,12 @@ test.describe("missing articles", () => {
   });
 });
 
-// These two exercise the production build: the router prefetches and caches there, and a
+/** `pnpm dev` serves /@vite/client; a production build or preview does not. */
+async function isDevServer(request: APIRequestContext) {
+  return (await request.get("/@vite/client")).ok();
+}
+
+// 7c and 13 exercise the production build: the router prefetches and caches there, and a
 // failed client navigation leaves a blank page rather than the old one (dev differs).
 async function clickDeadLink(page: Page, path: string) {
   await page
@@ -194,7 +199,11 @@ async function clickDeadLink(page: Page, path: string) {
   await page.locator(`.site-link[href="${path}"]`).first().click();
 }
 
-test("7c: the same dead link, again and again, with Back and Forward between", async ({ page }) => {
+test("7c: the same dead link, again and again, with Back and Forward between", async ({
+  page,
+  request,
+}) => {
+  test.skip(await isDevServer(request), "needs a production build: dev does not blank the page");
   await page.goto("/", { waitUntil: "networkidle" });
   for (const [path, title] of [
     [missingArticle, "記事が見つかりません"],
@@ -215,16 +224,26 @@ test("7c: the same dead link, again and again, with Back and Forward between", a
   await expect(page.locator("#journal h1")).toHaveText("このページは表示できません");
 });
 
-test("7d: an error that did not change the page is not turned into a reload", async ({ page }) => {
+test("7d: an error after a finished client navigation is not turned into a reload", async ({
+  page,
+}) => {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.evaluate(() => Reflect.set(window, "__spaMarker", true));
-  // What a failed action on the page it was submitted from looks like: a ServerError-shaped
-  // rejection while the address still is the rendered page.
+  // A client navigation that works: the fallback has seen pushState, and must forget it
+  // once the router has rendered.
+  await clickDeadLink(page, missingPage);
+  await expect(page.locator("#journal h1")).toHaveText("ページが見つかりません");
+  await page.waitForLoadState("networkidle");
+  // The fallback keeps its window open briefly after the router reports done (an error from
+  // the navigation itself arrives in that tick): wait it out.
+  await page.waitForTimeout(2500);
+  // What a failed action or server$ call looks like: a ServerError-shaped rejection.
   await page.evaluate(() => {
     void Promise.reject(Object.assign(new Error("forbidden"), { status: 403, data: {} }));
   });
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => Reflect.get(window, "__spaMarker"))).toBe(true);
+  expect(new URL(page.url()).pathname).toBe(missingPage);
 });
 
 test("6: endpoints keep their status and never get the page", async ({ request }) => {
@@ -259,7 +278,7 @@ test("6: endpoints keep their status and never get the page", async ({ request }
   }
 });
 
-test("8: /manage/images without access shows the 403 page with the Access message", async ({
+test("8: /manage/images without access shows the 403 page without the Access wording", async ({
   page,
   request,
 }) => {
@@ -270,15 +289,15 @@ test("8: /manage/images without access shows the 403 page with the Access messag
   expect(raw.status()).toBe(403);
   const navigated = await page.goto("/manage/images");
   expect(navigated?.status()).toBe(403);
-  await expectErrorPage(page, "このページは表示できません", "閲覧に権限が必要なページです。");
-  await expect(page.locator("#journal .detail")).toHaveText(
-    "Cloudflare Accessへのログインが必要です。",
-  );
+  await expectErrorPage(page, "このページは表示できません", "このページは管理者だけが見られます。");
+  // The Access wording written for API clients is not printed to readers.
+  await expect(page.locator("#journal .detail")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Cloudflare");
   await expect(page.locator("#journal .status")).toHaveText("HTTP 403");
   await expectStamp(page, false);
-  // The small lines carry the actual reason: they use the body ink, not the muted grey.
+  // The status line is not muted grey: it uses the body ink like the lead.
   const colors = await page.evaluate(() =>
-    ["#journal .detail", "#journal .status", "#journal .lead"].map(
+    ["#journal .status", "#journal .lead"].map(
       (selector) => getComputedStyle(document.querySelector(selector)!).color,
     ),
   );
@@ -286,6 +305,10 @@ test("8: /manage/images without access shows the 403 page with the Access messag
 });
 
 test("13: /404 and /404.html are not served as pages with status 200", async ({ request }) => {
+  test.skip(
+    await isDevServer(request),
+    "needs a production build: dev has no static 404.html to leak",
+  );
   for (const path of ["/404", "/404.html"]) {
     const response = await request.get(path, { headers: html, maxRedirects: 0 });
     expect(response.status(), path).toBe(404);

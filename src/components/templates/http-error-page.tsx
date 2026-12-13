@@ -19,7 +19,7 @@ export const HttpErrorPage = component$<{ kind: HttpErrorKind }>((props) => {
     <ArchiveLayout title={copy.title} skipLabel="本文へ移動">
       <ArchiveColumn>
         <section css={httpErrorStyles} aria-labelledby="error-title">
-          <JournalHeading title={copy.title} headingId="error-title" spaced>
+          <JournalHeading title={copy.title} headingId="error-title">
             <div class="message">
               <p class="lead type-body">{copy.lead}</p>
               {copy.detail && <p class="detail">{copy.detail}</p>}
@@ -45,6 +45,10 @@ export const HttpErrorPage = component$<{ kind: HttpErrorKind }>((props) => {
 
 const httpErrorStyles = css`
   overflow-x: clip;
+  /* Room under the way on before the footer. */
+  & #journal {
+    padding-bottom: calc(var(--body-leading) * 1.5);
+  }
   & .lead {
     max-width: 30em;
     margin: 0;
@@ -64,13 +68,10 @@ const httpErrorStyles = css`
     transform: rotate(-4deg);
     transform-origin: left center;
   }
+  /* The status line is a caption to whatever it follows (the lead, or the stamp). */
   & .status {
-    margin: calc(var(--body-leading) * 1.5) 0 0;
+    margin: 12px 0 0;
     font-size: var(--small-size);
-  }
-  /* Under the stamp the status line is its caption. */
-  & .postmark + .status {
-    margin-top: 12px;
   }
   & .actions {
     display: flex;
@@ -92,6 +93,16 @@ const httpErrorStyles = css`
   & .actions a:focus-visible {
     outline: 2px solid var(--red);
     outline-offset: 4px;
+  }
+  /* Wide screens have room: the stamp is the page's one picture, so it gets more of it. */
+  @media (min-width: 601px) {
+    & .postmark {
+      --stamp-size: 34px;
+      margin-top: calc(var(--body-leading) * 2);
+    }
+    & .actions {
+      margin-top: var(--body-leading);
+    }
   }
 `;
 

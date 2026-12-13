@@ -1,8 +1,8 @@
 import { WebMcpTools } from "~/components/molecules/webmcp-tools";
 import { canManagePosts } from "~/server/access";
 import { component$, Slot, useVisibleTask$ } from "@qwik.dev/core";
-import { installRouteErrorFallback } from "~/browser/route-error-fallback";
-import { routeLoader$ } from "@qwik.dev/router";
+import { installRouteErrorFallback, markNavigationSettled } from "~/browser/route-error-fallback";
+import { routeLoader$, useLocation } from "@qwik.dev/router";
 import { DevManagerToggle } from "~/components/molecules/dev-manager-toggle";
 import { DEV_MANAGER_COOKIE } from "~/dev/manager";
 
@@ -20,6 +20,15 @@ export default component$(() => {
   useVisibleTask$(({ cleanup }) => cleanup(installRouteErrorFallback()), {
     strategy: "document-ready",
   });
+  // Once the router reports the navigation over, the fallback stops treating errors as its own.
+  const location = useLocation();
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(
+    ({ track }) => {
+      if (!track(() => location.isNavigating)) markNavigationSettled();
+    },
+    { strategy: "document-ready" },
+  );
   return (
     <>
       <Slot />

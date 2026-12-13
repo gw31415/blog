@@ -10,7 +10,7 @@ import { restorePostList } from "~/browser/restore-post-list";
 import { loadMore } from "~/api/post-list";
 import { $, component$, useSignal, useStore, useVisibleTask$ } from "@qwik.dev/core";
 import { Form, routeAction$, routeLoader$, type DocumentHead } from "@qwik.dev/router";
-import { ArchiveLayout } from "~/components/templates/archive-layout";
+import { ArchiveColumn, ArchiveLayout } from "~/components/templates/archive-layout";
 import { StreamStatus } from "~/components/molecules/stream-status";
 import { PostList } from "~/components/organisms/post-list";
 import { JournalHeading } from "~/components/organisms/journal-heading";
@@ -302,7 +302,7 @@ export default component$(() => {
   return (
     <ArchiveLayout>
       {initial.value.canManage && <CreatePostAction q:slot="header-actions" action={create} />}
-      <section id="articles" aria-labelledby="articles-title">
+      <ArchiveColumn as="section" id="articles" aria-labelledby="articles-title">
         <PostList
           posts={state.posts}
           canManage={initial.value.canManage}
@@ -313,7 +313,7 @@ export default component$(() => {
             return true;
           })}
         >
-          <JournalHeading q:slot="stream-start" />
+          <JournalHeading q:slot="stream-start" title="最近の記事" headingId="articles-title" />
           <StreamStatus q:slot="stream-end" sentinel={sentinel} busy={state.loading}>
             <p role="status">{state.loading ? "読み込み中" : state.error}</p>
             {!state.loading &&
@@ -333,7 +333,7 @@ export default component$(() => {
             <SiteFooter />
           </div>
         </PostList>
-      </section>
+      </ArchiveColumn>
     </ArchiveLayout>
   );
 });
