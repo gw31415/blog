@@ -32,7 +32,13 @@ export function testDatabase() {
       sql.exec("BEGIN");
       try {
         const results = [];
-        for (const statement of statements) results.push(await statement.run());
+        // D1 の batch は文ごとに結果の行も返す（RETURNING を使う文のため）。
+        for (const statement of statements)
+          results.push(
+            /\bRETURNING\b/i.test(statement.query)
+              ? { ...(await statement.all()), meta: { changes: 1 } }
+              : await statement.run(),
+          );
         sql.exec("COMMIT");
         return results;
       } catch (error) {

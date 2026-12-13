@@ -4,16 +4,32 @@ import { findPost, type Post } from "./posts";
 
 /** 監査の行を残す日数。行を足す前に、これより古い行を消す。 */
 export const AUDIT_RETENTION_DAYS = 30;
-/** 拒否以外の行の上限。超えた分は古い順に消す。 */
+/**
+ * 前の状態を持たない行（拒否以外）の上限。種類（IRREVERSIBLE_TOOLS かそれ以外）ごとに数え、超えた分は古い順に消す。
+ * 前の状態を持つ行はこの上限で消さない（保持期間と合計の上限だけで消す）。失敗や何も変えない呼び出しを重ねても、
+ * 手で戻すための記録は押し出されない。
+ */
 export const AUDIT_MAX_ROWS = 200;
-/** 拒否の行（denied）の上限。拒否の行は拒否の行だけを押し出し、書き込みの記録を消さない。 */
+/** 呼び出し元ごとの拒否の行（denied）の上限。拒否の行は同じ呼び出し元の拒否の行だけを押し出す。 */
 export const AUDIT_MAX_DENIED_ROWS = 100;
-/** 直近1分に足す拒否の行の上限。超えた拒否は記録しない（匿名の連打で D1 への書き込みを増やさない）。 */
+/** 呼び出し元ごとに、直近1分に足す拒否の行の上限。超えた拒否は記録しない。 */
 export const AUDIT_DENIED_PER_MINUTE = 20;
 /** previous_json の合計の上限（バイト）。超えた分は古い行の previous_json から消す（行は残す）。 */
 export const AUDIT_MAX_SNAPSHOT_BYTES = 50_000_000;
+/** 合計の上限で数える、前の状態を持つ行1つあたりの手間（バイト）。小さな前の状態で行数を増やせないようにする。 */
+export const AUDIT_ROW_COST_BYTES = 1000;
 /** 1行の previous_json の上限（バイト）。D1 の1行の上限（2MB）に収める。 */
 export const PREVIOUS_MAX_BYTES = 1_800_000;
+/**
+ * 前の状態を戻せなくなる操作。記録できなければ実行しない。publish 以上の段階が要るため、draft-write の呼び出しは
+ * これらの行を足せない。前の状態の合計が上限を超えたときは、これら以外の行の前の状態から消す。
+ */
+export const IRREVERSIBLE_TOOLS: readonly string[] = [
+  "publish_saved_post",
+  "delete_post",
+  "cleanup_unused_images",
+];
+const irreversibleList = IRREVERSIBLE_TOOLS.map((name) => `'${name}'`).join(",");
 
 /** 記録する呼び出し元。origin は資格情報の出所、scope は許した段階。 */
 export interface AuditCaller {
@@ -30,6 +46,8 @@ export interface Snapshot {
 export interface PreviousState {
   postId: string | null;
   snapshots: Snapshot[];
+  /** 置き換わる内容の一部が1行に収まらず残せない。save_draft・publish_saved_post・delete_post は実行しない。 */
+  incomplete?: boolean;
 }
 /** 上書き・削除の前に残す状態。editing_state は編集画面の中間状態なので含めない。 */
 function saved(post: Post) {
@@ -58,20 +76,24 @@ function unchanged(post: Post, input: Input) {
     (input.publishedAt === undefined || input.publishedAt === post.published_at?.slice(0, 10))
   );
 }
+/** 1行に収まる前の状態。収まらなければ残せないことを incomplete で伝える。 */
+function single(postId: string, snapshot: Snapshot): PreviousState {
+  return fits(snapshot)
+    ? { postId, snapshots: [snapshot] }
+    : { postId, snapshots: [omitted("snapshot too large")], incomplete: true };
+}
 /**
  * 削除の前の状態。作業下書きがあれば、その下の記事本体（公開中の記事）も base に残す。
- * 1行に収まらなければ2行に分け、それでも収まらないものは落とす。落とすときは公開中の記事（base）を優先して残す。
+ * 1行に収まらなければ base と editable の2行に分ける。それでも収まらないものがあれば incomplete にする。
  */
-function deleteSnapshots(editable: Post, base: Post | null): Snapshot[] {
+function deleteSnapshots(postId: string, editable: Post, base: Post | null): PreviousState {
   const draft = encode({ editable: saved(editable) });
-  if (!base) return [fits(draft) ? draft : omitted("snapshot too large")];
+  if (!base) return single(postId, draft);
   const both = encode({ editable: saved(editable), base: saved(base) });
-  if (fits(both)) return [both];
+  if (fits(both)) return { postId, snapshots: [both] };
   const published = encode({ base: saved(base) });
-  if (fits(published) && fits(draft)) return [published, draft];
-  if (fits(published)) return [{ ...published, note: "editable too large" }];
-  if (fits(draft)) return [{ ...draft, note: "base too large" }];
-  return [omitted("snapshot too large")];
+  if (fits(published) && fits(draft)) return { postId, snapshots: [published, draft] };
+  return { postId, snapshots: [omitted("snapshot too large")], incomplete: true };
 }
 /**
  * 書き込む前の保存済みの状態。手で戻すために mcp_audit に残す。入力は検証済み（catalog の validateInput）。
@@ -79,7 +101,7 @@ function deleteSnapshots(editable: Post, base: Post | null): Snapshot[] {
  * - publish_saved_post: 公開で置き換わる記事本体を base に残す。
  * - delete_post: editable と、作業下書きがあればその下の base。
  * 記事が見つからない・版が違うときは残さない（ツールは NOT_FOUND や CONFLICT で失敗し、何も変えない）。
- * 返す snapshots の1つが1行になる。空なら前の状態を持たない1行にする。
+ * 返す snapshots の1つが1行になる。空なら前の状態を持たない1行にする。置き換わる内容が1行に収まらなければ incomplete。
  */
 export async function previousState(
   db: D1Database,
@@ -96,37 +118,45 @@ export async function previousState(
     return { postId, snapshots: [omitted("version mismatch")] };
   if (tool === "save_draft") {
     if (unchanged(editable, input)) return { postId, snapshots: [omitted("unchanged")] };
-    const draft = encode({ editable: saved(editable) });
-    return { postId, snapshots: [fits(draft) ? draft : omitted("snapshot too large")] };
+    return single(postId, encode({ editable: saved(editable) }));
   }
   const base = editable.has_draft ? await findPost(db, postId, false) : null;
   if (tool === "publish_saved_post") {
     // 作業下書きが無ければ、作業下書きを重ねた内容が記事本体そのもの。
-    const published = encode({ base: saved(base ?? editable) });
-    return { postId, snapshots: [fits(published) ? published : omitted("snapshot too large")] };
+    return single(postId, encode({ base: saved(base ?? editable) }));
   }
-  return { postId, snapshots: deleteSnapshots(editable, base) };
+  return deleteSnapshots(postId, editable, base);
 }
 const cutoff = (now: Date) =>
   new Date(now.getTime() - AUDIT_RETENTION_DAYS * 86_400_000).toISOString();
+/** 行の種類。前の状態を持たない行の上限は種類ごとに数える。 */
+const irreversible = (tool: string) => (IRREVERSIBLE_TOOLS.includes(tool) ? 1 : 0);
 /**
- * 足す前に、保持期間・行数・前の状態の合計の上限を超える分を消す。挿入とは別の文で実行し、
+ * 足す前に、保持期間・前の状態の合計・行数の上限を超える分を消す。挿入とは別の文で実行し、
  * 消せなくても記録は足す（記録を残すことを優先する）。
+ * - 前の状態の合計は、IRREVERSIBLE_TOOLS の行を優先して残し、それ以外の行の古いものから previous_json を消す（行は残す）。
+ * - 前の状態を持たない行（拒否以外）は、足す行と同じ種類の中で新しい AUDIT_MAX_ROWS 行までにする。
  */
-async function prune(db: D1Database, rows: number, bytes: number, now: Date) {
+async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: Date) {
+  const cost = snapshots.reduce(
+    (total, snapshot) =>
+      total + (snapshot.json === null ? 0 : snapshot.bytes + AUDIT_ROW_COST_BYTES),
+    0,
+  );
+  const bare = snapshots.filter((snapshot) => snapshot.json === null).length;
   try {
     await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
     await db
       .prepare(
-        "DELETE FROM mcp_audit WHERE outcome<>'denied' AND id NOT IN (SELECT id FROM mcp_audit WHERE outcome<>'denied' ORDER BY id DESC LIMIT ?)",
+        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY tool IN (${irreversibleList}) DESC,id DESC) AS total FROM mcp_audit WHERE previous_json IS NOT NULL) WHERE total>?)`,
       )
-      .bind(Math.max(AUDIT_MAX_ROWS - rows, 0))
+      .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - cost, 0))
       .run();
     await db
       .prepare(
-        "UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,SUM(previous_bytes) OVER (ORDER BY id DESC) AS total FROM mcp_audit WHERE previous_bytes>0) WHERE total>?)",
+        `DELETE FROM mcp_audit WHERE id IN (SELECT id FROM mcp_audit WHERE outcome<>'denied' AND previous_json IS NULL AND (tool IN (${irreversibleList}))=? ORDER BY id DESC LIMIT -1 OFFSET ?)`,
       )
-      .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - bytes, 0))
+      .bind(irreversible(tool), Math.max(AUDIT_MAX_ROWS - bare, 0))
       .run();
   } catch (error) {
     console.error("MCP audit prune failed", error);
@@ -134,7 +164,8 @@ async function prune(db: D1Database, rows: number, bytes: number, now: Date) {
 }
 /**
  * ツールを実行する前に記録する（outcome は started）。返す id を finishAudit に渡して結果を書く。
- * 前の状態が複数あれば1つずつ行にし、1つの文で足す（一部だけ残ることはない）。
+ * 前の状態が複数あれば1つずつ行にし、1つの batch（1つのトランザクション）で足す（一部だけ残ることはない）。
+ * 1行を1文にし、1つの文に大きな値を2つ載せない。
  */
 export async function beginAudit(
   db: D1Database,
@@ -144,28 +175,29 @@ export async function beginAudit(
   now = new Date(),
 ): Promise<number[]> {
   const snapshots = previous.snapshots.length ? previous.snapshots : [omitted(null)];
-  const bytes = snapshots.reduce((total, snapshot) => total + snapshot.bytes, 0);
-  await prune(db, snapshots.length, bytes, now);
-  const { results } = await db
-    .prepare(
-      `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) VALUES${snapshots.map(() => "(?,?,?,?,?,?,'started',?,?,?)").join(",")} RETURNING id`,
-    )
-    .bind(
-      ...snapshots.flatMap((snapshot) => [
-        now.toISOString(),
-        who.caller,
-        who.origin,
-        who.scope,
-        tool,
-        previous.postId,
-        snapshot.note,
-        snapshot.json,
-        snapshot.bytes,
-      ]),
-    )
-    .all<{ id: number }>();
-  if (results.length !== snapshots.length) throw new Error("MCP audit rows were not returned");
-  return results.map((row) => row.id);
+  await prune(db, tool, snapshots, now);
+  const inserted = await db.batch<{ id: number }>(
+    snapshots.map((snapshot) =>
+      db
+        .prepare(
+          "INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) VALUES(?,?,?,?,?,?,'started',?,?,?) RETURNING id",
+        )
+        .bind(
+          now.toISOString(),
+          who.caller,
+          who.origin,
+          who.scope,
+          tool,
+          previous.postId,
+          snapshot.note,
+          snapshot.json,
+          snapshot.bytes,
+        ),
+    ),
+  );
+  const ids = inserted.flatMap((result) => result.results.map((row) => row.id));
+  if (ids.length !== snapshots.length) throw new Error("MCP audit rows were not returned");
+  return ids;
 }
 export interface AuditResult {
   outcome: "ok" | "failed";
@@ -185,8 +217,9 @@ export async function finishAudit(db: D1Database, ids: number[], result: AuditRe
     .run();
 }
 /**
- * 断った書き込みの試み（UNAUTHORIZED・FORBIDDEN）を前の状態なしで記録する。直近1分の拒否が上限に達していれば記録せず false。
- * 拒否の行は拒否の行の上限だけで押し出す。
+ * 段階が足りずに断った書き込みの試み（FORBIDDEN）を前の状態なしで記録する。資格情報を検証できた呼び出し元にだけ使う
+ * （匿名・検証できない呼び出し元は記録しない）。上限の確認と挿入は1つの文で行い、同時の呼び出しでも上限を超えない。
+ * 直近1分の同じ呼び出し元の拒否が上限に達していれば記録せず false。拒否の行は同じ呼び出し元の拒否の行だけを押し出す。
  */
 export async function recordDenied(
   db: D1Database,
@@ -195,28 +228,34 @@ export async function recordDenied(
   code: string,
   now = new Date(),
 ): Promise<boolean> {
-  const recent = await db
-    .prepare("SELECT COUNT(*) AS n FROM mcp_audit WHERE outcome='denied' AND at>?")
-    .bind(new Date(now.getTime() - 60_000).toISOString())
-    .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= AUDIT_DENIED_PER_MINUTE) return false;
+  const { meta } = await db
+    .prepare(
+      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,note) SELECT ?,?,?,?,?,'denied',? WHERE (SELECT COUNT(*) FROM mcp_audit WHERE outcome='denied' AND caller=? AND at>?)<?",
+    )
+    .bind(
+      now.toISOString(),
+      who.caller,
+      who.origin,
+      who.scope,
+      tool,
+      code,
+      who.caller,
+      new Date(now.getTime() - 60_000).toISOString(),
+      AUDIT_DENIED_PER_MINUTE,
+    )
+    .run();
+  if (!meta.changes) return false;
   try {
     await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
     await db
       .prepare(
-        "DELETE FROM mcp_audit WHERE outcome='denied' AND id NOT IN (SELECT id FROM mcp_audit WHERE outcome='denied' ORDER BY id DESC LIMIT ?)",
+        "DELETE FROM mcp_audit WHERE id IN (SELECT id FROM mcp_audit WHERE outcome='denied' AND caller=? ORDER BY id DESC LIMIT -1 OFFSET ?)",
       )
-      .bind(AUDIT_MAX_DENIED_ROWS - 1)
+      .bind(who.caller, AUDIT_MAX_DENIED_ROWS)
       .run();
   } catch (error) {
     console.error("MCP audit prune failed", error);
   }
-  await db
-    .prepare(
-      "INSERT INTO mcp_audit(at,caller,origin,scope,tool,outcome,note) VALUES(?,?,?,?,?,'denied',?)",
-    )
-    .bind(now.toISOString(), who.caller, who.origin, who.scope, tool, code)
-    .run();
   return true;
 }
 /** 結果から記事のIDを取り出す（create_draft・save_draft・publish_saved_post は id、delete_post は deleted）。 */

@@ -1,3 +1,5 @@
+import { POST_LIMITS } from "../content/post-limits";
+
 /**
  * Tool contract shared by browser registration, server validation and maintenance.
  * Descriptions default to a shared common text and may be overridden per surface (webmcp / mcp).
@@ -174,10 +176,10 @@ export const catalog = [
     {
       identifier,
       expectedVersion: savedVersion,
-      title: string("タイトル", 200),
-      subtitle: string("副題", 5000),
-      description: string("説明", 5000),
-      tags: { type: "array", items: string("タグ", 100) },
+      title: string("タイトル", POST_LIMITS.title),
+      subtitle: string("副題", POST_LIMITS.subtitle),
+      description: string("説明", POST_LIMITS.description),
+      tags: { type: "array", items: string("タグ", POST_LIMITS.tag) },
       alias: string("URL別名", 200),
       publishedAt: string("公開日 YYYY-MM-DD", 10),
       body: { type: "object" },
@@ -243,10 +245,10 @@ export const catalog = [
     "browser",
     {
       expectedState: state,
-      title: string("タイトル", 200),
-      subtitle: string("副題", 5000),
-      description: string("説明", 5000),
-      tags: { type: "array", items: string("タグ", 100) },
+      title: string("タイトル", POST_LIMITS.title),
+      subtitle: string("副題", POST_LIMITS.subtitle),
+      description: string("説明", POST_LIMITS.description),
+      tags: { type: "array", items: string("タグ", POST_LIMITS.tag) },
       alias: string("URL別名", 200),
       publishedAt: string("公開日 YYYY-MM-DD", 10),
       body: { type: "object" },
@@ -370,7 +372,7 @@ export function validateInput(name: string, value: unknown): Input {
     if (!field || !check(field, item))
       throw new ToolError("INVALID_INPUT", `${key}の形式が不正です`);
   }
-  if (JSON.stringify(input).length > 550_000)
+  if (JSON.stringify(input).length > POST_LIMITS.total)
     throw new ToolError("INVALID_INPUT", "入力が長すぎます");
   return input;
 }

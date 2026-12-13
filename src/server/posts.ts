@@ -5,6 +5,7 @@ import type { RequestEventBase, RequestEventCommon } from "@qwik.dev/router";
 
 import { canonicalPath } from "~/content/post-url";
 import { ValidationError } from "~/content/validation-error";
+import { POST_LIMITS } from "~/content/post-limits";
 
 import {
   normalizeDocument,
@@ -145,21 +146,26 @@ export function parsePostInput(values: Record<string, unknown>) {
     if (values[key] != null && typeof values[key] !== "string")
       throw new ValidationError(`${key}は文字列またはnullです`);
   const title = normalizeSingleLine(values.title);
-  if (title.length > 200 || (status === "published" && !title.trim()))
-    throw new ValidationError("公開時はタイトルが必要です（200文字以内）");
+  if (title.length > POST_LIMITS.title || (status === "published" && !title.trim()))
+    throw new ValidationError(`公開時はタイトルが必要です（${POST_LIMITS.title}文字以内）`);
+  const subtitle = values.subtitle == null ? null : normalizeSingleLine(formText(values.subtitle));
+  if (subtitle && subtitle.length > POST_LIMITS.subtitle)
+    throw new ValidationError(`副題は${POST_LIMITS.subtitle}文字以内です`);
+  const description = values.description == null ? null : formText(values.description);
+  if (description && description.length > POST_LIMITS.description)
+    throw new ValidationError(`説明は${POST_LIMITS.description}文字以内です`);
   const raw = typeof values.body === "string" ? JSON.parse(values.body) : values.body;
-  if (JSON.stringify(raw).length > 500_000) throw new ValidationError("本文が長すぎます");
+  if (JSON.stringify(raw).length > POST_LIMITS.body) throw new ValidationError("本文が長すぎます");
   const tags = normalizeTags(
     typeof values.tags === "string" ? JSON.parse(values.tags) : (values.tags ?? []),
   );
-  return {
-    title,
-    subtitle: values.subtitle == null ? null : normalizeSingleLine(formText(values.subtitle)),
-    description: values.description == null ? null : formText(values.description),
-    tags,
-    body: normalizeDocument(raw),
-    status,
-  };
+  if (tags.length > POST_LIMITS.tags || tags.some((tag) => tag.length > POST_LIMITS.tag))
+    throw new ValidationError(`タグは${POST_LIMITS.tags}個まで、各${POST_LIMITS.tag}文字以内です`);
+  const body = normalizeDocument(raw);
+  // 1件の記事を操作記録（mcp_audit）の1行に収める上限。WebMCP・MCP の入力の上限と同じ。
+  if (JSON.stringify({ title, subtitle, description, tags, body }).length > POST_LIMITS.total)
+    throw new ValidationError("入力が長すぎます");
+  return { title, subtitle, description, tags, body, status };
 }
 export async function createDraft(db: D1Database): Promise<string> {
   const id = newUlid();

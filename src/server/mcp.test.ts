@@ -22,6 +22,7 @@ import {
   AUDIT_MAX_DENIED_ROWS,
   AUDIT_MAX_ROWS,
   AUDIT_MAX_SNAPSHOT_BYTES,
+  AUDIT_ROW_COST_BYTES,
 } from "./mcp-audit";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -1184,15 +1185,23 @@ function withDraft(sql: Sql, id: string, base: string, draft: string | null) {
 /** 過去の行を直接足す。 */
 const past = (
   sql: Sql,
-  values: { at?: string; outcome?: string; caller?: string; previous?: string; bytes?: number },
+  values: {
+    at?: string;
+    outcome?: string;
+    caller?: string;
+    tool?: string;
+    previous?: string;
+    bytes?: number;
+  },
 ) =>
   sql
     .prepare(
-      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes) VALUES(?,?,'admin','save_draft',?,?,?)",
+      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes) VALUES(?,?,'admin',?,?,?,?)",
     )
     .run(
       values.at ?? new Date().toISOString(),
       values.caller ?? "earlier",
+      values.tool ?? "save_draft",
       values.outcome ?? "ok",
       values.previous ?? null,
       values.bytes ?? 0,
@@ -1238,10 +1247,13 @@ describe("MCP audit", () => {
       ),
     ).toBe(forbidden);
     data(await run(6, "list_drafts", {}));
-    // 匿名の書き込みも、認証の不足として残す。
+    // 匿名と、資格情報を検証できない書き込みの試みは残さない（だれでも D1 への書き込みを起こせないようにする）。
     expect(errorOf(await call(tool(7, "save_draft", { identifier: id })))).toMatchObject(
       unauthorized,
     );
+    expect(
+      errorOf(await call(tool(8, "delete_post", { identifier: id }), assertion("forged"))),
+    ).toMatchObject({ status: 401 });
     const recorded = rows(sql);
     expect(
       recorded.map((row) => [
@@ -1258,7 +1270,6 @@ describe("MCP audit", () => {
       ["writer", "mcp", "draft-write", "save_draft", id, "ok", null],
       ["writer", "mcp", "draft-write", "save_draft", id, "ok", null],
       ["writer", "mcp", "draft-write", "publish_saved_post", null, "denied", "FORBIDDEN"],
-      ["anonymous", null, "read", "save_draft", null, "denied", "UNAUTHORIZED"],
     ]);
     expect(recorded[0].previous_json).toBeNull();
     expect(previousOf(recorded[1]).editable).toMatchObject({
@@ -1274,7 +1285,7 @@ describe("MCP audit", () => {
     expect(recorded[2].previous_bytes).toBe(
       new TextEncoder().encode(text(recorded[2].previous_json)).byteLength,
     );
-    expect(recorded.slice(3).map((row) => row.previous_json)).toEqual([null, null]);
+    expect(recorded[3].previous_json).toBeNull();
   });
 
   it("validates the input before reading the previous state and skips saves that change nothing", async () => {
@@ -1347,8 +1358,8 @@ describe("MCP audit", () => {
     });
   });
 
-  it("splits an oversized delete snapshot into two rows and keeps the published post first", async () => {
-    const { call, sql } = setup();
+  it("splits an oversized delete snapshot into two rows and refuses what it cannot keep", async () => {
+    const { call, sql, db } = setup();
     const owner = session(await userToken("owner@example.test"));
     const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), owner);
     // 3バイトの文字で、どちらも1行に収まるが、合わせると収まらない大きさ。
@@ -1362,13 +1373,46 @@ describe("MCP audit", () => {
     expect(previousOf(split[0])).toMatchObject({ base: { title: "公開中の題" } });
     expect(previousOf(split[0])).not.toHaveProperty("editable");
     expect(previousOf(split[1])).toMatchObject({ editable: { title: "作業中の題" } });
-    // 作業下書きが1行に収まらなければ、公開中の記事だけを残す。
+    // 2つの大きな前の状態は、1行ずつ別の文で足す（1つの文に約1.8MBの値を2つ載せない）。
+    withDraft(sql, postId(3), "公".repeat(350_000), "作".repeat(350_000));
+    const prepare = vi.spyOn(db, "prepare");
+    data(await run(3, "delete_post", { identifier: postId(3), expectedVersion: "2026-09-02" }));
+    const inserts = prepare.mock.calls.filter(([query]) =>
+      query.startsWith("INSERT INTO mcp_audit"),
+    );
+    expect(inserts).toHaveLength(2);
+    expect(inserts.every(([query]) => query.split("(?,").length === 2)).toBe(true);
+    prepare.mockRestore();
+    // どちらかが1行に収まらなければ、残せない内容を消さないよう削除も公開も断る（ブラウザーから操作する）。
     withDraft(sql, postId(2), "公".repeat(350_000), "作".repeat(650_000));
-    data(await run(2, "delete_post", { identifier: postId(2), expectedVersion: "2026-09-02" }));
-    const [kept, ...rest] = rows(sql).slice(2);
-    expect(rest).toEqual([]);
-    expect(kept).toMatchObject({ post_id: postId(2), note: "editable too large" });
-    expect(Object.keys(previousOf(kept))).toEqual(["base"]);
+    expect(
+      failureText(
+        await run(4, "delete_post", { identifier: postId(2), expectedVersion: "2026-09-02" }),
+      ),
+    ).toMatch(/^AUDIT_UNAVAILABLE: 置き換わる内容が大きすぎて記録できない/);
+    withDraft(sql, postId(4), "公".repeat(650_000), "作");
+    expect(
+      failureText(
+        await run(5, "publish_saved_post", {
+          identifier: postId(4),
+          expectedVersion: "2026-09-02",
+        }),
+      ),
+    ).toMatch(/^AUDIT_UNAVAILABLE: /);
+    expect(
+      failureText(
+        await run(6, "save_draft", {
+          identifier: postId(2),
+          expectedVersion: "2026-09-02",
+          title: "上書き",
+        }),
+      ),
+    ).toMatch(/^AUDIT_UNAVAILABLE: /);
+    expect([statusOf(sql, postId(2)), statusOf(sql, postId(4))]).toEqual([
+      "published",
+      "published",
+    ]);
+    expect(rows(sql)).toHaveLength(4);
   });
 
   it("keeps the published post a publication replaces", async () => {
@@ -1446,7 +1490,7 @@ describe("MCP audit", () => {
     error.mockRestore();
   });
 
-  it("refuses irreversible tools without a record, but still saves drafts and says so", async () => {
+  it("refuses to replace anything without a record, but still runs calls that replace nothing", async () => {
     const { call, sql } = setup(scopes({ identity: "admin", scopes: ["admin"] }));
     const headers = assertion(await serviceToken("admin"));
     const run = (id: unknown, name: string, args: unknown) => call(tool(id, name, args), headers);
@@ -1472,71 +1516,182 @@ describe("MCP audit", () => {
     ).toBe(refused);
     expect(statusOf(sql, postId(2))).toBe("draft");
     expect(failureText(await run(3, "cleanup_unused_images", {}))).toBe(refused);
-    // 下書きの保存と作成は記録できなくても済ませ、記録できなかったことを結果に付ける。
+    // 内容を置き換える保存も、前の状態を残せなければ断る。
     expect(
-      data(
+      failureText(
         await run(4, "save_draft", {
           identifier: postId(1),
           expectedVersion: "2026-09-01",
           title: "記録なしの保存",
         }),
       ),
+    ).toBe(refused);
+    expect(sql.prepare("SELECT title FROM posts WHERE id=?").get(postId(1))?.title).toBe(
+      "公開中の題",
+    );
+    // 何も置き換えない保存と作成は記録できなくても済ませ、記録できなかったことを結果に付ける。
+    expect(
+      data(
+        await run(5, "save_draft", {
+          identifier: postId(1),
+          expectedVersion: "2026-09-01",
+          title: "公開中の題",
+        }),
+      ),
     ).toMatchObject({ id: postId(1), auditRecorded: false });
-    expect(data(await run(5, "create_draft", { requestId: "unrecorded" }))).toMatchObject({
+    expect(data(await run(6, "create_draft", { requestId: "unrecorded" }))).toMatchObject({
       auditRecorded: false,
     });
     expect(error).toHaveBeenCalledWith("MCP audit failed", "delete_post", expect.anything());
     error.mockRestore();
   });
 
-  it("prunes old rows, the oldest rows over the cap and the oldest snapshots over the size cap", async () => {
+  it("reports a failure to read the previous state as itself, not as an audit failure", async () => {
+    const { call, sql, env, db } = setup();
+    const owner = session(await userToken("owner@example.test"));
+    insert(sql, postId(1), "published", "読めない記事");
+    // 記事を読む D1 の問い合わせが失敗する（記録の表は使える）。
+    const failing = {
+      prepare(query: string) {
+        if (query.startsWith("SELECT * FROM editable_posts")) throw new Error("D1 read failed");
+        return db.prepare(query);
+      },
+      batch: (statements: D1PreparedStatement[]) => db.batch(statements),
+    };
+    // eslint-disable-next-line typescript/no-unsafe-type-assertion
+    env.DB = failing as unknown as D1Database;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      failureText(
+        await call(
+          tool(1, "delete_post", { identifier: postId(1), expectedVersion: "2026-09-01" }),
+          owner,
+        ),
+      ),
+    ).toBe("FAILED: D1 read failed");
+    expect(rows(sql)).toEqual([]);
+    expect(statusOf(sql, postId(1))).toBe("published");
+    error.mockRestore();
+  });
+
+  it("never lets rows without a snapshot evict rows with one or the records of irreversible tools", async () => {
     const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     const headers = assertion(await serviceToken("writer"));
     past(sql, { at: new Date(Date.now() - 31 * 86_400_000).toISOString(), caller: "expired" });
-    for (let index = 0; index < AUDIT_MAX_ROWS + 5; index++) past(sql, { caller: `row${index}` });
+    // 手で戻すための前の状態を持つ行、公開・削除・掃除の行、拒否の行、前の状態を持たない下書きの行。
+    for (let index = 0; index < 5; index++)
+      past(sql, { caller: "snapshot", previous: `{"editable":${index}}`, bytes: 15 });
+    past(sql, { caller: "deleted", tool: "delete_post", previous: "{}", bytes: 2 });
+    for (let index = 0; index < 3; index++)
+      past(sql, { caller: "cleanup", tool: "cleanup_unused_images" });
     for (let index = 0; index < 5; index++) past(sql, { outcome: "denied", caller: "denied" });
-    const third = Math.ceil(AUDIT_MAX_SNAPSHOT_BYTES / 2.5);
-    for (const caller of ["oldest", "middle", "newest"])
-      past(sql, { caller, previous: "{}", bytes: third });
-    data(await call(tool(1, "create_draft", { requestId: "pruned" }), headers));
+    for (let index = 0; index < 50; index++) past(sql, { caller: `row${index}` });
+    // draft-write の呼び出し元が、何も変えずに失敗する安い呼び出しを上限より多く重ねる。
+    const spam = AUDIT_MAX_ROWS + 20;
+    for (let index = 0; index < spam; index++)
+      expect(
+        failureText(
+          await call(
+            tool(index, "save_draft", { identifier: postId(404), expectedVersion: "v" }),
+            headers,
+          ),
+        ),
+      ).toBe("NOT_FOUND: 記事が見つかりません");
     expect(count(sql, "caller='expired'")).toBe(0);
-    // 拒否以外の行は上限まで（新しい行を含む）、拒否の行は書き込みに押し出されない。
-    expect(count(sql, "outcome<>'denied'")).toBe(AUDIT_MAX_ROWS);
-    expect(count(sql, "outcome='denied'")).toBe(5);
-    expect(count(sql, "caller='row0'")).toBe(0);
-    // 前の状態は合計の上限を超える古いものから消し、行は残す。
+    // 押し出されるのは前の状態を持たない下書きの行だけで、古いものから消える。
+    expect(count(sql, "caller LIKE 'row%'")).toBe(0);
+    expect(count(sql, "caller='writer'")).toBe(AUDIT_MAX_ROWS);
     expect(
       sql
         .prepare(
-          "SELECT caller,previous_json,previous_bytes,note FROM mcp_audit WHERE caller IN ('oldest','middle','newest') ORDER BY id",
+          "SELECT caller,tool,previous_json FROM mcp_audit WHERE caller IN ('snapshot','deleted') ORDER BY id",
         )
         .all(),
     ).toEqual([
-      { caller: "oldest", previous_json: null, previous_bytes: 0, note: "snapshot pruned" },
-      { caller: "middle", previous_json: "{}", previous_bytes: third, note: null },
-      { caller: "newest", previous_json: "{}", previous_bytes: third, note: null },
+      ...[0, 1, 2, 3, 4].map((index) => ({
+        caller: "snapshot",
+        tool: "save_draft",
+        previous_json: `{"editable":${index}}`,
+      })),
+      { caller: "deleted", tool: "delete_post", previous_json: "{}" },
     ]);
+    expect(count(sql, "caller='cleanup'")).toBe(3);
+    expect(count(sql, "outcome='denied'")).toBe(5);
   });
 
-  it("limits denied rows by rate and by their own cap without evicting writes", async () => {
+  it("prunes the oldest snapshots over the size cap, keeping publications and deletions first", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("writer"));
+    const third = Math.ceil(AUDIT_MAX_SNAPSHOT_BYTES / 2.5);
+    past(sql, { caller: "published", tool: "publish_saved_post", previous: "{}", bytes: third });
+    past(sql, { caller: "saved", previous: "{}", bytes: third });
+    past(sql, { caller: "deleted", tool: "delete_post", previous: "{}", bytes: third });
+    data(await call(tool(1, "create_draft", { requestId: "pruned" }), headers));
+    // 下書きの保存の前の状態は、新しくても公開・削除の前の状態より先に消す。行は残す。
+    expect(
+      sql
+        .prepare(
+          "SELECT caller,previous_json,previous_bytes,note FROM mcp_audit WHERE caller IN ('published','saved','deleted') ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { caller: "published", previous_json: "{}", previous_bytes: third, note: null },
+      { caller: "saved", previous_json: null, previous_bytes: 0, note: "snapshot pruned" },
+      { caller: "deleted", previous_json: "{}", previous_bytes: third, note: null },
+    ]);
+    // 小さな前の状態でも1行ごとの手間を数え、行数を際限なく増やせない。
+    sql.exec("DELETE FROM mcp_audit");
+    const rowsWithin = Math.floor(AUDIT_MAX_SNAPSHOT_BYTES / (AUDIT_ROW_COST_BYTES + 2));
+    sql.exec("BEGIN");
+    for (let index = 0; index < rowsWithin + 10; index++)
+      past(sql, { caller: "tiny", previous: "{}", bytes: 2 });
+    sql.exec("COMMIT");
+    data(await call(tool(2, "create_draft", { requestId: "tiny" }), headers));
+    expect(count(sql, "previous_json IS NOT NULL")).toBe(rowsWithin);
+    // 前の状態を消した行は、前の状態を持たない行の上限で消える。
+    expect(count(sql, "previous_json IS NULL AND caller='tiny'")).toBeLessThanOrEqual(
+      AUDIT_MAX_ROWS,
+    );
+  });
+
+  it("records denials only for verified callers, atomically per caller, without evicting others", async () => {
     const { call, sql } = setup();
     const reader = assertion(await serviceToken("reader"));
     const earlier = new Date(Date.now() - 120_000).toISOString();
     past(sql, { caller: "write" });
+    past(sql, { at: earlier, outcome: "denied", caller: "other" });
     for (let index = 0; index < AUDIT_MAX_DENIED_ROWS; index++)
-      past(sql, { at: earlier, outcome: "denied", caller: "earlier" });
-    for (let index = 0; index < AUDIT_DENIED_PER_MINUTE + 5; index++)
-      expect(
-        failureText(await call(tool(index, "delete_post", { identifier: postId(1) }), reader)),
-      ).toBe(forbidden);
-    expect(count(sql, "caller='reader'")).toBe(AUDIT_DENIED_PER_MINUTE);
-    expect(count(sql, "outcome='denied'")).toBe(AUDIT_MAX_DENIED_ROWS);
+      past(sql, { at: earlier, outcome: "denied", caller: "reader" });
+    // 同時に届いた拒否でも、1分あたりの上限を超えて足さない（確認と挿入が1つの文）。
+    const responses = await Promise.all(
+      Array.from({ length: AUDIT_DENIED_PER_MINUTE * 2 }, (_, index) =>
+        call(tool(index, "delete_post", { identifier: postId(1) }), reader),
+      ),
+    );
+    for (const response of responses) expect(failureText(response)).toBe(forbidden);
+    expect(count(sql, `caller='reader' AND at>'${earlier}'`)).toBe(AUDIT_DENIED_PER_MINUTE);
+    // 拒否の行は同じ呼び出し元の古い拒否だけを押し出す。
+    expect(count(sql, "caller='reader'")).toBe(AUDIT_MAX_DENIED_ROWS);
+    expect(count(sql, "caller='other'")).toBe(1);
     expect(count(sql, "caller='write'")).toBe(1);
     expect(
       sql
-        .prepare("SELECT origin,scope,tool,note FROM mcp_audit WHERE caller='reader' LIMIT 1")
+        .prepare(
+          "SELECT origin,scope,tool,note FROM mcp_audit WHERE caller='reader' ORDER BY id DESC LIMIT 1",
+        )
         .get(),
     ).toEqual({ origin: "mcp", scope: "read", tool: "delete_post", note: "FORBIDDEN" });
+    // 匿名と検証できない資格情報の試みは、何度でも D1 に書かない。
+    const before = count(sql, "1");
+    for (let index = 0; index < 5; index++) {
+      expect(
+        errorOf(await call(tool(index, "save_draft", { identifier: postId(1) }))),
+      ).toMatchObject(unauthorized);
+      expect(
+        errorOf(await call(tool(index, "delete_post", {}), assertion("forged"))),
+      ).toMatchObject({ status: 401 });
+    }
+    expect(count(sql, "1")).toBe(before);
   });
 });
 

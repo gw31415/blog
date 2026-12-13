@@ -13,6 +13,7 @@ import {
 import {
   beginAudit,
   finishAudit,
+  IRREVERSIBLE_TOOLS,
   previousState,
   recordDenied,
   resultPostId,
@@ -84,15 +85,15 @@ async function listTools(event: RequestEventCommon, id: RpcId): Promise<McpRespo
     throw error;
   }
 }
-/** 書き込みの前に記録できなければ実行しないツール。消す・公開するなど、前の状態が戻せなくなる操作。 */
-const auditRequired = new Set(["publish_saved_post", "delete_post", "cleanup_unused_images"]);
-function auditCaller(access: McpAccess | null): AuditCaller {
+/** 記録する呼び出し元。書き込みと拒否の記録は、資格情報を検証できた呼び出し元にだけ足す。 */
+function auditCaller(access: McpAccess): AuditCaller {
   return {
-    caller: access ? (access.clientId ?? "anonymous") : "unverified",
-    origin: access?.origin ?? null,
-    scope: scopeName(access?.level ?? scopeLevels.read),
+    caller: access.clientId ?? "anonymous",
+    origin: access.origin,
+    scope: scopeName(access.level),
   };
 }
+const unrecorded = (message: string) => new ToolError("AUDIT_UNAVAILABLE", message);
 function toolResult(id: RpcId, result: unknown): McpResponse {
   const content = [{ type: "text", text: JSON.stringify(result) }];
   return reply(
@@ -105,8 +106,9 @@ function toolResult(id: RpcId, result: unknown): McpResponse {
 /**
  * 書き込み以上のツールを、だれが何をしたかを D1 の mcp_audit に残してから実行する。
  * 入力を検証してから前の状態を読み、実行の前に1行（started）を足し、実行の後に結果（ok・failed）を書く。
- * 消す・公開するツールは記録できなければ何も変えずに AUDIT_UNAVAILABLE で断る。
- * 下書きの作成・保存は記録できなくても実行し、結果に auditRecorded: false を付ける。
+ * 消す・公開するツールと、内容を置き換える下書きの保存は、置き換わる内容を残せなければ何も変えずに AUDIT_UNAVAILABLE で断る。
+ * 何も置き換えない呼び出し（下書きの作成、何も変えない保存など）は記録できなくても実行し、結果に auditRecorded: false を付ける。
+ * 前の状態を読めない（D1 の読み取りや記事の解読に失敗した）ときは、記録の失敗とは区別してその失敗をそのまま返す。
  */
 async function auditedCall(
   event: RequestEventCommon,
@@ -116,16 +118,21 @@ async function auditedCall(
 ): Promise<unknown> {
   const input = validateInput(name, args);
   const db = database(event);
+  const previous = await previousState(db, name, input);
+  if (previous.incomplete)
+    throw unrecorded(
+      "置き換わる内容が大きすぎて記録できないため実行しませんでした。ブラウザーの編集画面から操作してください",
+    );
+  // 前の状態を残す行があれば、その行を足せないときは実行しない。
+  const required =
+    IRREVERSIBLE_TOOLS.includes(name) || previous.snapshots.some((item) => item.json !== null);
   let rows: number[] | null = null;
   try {
-    rows = await beginAudit(db, auditCaller(access), name, await previousState(db, name, input));
+    rows = await beginAudit(db, auditCaller(access), name, previous);
   } catch (error) {
     console.error("MCP audit failed", name, error);
-    if (auditRequired.has(name))
-      throw new ToolError(
-        "AUDIT_UNAVAILABLE",
-        "操作を記録できないため実行しませんでした。時間をおいて再試行してください",
-      );
+    if (required)
+      throw unrecorded("操作を記録できないため実行しませんでした。時間をおいて再試行してください");
   }
   const finish = async (result: AuditResult) => {
     if (!rows) return;
@@ -163,15 +170,10 @@ async function auditedCall(
   );
   return rows || !isRecord(result) ? result : { ...result, auditRecorded: false };
 }
-/** 断った書き込みの試みを記録する。記録できなくても応答は変えない。 */
-async function auditDenied(
-  event: RequestEventCommon,
-  name: string,
-  access: McpAccess | null,
-  code: string,
-) {
+/** 段階の不足で断った書き込みの試みを記録する。記録できなくても応答は変えない。 */
+async function auditDenied(event: RequestEventCommon, name: string, access: McpAccess) {
   try {
-    await recordDenied(database(event), auditCaller(access), name, code);
+    await recordDenied(database(event), auditCaller(access), name, "FORBIDDEN");
   } catch (error) {
     console.error("MCP audit failed", name, error);
   }
@@ -187,7 +189,8 @@ async function callTool(
     return rpcError(id, -32602, "Invalid params");
   let trusted = false;
   let access: McpAccess | null = null;
-  // 書き込み以上の操作は D1 の mcp_audit に残す（断った試みも含む）。
+  // 書き込み以上の操作は D1 の mcp_audit に残す。断った試みは、資格情報を検証できた呼び出し元の段階の不足（FORBIDDEN）だけを残す。
+  // 匿名・検証できない呼び出し元の試みは残さない（だれでも D1 への書き込みを起こせないようにする）。
   let write = false;
   try {
     write = scopeLevels[requiredScope(name)] >= scopeLevels["draft-write"];
@@ -204,12 +207,8 @@ async function callTool(
         : await executeServerTool(event, name, args, access),
     );
   } catch (error) {
-    if (
-      write &&
-      error instanceof ToolError &&
-      (error.code === "UNAUTHORIZED" || error.code === "FORBIDDEN")
-    )
-      await auditDenied(event, name, access, error.code);
+    if (write && error instanceof ToolError && error.code === "FORBIDDEN" && access?.clientId)
+      await auditDenied(event, name, access);
     // 資格情報の不足・不正だけを HTTP 401 で伝える。段階の不足（FORBIDDEN）や実行中の失敗はツールの結果として返し、
     // MCP クライアントがツールのエラーとして表示できるようにする。
     if (error instanceof ToolError && error.code === "UNAUTHORIZED") return unauthorized(id, error);

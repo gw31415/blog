@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT, FORMAT_VERSION } from "../content/document";
-import { findPost } from "./posts";
+import { POST_LIMITS } from "../content/post-limits";
+import { findPost, parsePostInput } from "./posts";
 
 it("returns the document without retaining its database JSON string", async () => {
   const editingState = { selection: { anchor: 1, head: 1 } };
@@ -27,4 +28,43 @@ it("returns the document without retaining its database JSON string", async () =
   expect(post?.editing_state).toEqual(editingState);
   expect(post?.tags).toEqual(["開発"]);
   expect(post).not.toHaveProperty("body_json");
+});
+
+const paragraph = (text: string) => ({
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+});
+it("caps the metadata of a browser save like the MCP input, so a post fits one audit row", () => {
+  const values = {
+    formatVersion: 2,
+    contentSchemaVersion: CONTENT_SCHEMA_VERSION,
+    bodyFormat: "tiptap-json",
+    status: "draft",
+    title: "題",
+    body: EMPTY_DOCUMENT,
+  };
+  const accepted = parsePostInput({
+    ...values,
+    subtitle: "副".repeat(POST_LIMITS.subtitle),
+    description: "説".repeat(POST_LIMITS.description),
+    tags: Array.from({ length: POST_LIMITS.tags }, (_, index) => `${index}`),
+  });
+  expect(accepted.subtitle).toHaveLength(POST_LIMITS.subtitle);
+  for (const [field, value, message] of [
+    ["subtitle", "副".repeat(POST_LIMITS.subtitle + 1), /^副題は/],
+    ["description", "説".repeat(POST_LIMITS.description + 1), /^説明は/],
+    ["tags", Array.from({ length: POST_LIMITS.tags + 1 }, (_, index) => `${index}`), /^タグは/],
+    ["tags", ["タ".repeat(POST_LIMITS.tag + 1)], /^タグは/],
+  ] as const)
+    expect(() => parsePostInput({ ...values, [field]: value })).toThrow(message);
+  // 本文が上限内でも、まとめた長さが上限を超えれば保存しない。
+  const body = paragraph("本".repeat(POST_LIMITS.body - 100));
+  expect(JSON.stringify(body).length).toBeLessThanOrEqual(POST_LIMITS.body);
+  expect(() =>
+    parsePostInput({
+      ...values,
+      body,
+      tags: Array.from({ length: POST_LIMITS.tags }, (_, index) => `${index}`.padEnd(90, "x")),
+    }),
+  ).toThrow("入力が長すぎます");
 });

@@ -1,7 +1,8 @@
 -- Who changed what through /mcp, with the state a save, publish or delete replaced so it can be restored by hand.
 -- A row is written before the tool runs (outcome 'started') and updated with its result. A write the caller was not
--- allowed to make is a 'denied' row without a snapshot. The Worker prunes before each insert: rows older than
--- 30 days, rows over the row caps and the oldest snapshots over the size cap (see docs/deployment.md).
+-- allowed to make (verified callers only) is a 'denied' row without a snapshot. The Worker prunes before each insert:
+-- rows older than 30 days, the oldest snapshots over the size cap, and snapshot-less rows over their own count cap
+-- (rows that keep a snapshot are never evicted by the count cap; see docs/deployment.md).
 CREATE TABLE mcp_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,
