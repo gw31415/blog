@@ -19,10 +19,15 @@ interface AvifModule {
 let modulePromise: Promise<AvifModule> | undefined;
 async function loadEncoder(): Promise<AvifModule> {
   modulePromise ??= (async () => {
-    const moduleUrl = "/codecs/avif-encoder.js";
+    // Emscripten's generated module is a public asset, not a Vite source import.
+    // A root-relative dynamic URL gets Vite's ?import query in development.
+    const moduleUrl = new URL("/codecs/avif-encoder.js", self.location.origin).href;
     const { default: createEncoder } = await import(/* @vite-ignore */ moduleUrl);
     return createEncoder({ locateFile: (path: string) => `/codecs/${path}` });
-  })();
+  })().catch((error: unknown) => {
+    modulePromise = undefined;
+    throw error;
+  });
   return modulePromise;
 }
 

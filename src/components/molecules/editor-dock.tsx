@@ -37,7 +37,7 @@ const rovingFocus = sync$((event: KeyboardEvent, toolbar: HTMLElement) => {
           ? (current + last) % buttons.length
           : (current + 1) % buttons.length;
   buttons.forEach((button, index) => (button.tabIndex = index === next ? 0 : -1));
-  buttons[next].focus();
+  buttons[next].focus({ preventScroll: true });
 });
 
 /** focusがどの経路で来ても、focusされたボタンが唯一のタブ停止位置になる。 */
@@ -56,6 +56,7 @@ const keepTabStop = sync$((event: FocusEvent, toolbar: HTMLElement) => {
 export const EditorDock = component$(
   (props: {
     toolbarRef: Signal<HTMLElement | undefined>;
+    history: Signal<{ undo: boolean; redo: boolean }>;
     onCommand$: QRL<(command: EditorCommand) => unknown>;
   }) => (
     <aside css={editorDockStyles} class="editor-dock" aria-label="記事編集ツール">
@@ -77,11 +78,33 @@ export const EditorDock = component$(
             type="button"
             title={tool.label}
             aria-label={tool.label}
+            data-unavailable-reason={
+              tool.icon === "undo" && !props.history.value.undo
+                ? "元に戻せる変更はありません"
+                : tool.icon === "redo" && !props.history.value.redo
+                  ? "やり直せる変更はありません"
+                  : undefined
+            }
+            aria-description={
+              tool.icon === "undo" && !props.history.value.undo
+                ? "元に戻せる変更はありません"
+                : tool.icon === "redo" && !props.history.value.redo
+                  ? "やり直せる変更はありません"
+                  : undefined
+            }
+            aria-disabled={
+              tool.icon === "undo" || tool.icon === "redo"
+                ? !props.history.value[tool.icon]
+                : undefined
+            }
             tabIndex={index === 0 ? 0 : -1}
             // 表とリンクのポップオーバーの基準位置（command-palette.ts）。
             data-insert-table={tool.icon === "table" ? "" : undefined}
             data-insert-link={tool.icon === "link" ? "" : undefined}
-            onClick$={() => props.onCommand$(tool.command)}
+            onClick$={(_, button) => {
+              if (button.getAttribute("aria-disabled") !== "true")
+                return props.onCommand$(tool.command);
+            }}
           >
             <EditorIcon name={tool.icon} />
           </button>
@@ -104,6 +127,28 @@ const editorDockStyles = css`
   border-top: 1px solid color-mix(in srgb, var(--ink) 24%, var(--paper));
   font-family: var(--sans);
   text-align: start;
+
+  &:has(.editor-formatting > button[data-unavailable-reason]:focus-visible)::before {
+    position: absolute;
+    inset-block-end: calc(100% + 8px);
+    inset-inline-start: var(--paper-inset);
+    z-index: 2;
+    padding: 4px 8px;
+    color: var(--ink);
+    border: 1px solid var(--line-soft);
+    background: var(--paper);
+    font: var(--small-size) / 1.4 var(--sans);
+    pointer-events: none;
+  }
+
+  &:has(.editor-formatting > button:first-child[aria-disabled="true"]:focus-visible)::before {
+    content: "元に戻せる変更はありません";
+  }
+
+  &:has(.editor-formatting > button:nth-child(2)[aria-disabled="true"]:focus-visible)::before {
+    content: "やり直せる変更はありません";
+    inset-inline-start: clamp(8px, calc(25% - 42px), calc(100% - 12rem));
+  }
 
   /* キーボードとホームインジケーターはこの余白の下にある。 */
   &::after {
@@ -178,17 +223,34 @@ const editorDockStyles = css`
     background: var(--link-hover-bg);
   }
 
-  & .editor-formatting > button:active,
+  & .editor-formatting > button[aria-disabled="true"] {
+    cursor: default;
+    color: var(--muted);
+    opacity: 0.56;
+  }
+
+  & .editor-formatting > button[aria-disabled="true"]:focus-visible {
+    color: var(--muted);
+    opacity: 1;
+    outline: 1px dashed var(--muted);
+    background: transparent;
+  }
+
+  & .editor-formatting > button[aria-disabled="true"]:focus-visible svg {
+    opacity: 0.56;
+  }
+
+  & .editor-formatting > button:not([aria-disabled="true"]):active,
   & .render-source-actions button:not([type="submit"]):not(:disabled):active {
     background: var(--highlight);
   }
 
   /* メディアクエリごとにブロックは1つ。qstyleは繰り返したクエリの最後のブロックしか残さない。 */
   @media (hover: hover) {
-    & button:hover {
+    & button:not([aria-disabled="true"]):hover {
       color: var(--link);
     }
-    & .editor-formatting > button:hover:not(:active) {
+    & .editor-formatting > button:hover:not(:active):not([aria-disabled="true"]) {
       background: var(--link-hover-bg);
     }
     & .render-source-actions button[type="submit"]:not(:disabled):hover {

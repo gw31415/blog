@@ -33,6 +33,7 @@ const editorChromeStyles = css`
     & .editor-error,
     & .document-command-dialog,
     & .document-command-suggestions,
+    & .document-upload-status,
     & .table-controls {
       --chrome-control: 32px;
       --chrome-field-size: var(--small-size);
@@ -51,6 +52,7 @@ const editorChromeStyles = css`
     & .editor-error,
     & .document-command-dialog,
     & .document-command-suggestions,
+    & .document-upload-status,
     & .table-controls {
       --chrome-control: 44px;
       --chrome-field-size: var(--body-size);
@@ -247,9 +249,14 @@ const editorChromeStyles = css`
   }
 
   & .document-command-dialog [role="alert"] {
-    margin: 0 16px;
+    margin: 0 16px 6px;
+    white-space: pre-line;
     color: var(--link);
     font-size: var(--small-size);
+  }
+
+  & .document-command-dialog input[aria-invalid="true"] {
+    border-color: var(--link);
   }
 
   & .document-command-dialog [role="alert"]:empty {
@@ -301,6 +308,8 @@ const editorChromeStyles = css`
     position: fixed;
     z-index: 100;
     width: min(280px, calc(100vw - 16px));
+    max-height: calc(100svh - 4.25rem - env(safe-area-inset-bottom));
+    overflow-y: auto;
     margin: 0;
     box-shadow: 4px 4px 0 var(--chrome-shadow);
   }
@@ -312,6 +321,12 @@ const editorChromeStyles = css`
 
   & .document-insert-popover .document-command-fields label {
     gap: 4px;
+  }
+
+  & .document-table-summary {
+    margin: 0 10px 6px;
+    color: var(--muted);
+    font-size: var(--small-size);
   }
 
   & .document-table-popover .document-command-fields {
@@ -455,9 +470,9 @@ const editorChromeStyles = css`
     margin: 0;
     padding: 0;
     color: var(--ink);
-    border: 1px solid var(--rule);
+    border: 1px solid var(--ink);
     border-radius: 0;
-    background-color: var(--paper);
+    background-color: var(--paper-bright);
     background-image: var(--grip), var(--grip), var(--grip);
     background-repeat: no-repeat;
     background-size: 2px 2px;
@@ -637,6 +652,9 @@ const editorChromeStyles = css`
     bottom: calc(env(safe-area-inset-bottom) + 70px);
     left: 50%;
     transform: translateX(-50%);
+    box-sizing: border-box;
+    inline-size: max-content;
+    max-inline-size: calc(100vw - 2rem);
     margin: 0;
     padding: 8px 12px;
     color: var(--ink);
@@ -644,6 +662,34 @@ const editorChromeStyles = css`
     background: var(--paper);
     box-shadow: 4px 4px 0 var(--chrome-shadow);
     font: var(--small-size) / 1.5 var(--sans);
+  }
+
+  & .document-upload-status .document-command-actions:empty {
+    display: none;
+  }
+
+  & .document-upload-status .document-command-actions {
+    margin-block-start: 6px;
+  }
+
+  & .document-upload-status button {
+    min-block-size: var(--chrome-control);
+    border: 0;
+    border-inline-start: 1px solid var(--line-soft);
+    padding-inline: 10px;
+    color: var(--ink);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  & .document-upload-status button[data-upload-primary] {
+    color: var(--paper-bright);
+    background: var(--ink);
+  }
+
+  & .document-upload-status button:focus-visible {
+    outline: var(--chrome-focus);
   }
 `;
 

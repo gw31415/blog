@@ -39,7 +39,12 @@ export const ArticleEditControls = component$(
         )}
         {(props.editable || props.hasDraft || props.publishing) && (
           <>
-            <span role="status" aria-live="polite" data-save-status>
+            <span
+              role="status"
+              aria-live="polite"
+              data-save-status
+              data-save-state={props.saveState}
+            >
               {props.saveState === "saving"
                 ? "保存中…"
                 : props.saveState === "pending"
@@ -118,8 +123,28 @@ const styles = css`
   & > .article-draft-action:focus-visible {
     outline: 1px solid var(--red);
   }
-  & > span {
+  & > [data-save-status] {
+    position: relative;
     white-space: nowrap;
+  }
+
+  & > [data-save-status]::after {
+    content: "";
+    position: absolute;
+    inset-block: 0.2em;
+    inset-inline-end: -0.4em;
+    border-inline-end: 1px solid var(--line);
+    pointer-events: none;
+  }
+
+  &
+    > [data-save-status]:is(
+      [data-save-state="pending"],
+      [data-save-state="error"],
+      [data-save-state="auth"]
+    ) {
+    color: var(--ink);
+    font-weight: 600;
   }
   @media (hover: hover) {
     & > .article-draft-action:not(:disabled):hover {

@@ -7,7 +7,7 @@ import { documentMarkdown } from "./document-markdown";
 import { parseArticleMarkdown } from "./markdown";
 import { Extension, type Editor, type JSONContent } from "@tiptap/core";
 import { Plugin, TextSelection, NodeSelection } from "@tiptap/pm/state";
-import { CONTENT_SCHEMA_VERSION, normalizeDocument } from "../../content/document";
+import { CONTENT_SCHEMA_VERSION, normalizeDocument, safeUrl } from "../../content/document";
 
 export interface PaletteCommand {
   id: string;
@@ -316,8 +316,20 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     const f = document.createElement("form");
     const fieldGroup = document.createElement("div");
     fieldGroup.className = "document-command-fields";
+    const tableSummary = document.createElement("p");
+    tableSummary.className = "document-table-summary";
+    tableSummary.textContent = "見出し1行はデータ行数に含めません";
+    const applyButton = document.createElement("button");
     const alert = document.createElement("p");
     alert.setAttribute("role", "alert");
+    alert.id = "document-command-error";
+    const fieldError = (input: HTMLInputElement, message: string) => {
+      alert.textContent = message;
+      applyButton.disabled = true;
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", alert.id);
+      input.focus({ preventScroll: true });
+    };
     for (const field of fields) {
       const label = document.createElement("label");
       label.textContent = field.label;
@@ -333,13 +345,34 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           option.textContent = typeof choice === "string" ? choice : choice.label;
           input.appendChild(option);
         }
+      input.addEventListener("input", () => {
+        if (applyButton.disabled) {
+          const inputs = Array.from(fieldGroup.querySelectorAll<HTMLInputElement>("input"));
+          if (currentCommand === "table" && inputs.some((control) => !control.validity.valid))
+            return;
+          if (currentCommand === "link") {
+            const value = inputs.find((control) => control.name === "href")?.value.trim();
+            const linkText = inputs.find((control) => control.name === "text")?.value.trim();
+            if (!value || !safeUrl(value) || !linkText) return;
+          }
+          applyButton.disabled = false;
+        }
+        for (const invalid of fieldGroup.querySelectorAll('[aria-invalid="true"]')) {
+          invalid.removeAttribute("aria-invalid");
+          invalid.removeAttribute("aria-describedby");
+        }
+        alert.textContent = "";
+      });
       input.name = field.name;
       input.value = field.value ?? "";
-      if (input instanceof HTMLInputElement) input.type = field.type ?? "text";
+      if (input instanceof HTMLInputElement) {
+        input.type = field.type ?? "text";
+        if (currentCommand === "link" && field.name === "href")
+          input.placeholder = "https://example.com";
+      }
       label.appendChild(input);
       fieldGroup.appendChild(label);
     }
-    const applyButton = document.createElement("button");
     applyButton.textContent = "適用";
     applyButton.type = "submit";
     const cancel = document.createElement("button");
@@ -352,9 +385,25 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     const actions = document.createElement("div");
     actions.className = "document-command-actions";
     [cancel, applyButton].forEach((child) => actions.appendChild(child));
-    [fieldGroup, alert, actions].forEach((child) => f.appendChild(child));
+    f.appendChild(fieldGroup);
+    if (currentCommand === "table") f.appendChild(tableSummary);
+    f.appendChild(alert);
+    f.appendChild(actions);
     f.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (currentCommand === "link") {
+        const href = f.querySelector<HTMLInputElement>('input[name="href"]')!;
+        const text = f.querySelector<HTMLInputElement>('input[name="text"]')!;
+        const value = href.value.trim();
+        if (!value || !safeUrl(value)) {
+          fieldError(href, "URLの形式を確認してください\n例：https://example.com");
+          return;
+        }
+        if (!text.value.trim()) {
+          fieldError(text, "リンクにする文章を入力してください");
+          return;
+        }
+      }
       commit(() =>
         apply(
           Object.fromEntries(
@@ -384,6 +433,18 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           input.min = input.name === "cols" ? "1" : "0";
           input.max = input.name === "cols" ? "30" : "100";
           input.required = true;
+          input.addEventListener("invalid", (event) => {
+            if (alert.textContent) {
+              event.preventDefault();
+              return;
+            }
+            event.preventDefault();
+            const name = input.name === "cols" ? "列数" : "データ行数";
+            fieldError(
+              input,
+              name + "は" + input.min + "〜" + input.max + "の整数で入力してください",
+            );
+          });
         }
       }
       const popup = dialog;
@@ -411,17 +472,25 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       };
       popup.show();
       position();
+      const resize = new ResizeObserver(position);
+      resize.observe(popup);
       document.addEventListener("pointerdown", dismiss);
       document.addEventListener("keydown", escape);
       window.addEventListener("resize", position);
       window.addEventListener("scroll", position, true);
       releasePopover = () => {
+        resize.disconnect();
         document.removeEventListener("pointerdown", dismiss);
         document.removeEventListener("keydown", escape);
         window.removeEventListener("resize", position);
         window.removeEventListener("scroll", position, true);
       };
-      fieldGroup.querySelector("input")?.focus();
+      const text = fieldGroup.querySelector<HTMLInputElement>('input[name="text"]');
+      const first =
+        currentCommand === "link" && text?.value
+          ? fieldGroup.querySelector<HTMLInputElement>('input[name="href"]')
+          : fieldGroup.querySelector<HTMLInputElement>("input");
+      first?.focus({ preventScroll: true });
     } else dialog.showModal();
   };
   const insert = (node: JSONContent) => {
@@ -434,8 +503,26 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       node,
     );
   };
-  const uploadStatus = document.createElement("p");
-  uploadStatus.className = "document-upload-status";
+  const uploadNotice = document.createElement("div");
+  uploadNotice.className = "document-upload-status";
+  const uploadStatus = document.createElement("span");
+  uploadNotice.appendChild(uploadStatus);
+  const uploadActions = document.createElement("div");
+  uploadActions.className = "document-command-actions";
+  uploadNotice.appendChild(uploadActions);
+  const retryUpload = document.createElement("button");
+  retryUpload.type = "button";
+  retryUpload.dataset.uploadPrimary = "";
+  retryUpload.textContent = "画像を選び直す";
+  let retrySelection: (() => void) | undefined;
+  retryUpload.addEventListener("click", () => retrySelection?.());
+  const dismissUpload = document.createElement("button");
+  dismissUpload.type = "button";
+  dismissUpload.textContent = "閉じる";
+  dismissUpload.addEventListener("click", () => {
+    uploadNotice.remove();
+    editor.view.dom.focus({ preventScroll: true });
+  });
   uploadStatus.setAttribute("role", "status");
   let uploading = false;
   const uploadImages = async (files: File[], position = saved.from, replace = false) => {
@@ -443,7 +530,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       uploadStatus.textContent = "別の画像を処理中です。完了後にもう一度追加してください";
       return;
     }
-    dialogHost.appendChild(uploadStatus);
+    dialogHost.appendChild(uploadNotice);
     if (!postId) {
       uploadStatus.textContent = "記事を作成してから画像を追加してください";
       return;
@@ -470,7 +557,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       }
     };
     editor.on("transaction", mapPosition);
-    dialogHost.appendChild(uploadStatus);
+    dialogHost.appendChild(uploadNotice);
+    retryUpload.remove();
+    dismissUpload.remove();
+    retrySelection = undefined;
     uploadStatus.textContent = "画像をアップロード中…";
     try {
       for (const file of files) {
@@ -516,10 +606,20 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         editor.view.dispatch(closeHistory(editor.state.tr));
         bookmark = editor.state.selection.getBookmark();
       }
-      uploadStatus.remove();
+      uploadNotice.remove();
       editor.view.focus();
     } catch (error) {
-      uploadStatus.textContent = String(error);
+      uploadStatus.textContent = error instanceof Error ? error.message : String(error);
+      if (!replace && editor.isEditable && !editor.isDestroyed) {
+        const current = editor.state.doc;
+        const failedPosition = bookmark.resolve(current).from;
+        retrySelection = () => {
+          const next = editor.state.doc === current ? failedPosition : editor.state.selection.from;
+          chooseImage(undefined, next);
+        };
+        uploadActions.appendChild(retryUpload);
+      }
+      uploadActions.insertBefore(dismissUpload, uploadActions.firstChild);
     } finally {
       uploading = false;
       editor.off("transaction", mapPosition);
@@ -550,7 +650,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     slash = null;
     void uploadImages(files, editor.state.selection.from);
   };
-  const chooseImage = (replacePosition?: number) => {
+  const chooseImage = (replacePosition?: number, insertionPosition = saved.from) => {
     close();
     const input = document.createElement("input");
     input.type = "file";
@@ -559,7 +659,11 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     input.addEventListener("change", () => {
       const files = Array.from(input.files ?? []);
       if (files.length)
-        void uploadImages(files, replacePosition ?? saved.from, replacePosition !== undefined);
+        void uploadImages(
+          files,
+          replacePosition ?? insertionPosition,
+          replacePosition !== undefined,
+        );
     });
     input.click();
   };
@@ -696,13 +800,12 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       return fields(
         "リンクを挿入",
         [
-          { name: "text", label: "文章", value: originalText },
+          { name: "text", label: "リンクに表示する文章", value: originalText },
           { name: "href", label: "URL", value: existing.href ?? "" },
         ],
         (v) => {
           const href = v.href.trim();
-          if (!href || /^(?:javascript|data|vbscript):/i.test(href))
-            throw new Error("リンク先のURLを入力してください");
+          if (!href || !safeUrl(href)) throw new Error("リンク先のURLを入力してください");
           if (!v.text.trim()) throw new Error("文章を入力してください");
           const attrs = { href, title: existing.title ?? null };
           if (v.text === originalText && !editor.state.selection.empty)
@@ -1263,7 +1366,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     isUploading: () => uploading,
     destroy() {
       close();
-      uploadStatus.remove();
+      uploadNotice.remove();
       editor.view.dom.removeEventListener("paste", paste, true);
       editor.view.dom.removeEventListener("drop", drop, true);
       editor.view.dom.removeEventListener("dragover", dragover);

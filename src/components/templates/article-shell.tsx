@@ -187,6 +187,7 @@ const ArticleEditorLifecycle = component$(
             !start ||
             !touch ||
             !target ||
+            target.getAttribute("aria-disabled") === "true" ||
             Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 8
           ) {
             return;
@@ -516,6 +517,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   }));
   const editorMount = useSignal<HTMLElement>();
   const formattingToolbar = useSignal<HTMLElement>();
+  const history = useSignal({ undo: false, redo: false });
   const unpublishDialog = useSignal<HTMLDialogElement>();
   const unpublishError = useSignal("");
   const restoreDialog = useSignal<HTMLDialogElement>();
@@ -575,6 +577,9 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           workingState: props.article.editingState,
           // 文書はエディターに置いたままにし、自動保存は変更を数えて送るときに読む。
           onUpdate: () => autosaver.value?.touch(),
+          onHistoryChange: (state) => {
+            history.value = state;
+          },
           onMathEdit: () => {},
         });
         ui.editorReady = true;
@@ -766,7 +771,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         </BlogPaper>
 
         {ui.mode === "edit" && (
-          <EditorDock q:slot="bottom" toolbarRef={formattingToolbar} onCommand$={command$} />
+          <EditorDock
+            q:slot="bottom"
+            toolbarRef={formattingToolbar}
+            history={history}
+            onCommand$={command$}
+          />
         )}
       </VirtualKeyboardViewport>
 

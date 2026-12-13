@@ -102,6 +102,29 @@ const articleShellStyles = css`
        Header
        ───────────────────────────── */
 
+  &:has(.article-topbar [data-save-status]):not(:has(.editor-dock)) .article-content {
+    position: relative;
+    box-shadow: 0 -1px 0 var(--line-soft);
+  }
+
+  &:has(.article-topbar [data-save-status]):not(
+      :has(
+        .editor-dock,
+        [data-article-field="subtitle"]:not(:empty),
+        [data-article-field="description"]:not(:empty),
+        [data-article-field="tags"]:not(:empty)
+      )
+    )
+    .article-content::before {
+    content: "副題・説明・タグなし";
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-end: calc(100% + 0.4em);
+    color: var(--muted);
+    font: var(--small-size) / 1.2 var(--sans);
+    pointer-events: none;
+  }
+
   & .article-topbar {
     margin-bottom: 2lh;
     line-height: 1.5;
@@ -998,6 +1021,10 @@ const articleShellStyles = css`
     content: none;
   }
 
+  & [data-editor-mode="edit"] caption[data-article-role="table-title"]:empty:not([hidden]) {
+    transform: translateY(-14px);
+  }
+
   & [data-editor-mode="edit"] [data-article-role="table-title"]:empty::after {
     content: "表の題名を入力";
     color: var(--muted);
@@ -1006,6 +1033,7 @@ const articleShellStyles = css`
   & th,
   & td {
     padding: 0.25em 0.5em;
+    height: 1lh;
 
     text-align: start;
     vertical-align: top;
@@ -1015,6 +1043,33 @@ const articleShellStyles = css`
 
   & :is(th, td) > p {
     margin: 0;
+  }
+
+  & [data-editor-mode="edit"] .ProseMirror tr > :is(th, td):not(:last-child) {
+    box-shadow: inset -1px 0 var(--line-soft);
+  }
+
+  & [data-editor-mode="edit"] .ProseMirror th {
+    background-color: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+
+  &
+    [data-editor-mode="edit"]
+    .ProseMirror
+    th
+    > p:has(> .ink > br.ProseMirror-trailingBreak:only-child) {
+    position: relative;
+  }
+
+  &
+    [data-editor-mode="edit"]
+    .ProseMirror
+    th
+    > p:has(> .ink > br.ProseMirror-trailingBreak:only-child)::before {
+    position: absolute;
+    pointer-events: none;
+    color: var(--muted);
+    content: "見出し";
   }
 
   & th {
@@ -1145,6 +1200,19 @@ const articleShellStyles = css`
   & figcaption > p {
     flex: 1 1 12em;
     margin: 0;
+  }
+
+  &
+    [data-editor-mode="edit"]
+    figcaption
+    > p:has(> .ink > br.ProseMirror-trailingBreak:only-child)::before {
+    position: absolute;
+    pointer-events: none;
+    color: var(--muted);
+    font-size: calc(var(--small-size) + 1px);
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+    content: "キャプションを入力";
   }
 
   & .article-content figure:has(> figcaption > p:not(:empty)),
@@ -1302,6 +1370,10 @@ const articleShellStyles = css`
        ───────────────────────────── */
 
   @media (max-width: 600px) {
+    & [data-article-field="tags"][data-placeholder]:empty::before {
+      content: "タグ";
+    }
+
     & .paper {
       --paper-inset: 1.5em;
 

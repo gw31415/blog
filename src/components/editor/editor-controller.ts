@@ -41,6 +41,7 @@ export interface MountArticleEditorOptions<
   content: JSONContent;
   workingState?: Record<string, unknown> | null;
   onUpdate(): void;
+  onHistoryChange?(state: { undo: boolean; redo: boolean }): void;
   onMathEdit(request: MathEditRequest): void;
 }
 
@@ -98,6 +99,7 @@ export function createEditorController<
           postId: options?.postId,
           workingState: options?.workingState,
           onUpdate: options?.onUpdate ?? NOOP,
+          onHistoryChange: options?.onHistoryChange,
           onMathEdit: options?.onMathEdit ?? NOOP,
         });
         handle.setEditable(true);

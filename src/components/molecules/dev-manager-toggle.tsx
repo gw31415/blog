@@ -42,7 +42,9 @@ const toggleStyles = css`
     }
   }
   /* 開いている挿入欄・ソース欄を開発用ラベルで覆わない。閉じればその場に戻る。 */
-  &:is(body:has(.document-insert-popover[open], .editor-dock--source) label) {
+  &:is(body:has(.document-insert-popover[open], .editor-dock--source) label),
+  &:is(body:has(.document-upload-status) label),
+  &:is(body:has(.editor-formatting [data-unavailable-reason]:focus-visible) label) {
     visibility: hidden;
   }
   & input {

@@ -8,7 +8,10 @@ export async function convertImage(
     throw new Error("25MB以内の画像を選択してください");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const type = imageType(bytes);
-  if (!type) throw new Error("PNG・JPEG・GIF・WebP・AVIFを選択してください");
+  if (!type)
+    throw new Error(
+      "この画像形式には対応していません。PNG・JPEG・GIF・WebP・AVIFを選択してください",
+    );
   const animated = isAnimated(bytes, type);
   if (animated && type !== "image/gif")
     throw new Error("GIF以外のアニメーション変換には未対応です");

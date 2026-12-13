@@ -1,12 +1,12 @@
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
+import { openEditorFixture } from "./editor-fixture";
 
 for (const width of [1280, 467]) {
-  test(`compact table and direct image insertion at ${width}px`, async ({ page }) => {
+  test(`compact table and direct image insertion at ${width}px`, async ({ page, baseURL }) => {
     test.setTimeout(90000);
     await page.setViewportSize({ width, height: 641 });
-    await page.goto("/blog/document-showcase");
-    await page.locator(".article-header-edit").click();
+    await openEditorFixture(page, baseURL);
     const body = page.locator("article .ProseMirror");
     await expect(body).toBeVisible({ timeout: 45000 });
     const imageBase64 = await page.evaluate(() => {
@@ -31,6 +31,11 @@ for (const width of [1280, 467]) {
     const cols = popup.getByLabel("列数", { exact: true });
     const rows = popup.getByLabel("データ行数");
     expect((await cols.boundingBox())!.y).toBe((await rows.boundingBox())!.y);
+    await cols.fill("0");
+    await popup.getByRole("button", { name: "適用", exact: true }).click();
+    await expect(popup.getByRole("alert")).toHaveText("列数は1〜30の整数で入力してください");
+    await expect(cols).toBeFocused();
+    await expect(body.locator("table")).toHaveCount(tables);
     await cols.fill("3");
     await rows.fill("1");
     await popup.getByRole("button", { name: "適用", exact: true }).click();
@@ -43,10 +48,7 @@ for (const width of [1280, 467]) {
     await page.route("**/test-upload.png", (route) =>
       route.fulfill({
         contentType: "image/png",
-        body: Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-          "base64",
-        ),
+        body: Buffer.from(imageBase64, "base64"),
       }),
     );
     const chooserPromise = page.waitForEvent("filechooser");
@@ -62,6 +64,9 @@ for (const width of [1280, 467]) {
       .locator("figure")
       .filter({ has: page.locator('img[src="/test-upload.png"]') });
     await expect(figures).toHaveCount(1);
+    const decoded = figures.first().locator("img");
+    await expect(decoded).toHaveAttribute("width", "4");
+    await expect(decoded).toHaveAttribute("height", "4");
     await figures.first().locator("figcaption p").click();
     await page.keyboard.type("Direct caption");
     await expect(figures.first().locator("figcaption")).toHaveText("Direct caption");
@@ -91,7 +96,10 @@ for (const width of [1280, 467]) {
       clientX: target!.x + 10,
       clientY: target!.y + 10,
     });
-    await expect(page.getByRole("status")).toHaveText("Error: 画像の形式が不正です");
+    await expect(page.getByRole("status").filter({ hasText: "画像の形式が不正です" })).toHaveText(
+      "画像の形式が不正です",
+    );
+    await expect(page.getByRole("button", { name: "画像を選び直す" })).toBeVisible();
     await expect(figures).toHaveCount(2);
     await expect(page.locator(".document-command-dialog")).toHaveCount(0);
   });
