@@ -5,6 +5,7 @@ import { BlogTags } from "~/components/molecules/tags";
 import { canonicalPath } from "~/content/post-url";
 import type { PostSummary } from "~/server/post-list";
 import { PostActions } from "../atoms/action-surface";
+import { InkStamp } from "../atoms/ink-stamp";
 import { PaperMaterial } from "../atoms/paper-material";
 
 export const PostCard = component$<{
@@ -68,7 +69,7 @@ export const PostCard = component$<{
               {(post.tags.length > 0 || post.status === "draft") && (
                 <div class="letter-bottom">
                   {post.tags.length > 0 && <BlogTags tags={post.tags} wrap ink />}
-                  {post.status === "draft" && <span class="draft">非公開</span>}
+                  {post.status === "draft" && <InkStamp class="draft">非公開</InkStamp>}
                 </div>
               )}
             </div>
@@ -435,16 +436,7 @@ const postCardStyles = css`
     transition: opacity 300ms ease;
   }
   & .draft {
-    --stamp-red: #953f36;
-    display: inline-block;
-    padding: 3px 7px;
-    border: 2px solid var(--stamp-red);
-    box-shadow:
-      inset 0 0 0 2px var(--envelope),
-      inset 0 0 0 3px var(--stamp-red);
-    color: var(--stamp-red);
-    font: 700 12px/1.3 var(--sans);
-    letter-spacing: 0.08em;
+    --stamp-gap: var(--envelope);
   }
   & .letter-details::before {
     content: "";
