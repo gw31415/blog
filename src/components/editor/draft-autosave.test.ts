@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import {
+  AUTOSAVE_TIMING,
   createDraftAutosaver,
   SaveFailure,
   type DraftSnapshot,
@@ -215,16 +216,83 @@ it("keeps at least 10 s between sends and sends within 30 s of continuous typing
   t.saver.dispose();
 });
 
-it("does not send while the IME is composing", async () => {
+it("backs up active IME input past maxWait and sends only after release", async () => {
   const t = setup();
   t.composing(true);
   t.change("へんかん");
-  await vi.advanceTimersByTimeAsync(10_000);
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.maxWait + AUTOSAVE_TIMING.idle);
+  expect(t.backup).toHaveBeenLastCalledWith(expect.objectContaining({ title: "へんかん" }));
+  t.saver.leave("unload");
   expect(t.save).not.toHaveBeenCalled();
   t.composing(false);
+  t.change("変換");
   t.saver.resume();
   await vi.advanceTimersByTimeAsync(0);
-  expect(t.sentTitles()).toEqual(["へんかん"]);
+  expect(t.sentTitles()).toEqual(["変換"]);
+  t.saver.dispose();
+});
+
+it("reconciles an undo to the last confirmed text while a save is in flight", async () => {
+  const wire = manual();
+  const t = setup(wire.save);
+  t.change("in flight");
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.idle);
+  t.change(initial.title);
+  expect(t.saver.dirty()).toBe(true);
+  wire.resolve();
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.minGap);
+  expect(t.sentTitles()).toEqual(["in flight", initial.title]);
+  wire.resolve({ ...result, version: "2" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.saver.dirty()).toBe(false);
+});
+
+it("reconciles an undo to the last confirmed text after a lost save response", async () => {
+  const wire = manual();
+  const t = setup(wire.save);
+  t.change("maybe stored");
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.idle);
+  wire.reject(new SaveFailure("network", "lost response"));
+  await vi.advanceTimersByTimeAsync(0);
+  t.change(initial.title);
+  expect(t.saver.dirty()).toBe(true);
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.minGap);
+  expect(t.sentTitles()).toEqual(["maybe stored", initial.title]);
+  expect(t.save.mock.calls[1]?.[0].recoverSaveIds).toEqual(["save-1"]);
+  wire.resolve({ ...result, version: "2" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.saver.dirty()).toBe(false);
+});
+
+it("sends an undo to the original text after an incomplete save was accepted", async () => {
+  const save = vi
+    .fn<Save>()
+    .mockResolvedValueOnce({ ...result, incomplete: true })
+    .mockResolvedValue(result);
+  const t = setup(save);
+  t.change("changed");
+  t.saver.leave();
+  await vi.advanceTimersByTimeAsync(0);
+  t.change(initial.title);
+  expect(t.saver.dirty()).toBe(true);
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.minGap);
+  expect(t.sentTitles()).toEqual(["changed", initial.title]);
+  expect(t.saver.dirty()).toBe(false);
+  t.saver.dispose();
+});
+
+it("does not suggest publishing after an uncertain unpublish and a draft retry", async () => {
+  const save = vi
+    .fn<Save>()
+    .mockRejectedValueOnce(new SaveFailure("network", "lost"))
+    .mockResolvedValue(result);
+  const t = setup(save);
+  t.change("changed");
+  await expect(t.saver.flush("unpublish")).rejects.toThrow("lost");
+  expect(t.state).toHaveBeenLastCalledWith("error", expect.stringContaining("非公開"));
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.minGap);
+  expect(t.save.mock.calls.map(([request]) => request.intent)).toEqual(["unpublish", "save"]);
+  expect(t.state).toHaveBeenLastCalledWith("error", expect.stringContaining("非公開"));
   t.saver.dispose();
 });
 
@@ -530,6 +598,40 @@ it("does not send on hide while composing or after the server rejected the input
   t.saver.leave();
   await vi.advanceTimersByTimeAsync(0);
   expect(t.save).toHaveBeenCalledTimes(1);
+  t.saver.dispose();
+});
+
+it("respects Retry-After received while an unload save is queued", async () => {
+  const m = manual();
+  const t = setup(m.save);
+  t.change("first edit");
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.idle);
+  t.change("later edit");
+  t.saver.leave("unload");
+  m.reject(new SaveFailure("rate-limited", "busy", 60_000));
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(t.save).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.sentTitles()).toEqual(["first edit", "later edit"]);
+  m.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  t.saver.dispose();
+});
+
+it("sends only one queued keepalive for repeated unload events", async () => {
+  const m = manual();
+  const t = setup(m.save);
+  t.change("first edit");
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_TIMING.idle);
+  t.change("later edit");
+  t.saver.leave("unload");
+  t.saver.leave("unload");
+  m.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.sentTitles()).toEqual(["first edit", "later edit"]);
+  expect(t.save.mock.calls[1]?.[0]?.keepalive).toBe(true);
+  m.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   t.saver.dispose();
 });
 

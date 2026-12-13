@@ -247,9 +247,8 @@ const ArticleEditorLifecycle = component$(
         });
         // IMEの変換中は送らない。compositionend が届かない場合に備え、更新の途絶えた変換は終わったとみなす。
         let composingSince = 0;
-        const composing = () =>
-          !!controller.value?.isComposing() ||
-          (composingSince > 0 && Date.now() - composingSince < 15_000);
+        // view.composing は変換を放置すると立ったままになるので使わず、最後の変換イベントからの時間で判定する。
+        const composing = () => composingSince > 0 && Date.now() - composingSince < 15_000;
         const saver = createDraftAutosaver({
           initial: read(),
           read,
@@ -359,9 +358,9 @@ const ArticleEditorLifecycle = component$(
             event.returnValue = "";
           }
         };
-        const leaving = () => saver.leave();
+        const leaving = () => saver.leave("unload");
         const hidden = () => {
-          if (document.visibilityState === "hidden") leaving();
+          if (document.visibilityState === "hidden") saver.leave("hidden");
         };
         const online = () => saver.resume(true);
         const compositionStart = () => {
@@ -389,7 +388,7 @@ const ArticleEditorLifecycle = component$(
         document.addEventListener("compositionend", compositionEnd, true);
         metadataRoot?.addEventListener("input", input, true);
         cleanup(() => {
-          saver.leave();
+          saver.leave("unload");
           saver.dispose();
           props.autosaver.value = undefined;
           props.backupActions.value = undefined;
@@ -602,6 +601,8 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const saveDraft$ = $(async (intent: SaveIntent = "save") => {
     try {
       ui.error = "";
+      // 利用者の操作の失敗は、前に閉じた通知と同じ文でも出し直す。
+      ui.dismissedError = "";
       Object.assign(ui, readArticleMetadata(ui, editorMount.value?.closest("main.paper") ?? null));
       if (!autosaver.value) throw new Error("保存の準備中です。もう一度お試しください。");
       await autosaver.value.flush(intent);

@@ -1,5 +1,6 @@
 import { sendMarkdown } from "~/server/markdown-response";
 import { $, component$, useSignal } from "@qwik.dev/core";
+import type { JSONContent } from "@tiptap/core";
 import {
   routeLoader$,
   type DocumentHead,
@@ -99,6 +100,13 @@ export const usePost = routeLoader$(async (event) => {
   };
 });
 
+/** 本文に描画生成物（数式・Mermaid）を持つノードがあるか。 */
+function hasRenderedNodes(node: JSONContent): boolean {
+  if (node.type === "inlineMath" || node.type === "blockMath") return true;
+  if (node.type === "codeBlock" && node.attrs?.language === "mermaid") return true;
+  return (node.content ?? []).some(hasRenderedNodes);
+}
+
 export default component$(() => {
   const data = usePost();
   const post = data.value.post;
@@ -163,7 +171,13 @@ export default component$(() => {
         );
         version.value = result.version;
         if (!keepalive) rememberRenderKeys(renderKeys, result.renderKeys);
-        return result;
+        // keepaliveでは生成物を用意しない。数式・Mermaidがあれば、通常の保存でもう1回送らせる。
+        // 送ったキーをサーバーが受理しなかった（生成物が消えていた等）場合も同じ。
+        const accepted = new Set(result.renderKeys ?? []);
+        const incomplete = keepalive
+          ? hasRenderedNodes(draft.body)
+          : renderKeys.some((key) => !accepted.has(key));
+        return incomplete ? { ...result, incomplete } : result;
       })}
     />
   );

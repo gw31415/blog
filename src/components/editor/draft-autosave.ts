@@ -11,6 +11,8 @@ export type SaveResult = {
   saveId?: string;
   renderKeys?: string[];
   replayed?: boolean;
+  /** 描画生成物を送れなかった（keepalive等）。同じ内容をもう1回だけ通常の保存で送る。 */
+  incomplete?: boolean;
 };
 /** 一つの保存試行。saveId は試行ごと、recoverSaveIds は結果を確認できなかった過去の試行。 */
 export interface SaveRequest {
@@ -84,8 +86,11 @@ export interface DraftAutosaver {
   resume(online?: boolean): void;
   /** 完了・公開・再試行。実行中の保存の後に、その成否にかかわらず自身で1回保存する。 */
   flush(intent?: SaveIntent): Promise<void>;
-  /** ページを隠す・離れる。写しを書き、送れるならkeepaliveで送る。 */
-  leave(): void;
+  /**
+   * ページを隠す（hidden）・離れる（unload）。写しを書き、送れるならkeepaliveで送る。
+   * 隠すだけなら送信の間隔を守る。離れるときは間隔を待たず、実行中の保存の後に1回送る。
+   */
+  leave(kind?: "hidden" | "unload"): void;
   dirty(): boolean;
   dispose(): void;
 }
@@ -130,8 +135,13 @@ export function createDraftAutosaver(options: {
   const timing = { ...AUTOSAVE_TIMING, ...options.timing };
   const now = options.now ?? (() => Date.now());
   const random = options.random ?? (() => Math.random());
-  const newSaveId = options.newSaveId ?? (() => crypto.randomUUID());
-  let baseline = fingerprint(options.initial);
+  // LANのhttpで開いた開発版などではrandomUUIDが無い。サーバーの形式（英数・_-、8〜64字）に合わせる。
+  const newSaveId =
+    options.newSaveId ??
+    (() =>
+      globalThis.crypto?.randomUUID?.() ??
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+  let baseline: string | undefined = fingerprint(options.initial);
   let edits = 0;
   let confirmed = 0;
   /** 入力不正・容量超過を受けた編集番号。次の入力まで自動では送らない。 */
@@ -152,6 +162,12 @@ export function createDraftAutosaver(options: {
   // 結果を確認できなかった試行。そのどれかが現在の版を作っていれば、次の保存は競合にならない。
   let uncertain: { id: string; edits: number; intent: SaveIntent }[] = [];
   let shown: [AutosaveState, string] = ["saved", ""];
+  /** 端末に写しを書いた。部分的に保存できたときは写しを最新に書き直す。 */
+  let backedUp = false;
+  /** 生成物が欠けたまま受理された内容。同じ内容は1回だけ送り直す（送り直しを繰り返さない）。 */
+  let incompleteRetried = "";
+  /** 公開・非公開化が結果不明で終わった。下書きの保存が成功しても完了と示さない。 */
+  let unfinished = "";
 
   const emit = (state: AutosaveState, message = "") => {
     if (shown[0] === state && shown[1] === message) return;
@@ -165,12 +181,13 @@ export function createDraftAutosaver(options: {
   const markClean = () => {
     confirmed = edits;
     firstDirtyAt = 0;
+    backedUp = false;
     options.backup?.(null);
   };
   const dirty = () => {
     if (edits === confirmed) return false;
-    // 編集番号が進んでも内容が保存済みと同じなら（入力して消した等）保存しない。
-    if (fingerprint(options.read()) !== baseline) return true;
+    // 結果が未確定の保存がある間は、以前の基準と同じ本文でも保存済みとはいえない。
+    if (inflight || uncertain.length > 0 || fingerprint(options.read()) !== baseline) return true;
     markClean();
     return false;
   };
@@ -189,6 +206,7 @@ export function createDraftAutosaver(options: {
     clearTimeout(backupTimer);
     backupTimer = undefined;
     lastBackupAt = now();
+    backedUp = true;
     options.backup(options.read());
   };
   const backoff = (failure: SaveFailure) => {
@@ -235,7 +253,9 @@ export function createDraftAutosaver(options: {
       emit("error", "オフラインです。接続が戻ると保存します。");
       return;
     }
+    // maxWait を過ぎても変換中は端末の写しだけを更新する。
     if (options.composing?.()) {
+      backup(false);
       clear();
       timer = setTimeout(fire, timing.idle);
       return;
@@ -252,9 +272,14 @@ export function createDraftAutosaver(options: {
     const captured = edits;
     const draft = options.read();
     let print = intent === "save" ? fingerprint(draft) : "";
-    if (intent === "save" && print === baseline) {
+    if (intent === "save" && print === baseline && uncertain.length === 0) {
       if (confirmed < captured) confirmed = captured;
       if (confirmed === edits) markClean();
+      // ログイン切れ・競合の停止は、実際に送って成功するまで解かない（表示も保存済みにしない）。
+      if (latched) {
+        emit(latched === "auth" ? "auth" : "error", latchedMessage);
+        return Promise.resolve();
+      }
       failing = false;
       emit(edits === confirmed ? "saved" : "pending");
       return Promise.resolve();
@@ -283,12 +308,29 @@ export function createDraftAutosaver(options: {
           draft.publishedAt = result.publishedAt.slice(0, 10);
           print = "";
         }
-        baseline = print || fingerprint(draft);
+        const sentPrint = print || fingerprint(draft);
+        if (intent !== "save") unfinished = "";
+        if (result.incomplete && intent === "save" && incompleteRetried !== sentPrint) {
+          // 本文は保存された。生成物の再送前に元の本文に戻しても、変更として送る。
+          baseline = undefined;
+          incompleteRetried = sentPrint;
+          firstDirtyAt = startedAt;
+          options.saved(result, intent);
+          emit("pending");
+          return;
+        }
+        incompleteRetried = "";
+        baseline = sentPrint;
         if (confirmed < captured) confirmed = captured;
         if (confirmed === edits) markClean();
-        else firstDirtyAt = startedAt;
+        else {
+          firstDirtyAt = startedAt;
+          // 送った後の入力が残る。以前の写しは保存済みの内容より古いので、今の内容で書き直す。
+          if (backedUp) backup(true);
+        }
         options.saved(result, intent);
-        emit(edits === confirmed ? "saved" : "pending");
+        if (unfinished) emit("error", unfinished);
+        else emit(edits === confirmed ? "saved" : "pending");
       } catch (error) {
         const failure = toSaveFailure(error);
         if (failure.kind === "skipped") {
@@ -299,6 +341,18 @@ export function createDraftAutosaver(options: {
           uncertain = [...uncertain, { id: saveId, edits: captured, intent }].slice(-8);
         failing = true;
         lastFailure = failure.kind;
+        // 公開・非公開化は自動では繰り返さない。
+        if (intent !== "save" && failure.uncertain) {
+          unfinished =
+            intent === "unpublish"
+              ? "非公開にできたか確認できませんでした。記事の公開状態を確認してください。"
+              : "公開の操作が完了したか確認できませんでした。記事の公開状態を確認してください。";
+          failures++;
+          retryAt = now() + backoff(failure);
+          emit("error", unfinished);
+          backup(true);
+          throw failure;
+        }
         if (failure.kind === "conflict" || failure.kind === "auth") {
           latched = failure.kind;
           latchedMessage = failure.message;
@@ -371,14 +425,31 @@ export function createDraftAutosaver(options: {
       manualQueue = run.catch(() => {});
       return run;
     },
-    leave() {
+    leave(kind = "hidden") {
       if (disposed || edits === confirmed) return;
       backup(true);
-      if (inflight || latched || options.online?.() === false || options.busy()) return;
-      // タブの切り替えのたびに送らない。送信の間隔・失敗後の待機・再送しない入力・変換中は、
-      // 端末の写しだけを残し、戻ってからの通常の予定に任せる。
-      if (now() < retryAt || now() < lastSendAt + timing.minGap) return;
-      if (edits === stalledAt || options.composing?.()) return;
+      const canSend = () =>
+        edits !== confirmed &&
+        edits !== stalledAt &&
+        !latched &&
+        now() >= retryAt &&
+        options.online?.() !== false &&
+        !options.busy() &&
+        !options.composing?.();
+      if (!canSend()) return;
+      if (kind === "unload") {
+        // 離れるときは間隔を待たない。実行中の保存があれば、その後に残りを1回だけ送る。
+        clear();
+        const send = () => {
+          if (!inflight && canSend()) void attempt("save", true).catch(() => {});
+        };
+        if (inflight) void inflight.then(send, send);
+        else send();
+        return;
+      }
+      // タブの切り替えのたびに送らない。送信中・送信の間隔内・変換中は端末の写しだけを残し、
+      // 戻ってからの通常の予定に任せる。
+      if (inflight || now() < lastSendAt + timing.minGap) return;
       clear();
       void attempt("save", true).catch(() => {});
     },
