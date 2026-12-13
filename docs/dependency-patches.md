@@ -25,6 +25,12 @@ check. Vite+ publishes `@voidzero-dev/vite-plus-core` under its own version
 a false unsupported-version warning. Qwik's package check and all diagnostics
 remain enabled. Remove the patch when qstyle checks the runtime API version.
 
+The same patch makes the dev-server middleware that serves
+`/virtual:qstyle/dev/*.css` accept Vite 8's load result, `{ code }`, as well as a
+plain string. Without it every dev stylesheet answers 404, so pages render
+unstyled until client code injects the CSS. Remove this part when qstyle reads
+`code` from the load result itself.
+
 ## Qwik CLI: color environment
 
 `@qwik.dev__core@2.0.0-beta.45.patch` preserves `NO_COLOR` when launching build

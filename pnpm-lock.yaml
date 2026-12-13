@@ -173,7 +173,7 @@ overrides:
   vite-imagetools@10.0.0>sharp: 0.35.4
 
 patchedDependencies:
-  '@qstyle/vite@0.2.0': 045afb0b20d4652593a7dec3735a9acce728a7d3741b75a3dae5fbccfe1edd39
+  '@qstyle/vite@0.2.0': 07465c56c3f613064557b23e6daedf9e6fbe9a4fecff4bf359e3798a2a99c081
   '@qwik.dev/core@2.0.0-beta.45': 7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a
   '@qwik.dev/router@2.0.0-beta.45': e9f9697322ae16467e7c3d03b2ddf501f93e29a44dfd4f3881994187e5c664dc
   '@tiptap/static-renderer@3.31.3': 0a61e6f4df28825a5a2de677eaa9306209414b55c77a25a2eb515ad582a21996
@@ -270,7 +270,7 @@ importers:
         version: 0.2.0(@qwik.dev/core@2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2))
       '@qstyle/vite':
         specifier: ^0.2.0
-        version: 0.2.0(patch_hash=045afb0b20d4652593a7dec3735a9acce728a7d3741b75a3dae5fbccfe1edd39)(@qwik.dev/core@2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))
+        version: 0.2.0(patch_hash=07465c56c3f613064557b23e6daedf9e6fbe9a4fecff4bf359e3798a2a99c081)(@qwik.dev/core@2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))
       '@qwik.dev/core':
         specifier: 2.0.0-beta.45
         version: 2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2)
@@ -5475,7 +5475,7 @@ snapshots:
       '@qwik.dev/core': 2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2)
       csstype: 3.2.3
 
-  '@qstyle/vite@0.2.0(patch_hash=045afb0b20d4652593a7dec3735a9acce728a7d3741b75a3dae5fbccfe1edd39)(@qwik.dev/core@2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))':
+  '@qstyle/vite@0.2.0(patch_hash=07465c56c3f613064557b23e6daedf9e6fbe9a4fecff4bf359e3798a2a99c081)(@qwik.dev/core@2.0.0-beta.45(patch_hash=7373901c0ab9632c3e7a64b4b38f687452ac752c1b5b555f043de1511d7db01a)(@oxc-project/types@0.151.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))(esbuild@0.28.1)(prettier@3.9.6)(vitest@5.1.2))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.1)(less@4.9.0(supports-color@10.2.2))(sass@1.103.1)(stylus@0.62.0(supports-color@10.2.2))(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.0))':
     dependencies:
       '@qstyle/core': 0.1.1
       '@qstyle/inspector': 0.1.1
