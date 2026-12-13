@@ -50,7 +50,7 @@ const httpErrorStyles = css`
     padding-bottom: calc(var(--body-leading) * 1.5);
   }
   & .lead {
-    max-width: 30em;
+    max-width: 36em;
     margin: 0;
     text-wrap: pretty;
   }
