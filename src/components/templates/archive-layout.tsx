@@ -4,14 +4,14 @@ import { PaperContainer } from "~/components/atoms/paper-container";
 import { StickyHeader } from "~/components/molecules/sticky-header";
 
 /** The archive stays in document flow; the page owns its scrolling. */
-export const ArchiveLayout = component$<{ title?: string }>((props) => (
+export const ArchiveLayout = component$<{ title?: string; skipLabel?: string }>((props) => (
   <div css={archiveStyles}>
     <a
       class="skip-link"
       href="#journal"
       onClick$={() => document.getElementById("journal")?.focus({ preventScroll: true })}
     >
-      {props.title ? `${props.title}へ移動` : "記事一覧へ移動"}
+      {props.skipLabel ?? (props.title ? `${props.title}へ移動` : "記事一覧へ移動")}
     </a>
     <PaperContainer class="archive">
       <StickyHeader class="archive-header" mode="persistent" title={props.title}>
@@ -69,9 +69,27 @@ const archiveStyles = css`
     outline: 2px solid var(--link);
     outline-offset: 4px;
   }
-  & #articles {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-  }
+`;
+
+/**
+ * A column that grows to fill the archive, so a short page keeps its footer at the bottom.
+ * The home page's list and the error pages both use it; `as` picks the element.
+ */
+export const ArchiveColumn = component$<{
+  as?: "div" | "section";
+  id?: string;
+  "aria-labelledby"?: string;
+}>((props) => {
+  const Tag = props.as ?? "div";
+  return (
+    <Tag css={archiveColumnStyles} id={props.id} aria-labelledby={props["aria-labelledby"]}>
+      <Slot />
+    </Tag>
+  );
+});
+
+const archiveColumnStyles = css`
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
 `;

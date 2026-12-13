@@ -15,6 +15,8 @@ export function resolvePageHead(head: DocumentHeadValue, location: URL): Documen
   const pageTitle = head.title?.trim() || BLOG_NAME;
   const title = pageTitle === BLOG_NAME ? BLOG_NAME : `${pageTitle} - ${BLOG_NAME}`;
   const overrides = head.meta ?? [];
+  // An error page answers for whatever URL failed, so it must not claim that URL as its own.
+  if (head.frontmatter?.errorPage) return { ...head, title, meta: overrides };
   const value = (name: string) =>
     overrides.find((meta) => meta.name === name || meta.property === name)?.content;
   const canonical = new URL(

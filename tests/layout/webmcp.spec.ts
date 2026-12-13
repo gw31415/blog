@@ -11,7 +11,7 @@ declare global {
 declare module "../../src/webmcp/browser" {
   interface ModelContext {
     getTools?(): Promise<{ name: string }[]>;
-    executeTool?(tool: { name: string }, input: string): Promise<string>;
+    executeTool?(tool: { name: string }, input: string | object): Promise<unknown>;
   }
 }
 function toolResult(value: unknown) {
@@ -226,9 +226,16 @@ test("native Chromium WebMCP registration, execution and navigation", async ({ b
             const tools = await mc.getTools();
             const tool = tools.find((entry) => entry.name === args.name);
             if (tool) {
-              // Chromium 153's invocation API takes serialized input; the page execute
-              // callback still receives an object as specified by WebMCP.
-              return JSON.parse(await mc.executeTool(tool, JSON.stringify(args.input)));
+              // Chromium 153 took serialized input; newer builds take the input object and
+              // reject a string. Either way the page execute callback receives an object.
+              let result: unknown;
+              try {
+                result = await mc.executeTool(tool, args.input);
+              } catch (error) {
+                if (!(error instanceof TypeError)) throw error;
+                result = await mc.executeTool(tool, JSON.stringify(args.input));
+              }
+              return typeof result === "string" ? JSON.parse(result) : result;
             }
             await new Promise((resolve) => setTimeout(resolve, 50));
           }
