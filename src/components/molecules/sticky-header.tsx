@@ -5,6 +5,7 @@ import { BlogTopbar } from "./topbar";
 /** Shared site chrome; only reveal behavior varies by page. */
 export const StickyHeader = component$<{
   title?: string;
+  archiveLink?: boolean;
   class?: string;
   mode?: "scroll-reveal" | "persistent";
 }>((props) => (
@@ -16,7 +17,7 @@ export const StickyHeader = component$<{
     data-header-mode={props.mode ?? "scroll-reveal"}
     data-header-surface="paper"
   >
-    <BlogTopbar title={props.title}>
+    <BlogTopbar title={props.title} archiveLink={props.archiveLink}>
       <Slot />
     </BlogTopbar>
   </header>

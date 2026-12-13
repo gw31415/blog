@@ -2,12 +2,13 @@ import { Link } from "@qwik.dev/router";
 import { component$, Slot } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
 import { BLOG_NAME, formatJapaneseEraYear } from "~/content/article";
+import { JOURNAL_HREF } from "../atoms/site-link";
 
 export const BlogFooter = component$<{ left: string; right: string; archiveLink?: boolean }>(
   (props) => (
     <footer css={blogFooterStyles} class="page-footer type-meta" data-layout-key="footer">
       {props.archiveLink ? (
-        <Link class="footer-archive-link" href="/#journal">
+        <Link class="footer-archive-link" href={JOURNAL_HREF}>
           <span aria-hidden="true">←</span> 記事一覧へ
         </Link>
       ) : (

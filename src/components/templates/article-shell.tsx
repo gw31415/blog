@@ -506,7 +506,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         />
       )}
       <VirtualKeyboardViewport internalScroll={ui.mode === "edit"}>
-        <StickyHeader q:slot="top" class="article-sticky-header" title={ui.title || "無題"}>
+        <StickyHeader
+          q:slot="top"
+          class="article-sticky-header"
+          title={ui.title || "無題"}
+          archiveLink={props.canEdit === false}
+        >
           {props.canEdit !== false && (
             <ArticleEditControls
               placement="sticky"
@@ -530,6 +535,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             title={ui.title || "無題"}
             showTitle={false}
             variant="inline"
+            archiveLink={props.canEdit === false}
           >
             {props.canEdit !== false && (
               <ArticleEditControls

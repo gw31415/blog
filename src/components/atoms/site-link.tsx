@@ -2,15 +2,18 @@ import { Link } from "@qwik.dev/router";
 import { component$ } from "@qwik.dev/core";
 import { BLOG_NAME } from "~/content/article";
 
-export const SiteLink = component$<{ current?: boolean }>((props) => (
+export const JOURNAL_HREF = "/#journal";
+
+export const SiteLink = component$<{ current?: boolean; archive?: boolean }>((props) => (
   <Link
     css={{ fontWeight: 600 }}
     class="site-link article-sticky-site article-site-title"
-    href="/"
+    href={props.archive ? JOURNAL_HREF : "/"}
+    data-archive-link={props.archive ? "" : undefined}
     prefetchBundles="intent"
     prefetchData="intent"
     aria-current={props.current ? "page" : undefined}
   >
-    {BLOG_NAME}
+    {props.archive ? "記事一覧" : BLOG_NAME}
   </Link>
 ));

@@ -4,6 +4,7 @@ import { SiteLink } from "../atoms/site-link";
 
 export const BlogTopbar = component$<{
   title?: string;
+  archiveLink?: boolean;
   showTitle?: boolean;
   variant?: "bar" | "inline";
   class?: string;
@@ -16,7 +17,7 @@ export const BlogTopbar = component$<{
     <nav class="site-breadcrumbs" aria-label="パンくずリスト">
       <ol>
         <li class="site-breadcrumb-home">
-          <SiteLink current={!props.title} />
+          <SiteLink current={!props.title && !props.archiveLink} archive={props.archiveLink} />
         </li>
         {props.title && props.showTitle !== false && (
           <li class="site-breadcrumb-current">
@@ -84,6 +85,11 @@ const blogTopbarStyles = css`
     font-size: var(--topbar-site-size);
     letter-spacing: 0.02em;
     text-decoration: none;
+  }
+  & .site-breadcrumb-home .site-link[data-archive-link] {
+    min-block-size: 44px;
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
   }
   @media (hover: hover) {
     & .site-breadcrumb-home .site-link:hover {
