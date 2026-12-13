@@ -20,3 +20,4 @@ CREATE TABLE mcp_audit (
 CREATE INDEX mcp_audit_at ON mcp_audit(at);
 CREATE INDEX mcp_audit_post ON mcp_audit(post_id, at);
 CREATE INDEX mcp_audit_outcome ON mcp_audit(outcome, id);
+CREATE INDEX mcp_audit_snapshot ON mcp_audit(post_id, id) WHERE previous_json IS NOT NULL;

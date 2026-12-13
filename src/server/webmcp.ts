@@ -191,11 +191,9 @@ function draftValues(post: Post, input: Input) {
   return values;
 }
 async function saveEditable(db: D1Database, post: Post, input: Input, intent: "save" | "publish") {
+  let result: Awaited<ReturnType<typeof savePostContent>>;
   try {
-    const result = await savePostContent(db, post.id, { ...draftValues(post, input), intent });
-    // 保存は公開中のURLを変えない。公開は別名の変更を反映した公開後のURLを返す。
-    const current = intent === "publish" ? await findPost(db, post.id) : null;
-    return { ...result, id: post.id, url: canonicalPath(current ?? post) };
+    result = await savePostContent(db, post.id, { ...draftValues(post, input), intent });
   } catch (error) {
     // 条件付き更新の失敗は再取得を促す競合として返す。保存・公開の検証で断られたものは理由ごと伝える。
     if (error instanceof ToolError) throw error;
@@ -205,6 +203,10 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
     // D1・R2 の失敗や実装の不具合は内部の文言を含みうるため、ToolError にしない（MCP は管理者以外に一般的な文言を返す）。
     throw error;
   }
+  // 保存は公開中のURLを変えない。公開は別名の変更を反映した公開後のURLを返す。書き込みの後の読み取りは
+  // 失敗しても書き込みを失敗に見せない（ToolError は何も変えていない失敗として記録の前の状態を消すため、ここでは投げない）。
+  const current = intent === "publish" ? await findPost(db, post.id).catch(() => null) : null;
+  return { ...result, id: post.id, url: canonicalPath(current ?? post) };
 }
 type Context = {
   event: RequestEventCommon;

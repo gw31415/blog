@@ -1192,11 +1192,12 @@ const past = (
     tool?: string;
     previous?: string;
     bytes?: number;
+    post?: string;
   },
 ) =>
   sql
     .prepare(
-      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes) VALUES(?,?,'admin',?,?,?,?)",
+      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes,post_id) VALUES(?,?,'admin',?,?,?,?,?)",
     )
     .run(
       values.at ?? new Date().toISOString(),
@@ -1205,6 +1206,7 @@ const past = (
       values.outcome ?? "ok",
       values.previous ?? null,
       values.bytes ?? 0,
+      values.post ?? null,
     );
 const count = (sql: Sql, where: string) =>
   Number(sql.prepare(`SELECT COUNT(*) AS n FROM mcp_audit WHERE ${where}`).get()?.n);
@@ -1685,6 +1687,63 @@ describe("MCP audit", () => {
     expect(count(sql, "previous_json IS NULL AND caller='tiny'")).toBeLessThanOrEqual(
       AUDIT_MAX_ROWS,
     );
+  });
+
+  it("keeps the first state a save replaced in each post while other drafts are saved over and over", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const headers = assertion(await serviceToken("writer"));
+    // 1. トークンが記事 X を上書きした（X の元の内容が前の状態）。
+    past(sql, { caller: "writer", post: postId(1), previous: '{"editable":"X"}', bytes: 16 });
+    // 2. 別の下書き Y を大きな本文で何度も保存し直し、合計の上限を超えさせる。
+    const large = Math.ceil(AUDIT_MAX_SNAPSHOT_BYTES / 10);
+    for (let index = 0; index < 12; index++)
+      past(sql, { caller: "writer", post: postId(2), previous: "{}", bytes: large });
+    insert(sql, postId(3), "draft", "下書き");
+    data(
+      await call(
+        tool(1, "save_draft", {
+          identifier: postId(3),
+          expectedVersion: "2026-09-01",
+          title: "題",
+        }),
+        headers,
+      ),
+    );
+    // X の元の内容と、Y の最初の前の状態は残り、Y の後の保存の古いものから消える。
+    const kept = (post: string) =>
+      sql
+        .prepare(
+          "SELECT previous_json FROM mcp_audit WHERE post_id=? AND previous_json IS NOT NULL ORDER BY id",
+        )
+        .all(post)
+        .map((row) => row.previous_json);
+    expect(kept(postId(1))).toEqual(['{"editable":"X"}']);
+    expect(kept(postId(2)).length).toBeLessThan(12);
+    expect(
+      sql
+        .prepare("SELECT previous_json FROM mcp_audit WHERE post_id=? ORDER BY id LIMIT 1")
+        .get(postId(2))?.previous_json,
+    ).toBe("{}");
+    // 3. 安い失敗（検証で断られる保存。行は足す）を重ねても、前の状態を持つ X の行は消えない。
+    const version = text(
+      sql.prepare("SELECT updated_at FROM editable_posts WHERE id=?").get(postId(3))?.updated_at,
+    );
+    const before = count(sql, "1");
+    for (let index = 0; index < AUDIT_MAX_ROWS + 5; index++)
+      expect(
+        failureText(
+          await call(
+            tool(index, "save_draft", {
+              identifier: postId(3),
+              expectedVersion: version,
+              alias: "A B",
+            }),
+            headers,
+          ),
+        ),
+      ).toMatch(/^REJECTED: /);
+    expect(count(sql, "1")).toBeGreaterThan(before);
+    expect(kept(postId(1))).toEqual(['{"editable":"X"}']);
   });
 
   it("records denials only for verified callers, atomically per caller, without evicting others", async () => {

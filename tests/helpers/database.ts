@@ -36,7 +36,10 @@ export function testDatabase() {
         for (const statement of statements)
           results.push(
             /\bRETURNING\b/i.test(statement.query)
-              ? { ...(await statement.all()), meta: { changes: 1 } }
+              ? await statement.all().then(({ results: rows }) => ({
+                  results: rows,
+                  meta: { changes: rows.length },
+                }))
               : await statement.run(),
           );
         sql.exec("COMMIT");

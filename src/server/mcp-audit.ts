@@ -136,6 +136,8 @@ const irreversible = (tool: string) => (IRREVERSIBLE_TOOLS.includes(tool) ? 1 : 
  * 消せなくても記録は足す（記録を残すことを優先する）。
  * - 前の状態の合計は、IRREVERSIBLE_TOOLS の行を優先して残し、それ以外の行の古いものから previous_json を消す（行は残す）。
  *   IRREVERSIBLE_TOOLS 以外の行を足すときは、IRREVERSIBLE_TOOLS の前の状態を消さない（合計が一時的に上限を超えてもよい）。
+ *   記事ごとの最も古い save_draft の前の状態（保持期間のうちに初めて上書きされる前の内容）も、save_draft などの行を足すときは消さない。
+ *   draft-write の呼び出し元が別の下書きを大きな本文で保存し直しても、自分が上書きした記事の元の内容を押し出せない。
  * - 前の状態を持たない行（拒否以外）は、足す行と同じ種類の中で新しい AUDIT_MAX_ROWS 行までにする。
  */
 async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: Date) {
@@ -149,7 +151,7 @@ async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: D
     await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
     await db
       .prepare(
-        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,tool,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY tool IN (${irreversibleList}) DESC,id DESC) AS total FROM mcp_audit WHERE previous_json IS NOT NULL) WHERE total>?${irreversible(tool) ? "" : ` AND tool NOT IN (${irreversibleList})`})`,
+        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,kind,first,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY kind DESC,first DESC,id DESC) AS total FROM (SELECT id,previous_bytes,tool IN (${irreversibleList}) AS kind,post_id IS NOT NULL AND ROW_NUMBER() OVER (PARTITION BY post_id,tool IN (${irreversibleList}) ORDER BY id)=1 AS first FROM mcp_audit WHERE previous_json IS NOT NULL)) WHERE total>?${irreversible(tool) ? "" : " AND kind=0 AND first=0"})`,
       )
       .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - cost, 0))
       .run();
