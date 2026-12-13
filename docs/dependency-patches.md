@@ -25,6 +25,12 @@ check. Vite+ publishes `@voidzero-dev/vite-plus-core` under its own version
 a false unsupported-version warning. Qwik's package check and all diagnostics
 remain enabled. Remove the patch when qstyle checks the runtime API version.
 
+The same patch makes the dev-server middleware that serves
+`/virtual:qstyle/dev/*.css` accept Vite 8's load result, `{ code }`, as well as a
+plain string. Without it every dev stylesheet answers 404, so pages render
+unstyled until client code injects the CSS. Remove this part when qstyle reads
+`code` from the load result itself.
+
 ## qstyle: 開発サーバーのCSS配信
 
 qstyle 0.2.0 の開発用ミドルウェアは `pluginContainer.load` の戻り値を文字列と仮定し、それ以外を404にする。vite-plus 1.10 のViteは `{ code }` を返すため、devのSSRが出力する `/virtual:qstyle/…css` の `<link>` がすべて404になり、編集ランタイムがCSSを注入するまで記事が無装飾で表示される（閲覧と編集の座標比較も崩れる）。[vite.config.ts](../vite.config.ts) の `qstyle-dev-css` が同じURLを先に処理し、文字列と `{ code }` の両方を返す。本番ビルドは影響を受けない。qstyleが戻り値の形を両方扱うようになったら削除する。
@@ -52,3 +58,10 @@ prefetching to `prefetchRoute()` upstream.
 keep completed `cf d1` commands running. The watcher still receives events while
 the development server is running. Remove when unpatched local migration and SQL
 commands exit normally after completion.
+
+## Qwik Router: error pages (workarounds, not patches)
+
+These are not patched dependencies, but they depend on `@qwik.dev/router@2.0.0-beta.45` behaviour. Recheck them on every router upgrade.
+
+- **Failed loader fetch on client navigation.** When a loader throws a `ServerError` (a missing article, a 403), the router rethrows it as an unhandled rejection and renders nothing, so the address changes while the old page stays (a blank page in a production build). [route-error-fallback.ts](../src/browser/route-error-fallback.ts) turns that rejection into a full document load, which renders `error.tsx` with the real status. Remove it when the router renders the error route itself. The guards are tests 7 and 7c in [not-found.spec.ts](../tests/layout/not-found.spec.ts), which need a production build.
+- **Prerendered `404.html`.** The adapter prerenders `routes/404.tsx` to `dist/404.html`, which the asset binding would serve with status 200. [finalize-worker.mjs](../scripts/finalize-worker.mjs) deletes it, and the Worker entry renders the 404 page for `/404.html`, because the router's static-path list is generated before the deletion. CI checks that `dist/404.html` is absent.
