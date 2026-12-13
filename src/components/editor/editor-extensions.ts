@@ -28,6 +28,7 @@ import { TableKit, TableCell, TableHeader } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
 import {
   type AnyExtension,
+  Extension,
   InputRule,
   type MarkdownToken,
   Node,
@@ -38,6 +39,7 @@ import {
 import StarterKit from "@tiptap/starter-kit";
 import type { MarkdownParseHelpers } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, TextSelection } from "@tiptap/pm/state";
 
 import {
   codeBlockDOMSpec,
@@ -432,6 +434,69 @@ const ArticleParagraph = Paragraph.extend({
   },
 });
 
+/**
+ * 範囲選択を置き換える文字入力（キー操作を伴わない insertText）をProseMirrorの変更として適用する。
+ *
+ * 段落の内容DOMは墨の背景を描く `span.ink`。このspanに装飾CSSが当たっていない状態で段落の文字を
+ * すべて選んで文字を入れると、Chromeは空になったspanを消して `p` の直下に文字を置き、
+ * prosemirror-view は内容DOMの外の文字を読まずに本文全体を空の段落にする（devでqstyleのCSSが
+ * 404だった間のCIで、公開本文が空になった原因）。CSSの読込失敗や他のブラウザーの編集動作に
+ * 本文の保持を依存させない。変換中の入力はブラウザーに任せる。
+ */
+const SelectionTextInput = Extension.create({
+  name: "selectionTextInput",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          handleDOMEvents: {
+            beforeinput(view, event) {
+              const text = event.data;
+              if (event.inputType !== "insertText" || !text || event.isComposing || view.composing)
+                return false;
+              const selection = view.dom.ownerDocument.getSelection();
+              if (
+                !selection ||
+                selection.isCollapsed ||
+                !selection.anchorNode ||
+                !selection.focusNode
+              )
+                return false;
+              if (
+                !view.dom.contains(selection.anchorNode) ||
+                !view.dom.contains(selection.focusNode)
+              )
+                return false;
+              let anchor: number;
+              let head: number;
+              try {
+                anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+                head = view.posAtDOM(selection.focusNode, selection.focusOffset);
+              } catch {
+                return false;
+              }
+              const { doc } = view.state;
+              const range = TextSelection.between(
+                doc.resolve(Math.min(anchor, head)),
+                doc.resolve(Math.max(anchor, head)),
+              );
+              if (range.empty) return false;
+              event.preventDefault();
+              const { from, to } = range;
+              const insert = () => view.state.tr.setSelection(range).insertText(text, from, to);
+              if (
+                !view.someProp("handleTextInput", (handle) => handle(view, from, to, text, insert))
+              )
+                view.dispatch(insert().scrollIntoView());
+              return true;
+            },
+          },
+        },
+      }),
+    ];
+  },
+});
+
 export function createEditorExtensions(options: EditorExtensionOptions = {}): AnyExtension[] {
   return [
     StarterKit.extend({
@@ -476,6 +541,7 @@ export function createEditorExtensions(options: EditorExtensionOptions = {}): An
     ...semanticMarks,
     InlineFormatting,
     ArticleParagraph,
+    SelectionTextInput,
     ArticleHeading.configure({ levels: [2, 3, 4], HTMLAttributes: { class: "ink" } }),
     SharedCodeBlock.configure({
       onMermaidEdit: options.onMermaidEdit,

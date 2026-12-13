@@ -680,9 +680,11 @@ describe("MCP authorization", () => {
       code: "UNAUTHORIZED",
     });
     // 利用者のトークンは /auth/login のセッションとして従来どおり全スコープ。
-    expect(await authorize("delete_post", session(await userToken("owner@example.test")))).toEqual(
-      { clientId: "owner@example.test", level: scopeLevels.publish, manager: true },
-    );
+    expect(await authorize("delete_post", session(await userToken("owner@example.test")))).toEqual({
+      clientId: "owner@example.test",
+      level: scopeLevels.publish,
+      manager: true,
+    });
   });
 
   it("reports a service token that Access did not accept instead of answering anonymously", async () => {

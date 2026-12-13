@@ -4,15 +4,14 @@ import { expect, test, type Page } from "@playwright/test";
 const SAVE_WAIT = { timeout: 25_000 };
 
 /**
- * 本文を利用者と同じ操作（クリック、全選択、入力）で置き換え、エディターの内容まで確かめる。
- * locator.fill は編集領域全体をDOMの範囲で選んで insertText する。9f11b49 で prosemirror-view が
- * 1.42 から 1.44 に上がってから、既存の本文をこの方法で置き換えた後の公開本文が空になっていた。
+ * 本文を locator.fill で置き換え、エディターの内容まで確かめる。fill は編集領域全体をブラウザーの
+ * 「すべて選択」と同じDOM範囲で選び、キー入力なしで文字を入れる（音声入力・絵文字の挿入と同じ経路）。
+ * devでqstyleのCSSが404だった間、この操作で段落の内容DOM（span.ink）が消えて本文全体が空になり、
+ * 空の本文が公開されていた。
  */
 async function replaceBody(page: Page, text: string) {
   const body = page.locator("article .ProseMirror");
-  await body.click();
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.type(text);
+  await body.fill(text);
   await expect(body).toHaveText(text);
 }
 
