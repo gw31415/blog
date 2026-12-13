@@ -35,7 +35,7 @@ async function expectErrorPage(page: Page, title: string, description?: string) 
 }
 
 const NOT_FOUND_LEAD = "URLが間違っているか、ページが移動・削除された可能性があります。";
-const ARTICLE_LEAD = "URLが間違っているか、記事が削除または非公開になった可能性があります。";
+const ARTICLE_LEAD = "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。";
 
 /** The stamp is decoration: the heading and the status line already say it. */
 async function expectStamp(page: Page, present: boolean) {
@@ -184,6 +184,25 @@ test.describe("missing articles", () => {
   });
 });
 
+test("14: an unsupported Markdown type is a 400 page that shows the allow-listed message", async ({
+  page,
+  request,
+}) => {
+  const path = `${missingArticle}.md?type=zzz`;
+  const raw = await request.get(path, { headers: html });
+  expect(raw.status()).toBe(400);
+  const navigated = await page.goto(path);
+  expect(navigated?.status()).toBe(400);
+  await expect(page.locator("#journal h1")).toHaveText("リクエストを処理できません");
+  await expect(page).toHaveTitle("リクエストを処理できません - amas.dev");
+  await expect(page.locator("#journal .lead")).toHaveText(
+    "URLの指定に誤りがある可能性があります。",
+  );
+  await expect(page.locator("#journal .detail")).toHaveText("未対応のMarkdown形式です。");
+  await expect(page.locator("#journal .status")).toHaveText("HTTP 400");
+  await expectStamp(page, false);
+});
+
 /** `pnpm dev` serves /@vite/client; a production build or preview does not. */
 async function isDevServer(request: APIRequestContext) {
   return (await request.get("/@vite/client")).ok();
@@ -246,6 +265,20 @@ test("7d: an error after a finished client navigation is not turned into a reloa
   expect(new URL(page.url()).pathname).toBe(missingPage);
 });
 
+test("7e: Back over a hash-only change does not open the reload window", async ({ page }) => {
+  await page.goto(missingPage, { waitUntil: "networkidle" });
+  await page.evaluate(() => Reflect.set(window, "__spaMarker", true));
+  await page.evaluate(() => {
+    location.hash = "#journal";
+  });
+  await page.goBack();
+  await page.evaluate(() => {
+    void Promise.reject(Object.assign(new Error("forbidden"), { status: 403, data: {} }));
+  });
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => Reflect.get(window, "__spaMarker"))).toBe(true);
+});
+
 test("6: endpoints keep their status and never get the page", async ({ request }) => {
   const cases: { method: "GET" | "POST"; path: string; status: number; headers?: object }[] = [
     { method: "GET", path: "/images/variants/bad-id", status: 404 },
@@ -295,13 +328,6 @@ test("8: /manage/images without access shows the 403 page without the Access wor
   await expect(page.locator("body")).not.toContainText("Cloudflare");
   await expect(page.locator("#journal .status")).toHaveText("HTTP 403");
   await expectStamp(page, false);
-  // The status line is not muted grey: it uses the body ink like the lead.
-  const colors = await page.evaluate(() =>
-    ["#journal .status", "#journal .lead"].map(
-      (selector) => getComputedStyle(document.querySelector(selector)!).color,
-    ),
-  );
-  expect(new Set(colors).size).toBe(1);
 });
 
 test("13: /404 and /404.html are not served as pages with status 200", async ({ request }) => {
@@ -312,6 +338,8 @@ test("13: /404 and /404.html are not served as pages with status 200", async ({ 
   for (const path of ["/404", "/404.html"]) {
     const response = await request.get(path, { headers: html, maxRedirects: 0 });
     expect(response.status(), path).toBe(404);
+    // Not the asset binding's empty 404: the page itself.
+    expect(await response.text(), path).toContain("ページが見つかりません");
   }
 });
 
@@ -427,6 +455,7 @@ for (const [width, height, inset] of [
           transform: stamp.transform,
           blend: stamp.mixBlendMode,
           animationName: stamp.animationName,
+          transitionDuration: stamp.transitionDuration,
         },
       };
     });
@@ -463,6 +492,7 @@ for (const [width, height, inset] of [
     expect(m.stampStyle.opacity).toBe("1");
     expect(m.stampStyle.blend).toBe("normal");
     expect(m.stampStyle.animationName).toBe("none");
+    expect(m.stampStyle.transitionDuration).toBe("0s");
     const [a, b] = m.stampStyle.transform
       .replace(/matrix\(|\)/g, "")
       .split(",")

@@ -17,6 +17,13 @@ export const fetch: typeof router = (request, ...args) => {
     url.pathname = "/ai-catalog.json";
     request = new Request(url, request);
   }
+  // scripts/finalize-worker.mjs removes the prerendered 404.html, but the static-path list the
+  // router was built with still names it: the asset binding would answer with an empty 404.
+  // Render the 404 page for it instead.
+  if (url.pathname === "/404.html") {
+    url.pathname = "/404";
+    request = new Request(url, request);
+  }
   return router(request, ...args);
 };
 

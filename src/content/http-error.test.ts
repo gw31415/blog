@@ -16,7 +16,7 @@ describe("errorPageCopy", () => {
     const copy = errorPageCopy("thrown", 404, "記事が見つかりません。");
     expect(copy).toMatchObject({
       title: "記事が見つかりません",
-      lead: "URLが間違っているか、記事が削除または非公開になった可能性があります。",
+      lead: "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。",
       stamp: true,
       statusLine: "HTTP 404",
     });

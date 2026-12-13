@@ -62,6 +62,10 @@ const httpErrorStyles = css`
   & .postmark {
     --stamp-gap: var(--desk);
     --stamp-size: clamp(16px, 5.6vw, 24px);
+    /* The double rule grows with the letters, so a large stamp does not look spindly. */
+    --stamp-rule: max(2px, calc(var(--stamp-size) * 0.1));
+    --stamp-rule-gap: max(2px, calc(var(--stamp-size) * 0.08));
+    --stamp-rule-inner: max(1px, calc(var(--stamp-size) * 0.05));
     max-width: 100%;
     box-sizing: border-box;
     margin: calc(var(--body-leading) * 1.5) 0 0;
@@ -94,10 +98,10 @@ const httpErrorStyles = css`
     outline: 2px solid var(--red);
     outline-offset: 4px;
   }
-  /* Wide screens have room: the stamp is the page's one picture, so it gets more of it. */
+  /* Wide screens have room for a larger stamp, but it stays below the heading's weight. */
   @media (min-width: 601px) {
     & .postmark {
-      --stamp-size: 34px;
+      --stamp-size: 26px;
       margin-top: calc(var(--body-leading) * 2);
     }
     & .actions {

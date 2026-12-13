@@ -49,7 +49,7 @@ export function errorPageCopy(
   if (status === 404)
     return page(
       "記事が見つかりません",
-      "URLが間違っているか、記事が削除または非公開になった可能性があります。",
+      "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。",
       404,
       { stamp: true },
     );

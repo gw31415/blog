@@ -16,15 +16,12 @@ export default component$(() => {
   const enabled = useDevManager();
   const manager = useWebMcpManager();
   // Client navigation to a route whose loader throws would otherwise leave the old page.
-  // eslint-disable-next-line qwik/no-use-visible-task
-  useVisibleTask$(({ cleanup }) => cleanup(installRouteErrorFallback()), {
-    strategy: "document-ready",
-  });
   // Once the router reports the navigation over, the fallback stops treating errors as its own.
   const location = useLocation();
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(
     ({ track }) => {
+      installRouteErrorFallback();
       if (!track(() => location.isNavigating)) markNavigationSettled();
     },
     { strategy: "document-ready" },

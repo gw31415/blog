@@ -48,3 +48,10 @@ prefetching to `prefetchRoute()` upstream.
 keep completed `cf d1` commands running. The watcher still receives events while
 the development server is running. Remove when unpatched local migration and SQL
 commands exit normally after completion.
+
+## Qwik Router: error pages (workarounds, not patches)
+
+These are not patched dependencies, but they depend on `@qwik.dev/router@2.0.0-beta.45` behaviour. Recheck them on every router upgrade.
+
+- **Failed loader fetch on client navigation.** When a loader throws a `ServerError` (a missing article, a 403), the router rethrows it as an unhandled rejection and renders nothing, so the address changes while the old page stays (a blank page in a production build). [route-error-fallback.ts](../src/browser/route-error-fallback.ts) turns that rejection into a full document load, which renders `error.tsx` with the real status. Remove it when the router renders the error route itself. The guards are tests 7 and 7c in [not-found.spec.ts](../tests/layout/not-found.spec.ts), which need a production build.
+- **Prerendered `404.html`.** The adapter prerenders `routes/404.tsx` to `dist/404.html`, which the asset binding would serve with status 200. [finalize-worker.mjs](../scripts/finalize-worker.mjs) deletes it, and the Worker entry renders the 404 page for `/404.html`, because the router's static-path list is generated before the deletion. CI checks that `dist/404.html` is absent.
