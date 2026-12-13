@@ -8,6 +8,7 @@ import {
   deletePost,
   normalizeAlias,
   savePostContent,
+  SaveRejected,
   type Post,
 } from "./posts";
 import { exportArticle, type ExportTarget } from "../content/export-article";
@@ -220,13 +221,19 @@ async function saveEditable(db: D1Database, post: Post, input: Input, intent: "s
     if (error instanceof ToolError) throw error;
     if (error instanceof Error && error.message.startsWith("CONFLICT:"))
       throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
+    // 別名の重複は再取得ではなく別名の修正で解決する入力の誤り。
+    if (error instanceof SaveRejected && error.status === 422)
+      throw new ToolError("INVALID_INPUT", error.message);
     if (error instanceof ValidationError) throw new ToolError("REJECTED", error.message);
     // D1・R2 の失敗や実装の不具合は内部の文言を含みうるため、ToolError にしない（MCP は管理者以外に一般的な文言を返す）。
     throw error;
   }
   // 版の条件付き更新が通った場合だけ、その版に対応する公開URLを返す。
   return {
-    ...result,
+    version: result.version,
+    status: result.status,
+    hasDraft: result.hasDraft,
+    publishedAt: result.publishedAt,
     id: post.id,
     url: canonicalPath({ id: post.id, canonical_alias: canonicalAlias }),
   };

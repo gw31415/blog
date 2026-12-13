@@ -29,8 +29,9 @@ function editor() {
   });
   vi.stubGlobal("window", { location: { pathname: "/article" } });
   let version = "v1";
-  const save = vi.fn(async () => {
+  const save = vi.fn<EditorBinding["save"]>(async (intent = "save") => {
     version = "v2";
+    if (intent === "save") binding.ui.mode = "view";
   });
   const binding: EditorBinding = {
     id: "ARTICLE",
@@ -49,7 +50,9 @@ function editor() {
       status: "draft",
     },
     version: () => version,
-    enter: async () => {},
+    enter: async () => {
+      binding.ui.mode = "edit";
+    },
     save,
   };
   disconnect = registerEditorTools(binding);
@@ -72,6 +75,36 @@ it("binds otherwise identical editor content to the article and its saved revisi
   expect(saved.stateToken).not.toBe(first.stateToken);
   binding.id = "OTHER";
   expect((await state()).stateToken).not.toBe(saved.stateToken);
+});
+
+it("does not report save completion while artifact reconciliation leaves the editor open", async () => {
+  const { binding, execute, save, state } = editor();
+  save.mockImplementationOnce(async () => {});
+  const first = await state();
+  const incomplete = await execute("save_post", { expectedState: first.stateToken });
+  expect(incomplete).toMatchObject({ ok: false, error: { code: "BUSY" } });
+  expect(binding.ui.mode).toBe("edit");
+  expect(await execute("save_post", { expectedState: (await state()).stateToken })).toMatchObject({
+    ok: true,
+  });
+  expect(binding.ui.mode).toBe("view");
+});
+
+it("notifies the autosaver immediately after a metadata-only change", async () => {
+  const { binding, execute, state } = editor();
+  let dirty = false;
+  const observed = vi.fn(() => {
+    expect(binding.ui.title).toBe("次の題");
+    dirty = true;
+  });
+  binding.dirty = () => dirty;
+  binding.metadataChanged = observed;
+  const first = await state();
+  expect(
+    await execute("update_draft", { expectedState: first.stateToken, title: "次の題" }),
+  ).toMatchObject({ ok: true });
+  expect(observed).toHaveBeenCalledTimes(1);
+  expect(await execute("get_editor_state")).toMatchObject({ ok: true, data: { dirty: true } });
 });
 
 it.each([

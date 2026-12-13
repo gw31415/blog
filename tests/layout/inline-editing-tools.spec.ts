@@ -1,12 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { openEditorFixture } from "./editor-fixture";
 
 for (const width of [1280, 467]) {
-  test(`inline editing tools at ${width}`, async ({ page }) => {
+  test(`inline editing tools at ${width}`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/blog/document-showcase");
-    await page.locator(".article-header-edit").click();
+    await openEditorFixture(page, baseURL);
     const body = page.locator("article .ProseMirror");
-    await expect(body).toHaveAttribute("contenteditable", "true");
+    await expect(body).toHaveAttribute("contenteditable", "true", { timeout: 45000 });
     const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
     await expect(toolbar.getByRole("button")).toHaveCount(5);
     for (const name of ["元に戻す", "やり直す", "表を挿入", "画像をアップロード", "リンクを挿入"]) {
@@ -15,6 +15,10 @@ for (const width of [1280, 467]) {
       await expect(button.locator("svg")).toHaveCount(1);
     }
     await expect(toolbar).not.toContainText("コマンド");
+    const undo = toolbar.getByRole("button", { name: "元に戻す" });
+    const redo = toolbar.getByRole("button", { name: "やり直す" });
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
     const paragraph = body.locator("p").first();
     await paragraph.click({ position: { x: 2, y: 2 } });
     await page.keyboard.press("ArrowLeft");
@@ -29,7 +33,13 @@ for (const width of [1280, 467]) {
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
     await expect(body.locator("h3").first()).not.toContainText("/heading");
-    await page.keyboard.press("ControlOrMeta+z");
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(paragraph).toContainText("/heading-3");
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await expect(body.locator("h3").first()).not.toContainText("/heading");
+    await undo.click();
     await expect(paragraph).toContainText("/heading-3");
     await paragraph.click({ position: { x: 2, y: 2 } });
     await page.keyboard.press("ArrowLeft");
@@ -38,16 +48,30 @@ for (const width of [1280, 467]) {
     await toolbar.getByRole("button", { name: "リンクを挿入" }).click();
     const link = page.getByRole("dialog", { name: "リンクを挿入" });
     await expect(link.getByLabel("文章")).toHaveValue(selected!);
-    await link.getByLabel("URL").fill("https://example.com/selected");
+    await expect(link.getByLabel("URL")).toBeFocused();
+    await link.getByLabel("URL").fill("invalid url");
+    await link.getByRole("button", { name: "適用" }).click();
+    await expect(link.getByRole("alert")).toContainText("URLの形式を確認してください");
+    await expect(link.getByLabel("URL")).toBeFocused();
+    await expect(link.getByLabel("文章")).toHaveValue(selected!);
+    await expect
+      .poll(async () => {
+        const bounds = (await link.boundingBox())!;
+        return (await toolbar.boundingBox())!.y - bounds.y - bounds.height;
+      })
+      .toBeGreaterThanOrEqual(6);
+    const selectedHref = "https://example.com/selected-" + width;
+    await link.getByLabel("URL").fill(selectedHref);
     expect((await link.boundingBox())!.width).toBeLessThanOrEqual(280);
     await link.getByRole("button", { name: "適用" }).click();
-    await expect(body.locator('a[href="https://example.com/selected"]')).toHaveText(selected!);
+    await expect(body.locator('a[href="' + selectedHref + '"]')).toHaveText(selected!);
     await page.keyboard.press("ArrowRight");
     await toolbar.getByRole("button", { name: "リンクを挿入" }).click();
     await link.getByLabel("文章").fill("新しいリンク");
-    await link.getByLabel("URL").fill("https://example.com/new");
+    const newHref = "https://example.com/new-" + width;
+    await link.getByLabel("URL").fill(newHref);
     await link.getByRole("button", { name: "適用" }).click();
-    await expect(body.locator('a[href="https://example.com/new"]')).toHaveText("新しいリンク");
+    await expect(body.locator('a[href="' + newHref + '"]')).toHaveText("新しいリンク");
     const markers = page.locator(".editor-invisible-characters span");
     await expect(markers.first()).toBeVisible();
     const right = (await body.boundingBox())!.x + (await body.boundingBox())!.width;

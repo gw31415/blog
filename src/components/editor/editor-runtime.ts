@@ -119,7 +119,12 @@ function runCommand(editor: Editor, command: EditorCommand): boolean {
     return true;
   }
 
-  const chain = editor.chain().focus();
+  // A no-op must not steal focus or reopen the software keyboard.
+  if (command.type === "undo" && !editor.can().undo()) return false;
+  if (command.type === "redo" && !editor.can().redo()) return false;
+  const chain = editor.chain().focus(undefined, {
+    scrollIntoView: command.type !== "undo" && command.type !== "redo",
+  });
   switch (command.type) {
     case "undo":
       return chain.undo().run();
@@ -187,6 +192,16 @@ export async function mountArticleEditor(
 ): Promise<EditorHandle> {
   let editor: Editor;
   let palette: ReturnType<typeof createCommandPalette> | undefined;
+  let lastHistory: { undo: boolean; redo: boolean } | undefined;
+  const updateHistory = (instance: Editor) => {
+    if (!options.onHistoryChange) return;
+    const commands = instance.can();
+    const undo = commands.undo();
+    const redo = commands.redo();
+    if (lastHistory?.undo === undo && lastHistory.redo === redo) return;
+    lastHistory = { undo, redo };
+    options.onHistoryChange(lastHistory);
+  };
   editor = new Editor({
     element: null,
     extensions: createEditorExtensions({
@@ -230,6 +245,9 @@ export async function mountArticleEditor(
         : normalizeDocument(options.workingState.document, { editing: true }),
     editable: false,
     injectCSS: false,
+    onTransaction: ({ editor: instance, transaction }) => {
+      if (transaction.docChanged) updateHistory(instance);
+    },
     // setEditable also emits "update"; only real edits should wake autosave.
     onUpdate: ({ transaction }) => {
       if (transaction.docChanged) options.onUpdate();
@@ -301,8 +319,10 @@ export async function mountArticleEditor(
           field.contentEditable = editable ? "plaintext-only" : "false";
           field.hidden = !editable && !field.textContent?.trim();
         });
-      if (editable) resumePending();
-      else {
+      if (editable) {
+        updateHistory(editor);
+        resumePending();
+      } else {
         pendingObserver?.disconnect();
         pendingObserver = undefined;
       }
@@ -317,6 +337,13 @@ export async function mountArticleEditor(
       }
       const result = runCommand(editor, command);
       return result;
+    },
+    isBusy() {
+      // 自動保存の判定用。getWorkingState と違い文書全体を書き出さない。
+      return (palette?.isUploading() ?? false) || palette?.getState() != null;
+    },
+    isComposing() {
+      return editor.view.composing;
     },
     getWorkingState() {
       return {

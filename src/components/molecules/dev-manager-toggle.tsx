@@ -35,6 +35,18 @@ const toggleStyles = css`
   font-family: var(--sans);
   font-size: 13px;
   cursor: pointer;
+  /* 開発用の切り替えが狭い画面でドックの挿入ボタンを覆わないようにする。 */
+  @media (max-width: 1000px) {
+    &:is(body:has(.editor-dock) label) {
+      bottom: calc(48px + max(12px, env(safe-area-inset-bottom)));
+    }
+  }
+  /* 開いている挿入欄・ソース欄を開発用ラベルで覆わない。閉じればその場に戻る。 */
+  &:is(body:has(.document-insert-popover[open], .editor-dock--source) label),
+  &:is(body:has(.document-upload-status) label),
+  &:is(body:has(.editor-formatting [data-unavailable-reason]:focus-visible) label) {
+    visibility: hidden;
+  }
   & input {
     margin: 0;
     accent-color: var(--red);

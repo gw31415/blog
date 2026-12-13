@@ -53,6 +53,31 @@ export default defineConfig(async ({ command, mode }) => {
           return edits.length ? applyEditsWithMap(code, id, edits) : undefined;
         },
       },
+      {
+        // qstyle 0.2.0 の開発用CSS配信は pluginContainer.load の戻り値を文字列と仮定する。
+        // vite-plus 1.10 のViteは { code } を返すため、SSRの <link> がすべて404になり、
+        // 編集ランタイムがCSSを注入するまで閲覧画面が無装飾になる。qstyleより先に同じURLを返す。
+        name: "qstyle-dev-css",
+        apply: "serve",
+        enforce: "pre",
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const path = req.url?.split("?")[0] ?? "";
+            if (!path.startsWith("/virtual:qstyle/") || !path.endsWith(".css")) return next();
+            server.pluginContainer
+              .load(`\0${path.slice(1)}`)
+              .then((loaded) => {
+                const css = typeof loaded === "string" ? loaded : loaded?.code;
+                if (typeof css !== "string") return next();
+                res.statusCode = 200;
+                res.setHeader("Content-Type", "text/css; charset=utf-8");
+                res.setHeader("Cache-Control", "no-cache");
+                res.end(css);
+              })
+              .catch(next);
+          });
+        },
+      },
       qstyle(),
       qwikRouter({ trailingSlash: false, platform: proxy ? { env: proxy.env } : undefined }),
       // The shared stylesheet is ~18 KiB compressed. Shipping it with the SSR

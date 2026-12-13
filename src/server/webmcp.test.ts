@@ -31,6 +31,7 @@ function setup() {
     "0006_media_lease_grace.sql",
     "0007_retire_legacy_media.sql",
     "0008_post_drafts.sql",
+    "0010_post_save_token.sql",
   ])
     sql.exec(readFileSync("migrations/" + file, "utf8"));
   class Statement {
@@ -484,7 +485,7 @@ it("reports canonical URLs for the revision each save and publication committed"
   }
 });
 
-it("reports version and alias conflicts as CONFLICT and other validation errors as REJECTED", async () => {
+it("keeps version conflicts, alias input errors, and validation rejections distinct", async () => {
   const { db, sql } = setup(),
     event = toolEvent(db);
   const missing = postId("FFF");
@@ -514,7 +515,7 @@ it("reports version and alias conflicts as CONFLICT and other validation errors 
       { identifier: b, expectedVersion: await version(b), alias: "same-name" },
       manager,
     ),
-  ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("エイリアス") });
+  ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("URL別名") });
   expect(sql.prepare("SELECT canonical_alias FROM post_drafts WHERE id=?").get(b)).toBeUndefined();
   // 公開前の検証は保存・公開のメッセージのまま、競合とは別の REJECTED で伝える。
   const emptyTitle = { identifier: a, expectedVersion: await version(a) };

@@ -1,10 +1,18 @@
 import { validatePublication } from "./validate-publication";
-import { acceptMedia, mediaReferenceStatements, type MediaStore } from "./media";
+import {
+  acceptMedia,
+  mediaKeys,
+  mediaReferenceStatements,
+  prepareBody,
+  readMedia,
+  readyRenderKeys,
+  type MediaStore,
+} from "./media";
 import { normalizeSingleLine, formatShortDate } from "../content/article";
 import type { RequestEventBase, RequestEventCommon } from "@qwik.dev/router";
 
 import { canonicalPath } from "~/content/post-url";
-import { ValidationError } from "~/content/validation-error";
+import { parseJsonInput, ValidationError } from "~/content/validation-error";
 import { normalizeTags, validatePostContent } from "../content/post-validation";
 
 import {
@@ -125,6 +133,15 @@ export async function findPost(
         .first<PostRow>();
   return row ? decodePost(row) : null;
 }
+/** 保存要求を受け付けない理由。HTTPの状態コードを持つ。 */
+export class SaveRejected extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 export type SaveIntent = "save" | "publish" | "unpublish";
 export function parsePostInput(values: Record<string, unknown>) {
   if (
@@ -139,8 +156,14 @@ export function parsePostInput(values: Record<string, unknown>) {
   const content = validatePostContent(
     {
       ...values,
-      body: typeof values.body === "string" ? JSON.parse(values.body) : values.body,
-      tags: typeof values.tags === "string" ? JSON.parse(values.tags) : values.tags,
+      body:
+        typeof values.body === "string"
+          ? parseJsonInput(values.body, "本文が不正です")
+          : values.body,
+      tags:
+        typeof values.tags === "string"
+          ? parseJsonInput(values.tags, "タグが不正です")
+          : values.tags,
     },
     status === "published",
   );
@@ -155,25 +178,105 @@ export async function createDraft(db: D1Database): Promise<string> {
     .run();
   return id;
 }
-export async function savePostContent(
-  db: D1Database,
-  id: string,
-  values: Record<string, unknown>,
-  objects?: MediaStore,
-): Promise<{
+export interface SaveOutcome {
   version: string;
   status: "draft" | "published";
   hasDraft: boolean;
   publishedAt: string | null;
-}> {
-  const old = await findPost(db, id);
-  if (!old) throw new ValidationError("記事が見つかりません");
-  if (typeof values.expectedVersion !== "string" || values.expectedVersion !== old.updated_at)
-    throw new Error("CONFLICT: 記事が変更されています。入力を保持したまま再読込してください");
+  /** この版を書き込んだ保存試行。クライアントが応答を失った試行の判定に使う。 */
+  saveId: string;
+  /** 本文の描画キーのうち、サーバーが生成物を保持しているもの。 */
+  renderKeys: string[];
+  /** 同じ保存試行の再送で、書き込みをしなかった。 */
+  replayed?: boolean;
+}
+interface SaveStateRow {
+  id: string;
+  status: "draft" | "published";
+  format_version: number;
+  body_format: string;
+  content_schema_version: number;
+  updated_at: string;
+  published_at: string | null;
+  save_token: string | null;
+  has_draft: number;
+}
+const SAVE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+/** Existing plain values also remain readable. The suffix is never a response/recovery ID. */
+const storedSaveId = (value: string | null) => value?.split(":", 1)[0];
+function saveIdentifiers(values: Record<string, unknown>) {
+  const saveId =
+    typeof values.saveId === "string" && SAVE_ID_PATTERN.test(values.saveId)
+      ? values.saveId
+      : undefined;
+  const recover = Array.isArray(values.recoverSaveIds)
+    ? values.recoverSaveIds
+        .filter((value): value is string => typeof value === "string")
+        .filter((value) => SAVE_ID_PATTERN.test(value))
+        .slice(0, 8)
+    : [];
+  return { saveId, recover };
+}
+/** 本文を復号せずに、保存の条件判定に要る列だけを1回で読む。 */
+function readSaveState(db: D1Database, id: string) {
+  return db
+    .prepare(
+      `SELECT p.id,p.status,p.format_version,p.body_format,p.content_schema_version,
+        COALESCE(d.updated_at,p.updated_at) AS updated_at,
+        CASE WHEN d.id IS NULL THEN p.published_at ELSE d.published_at END AS published_at,
+        CASE WHEN d.id IS NULL THEN t.save_token ELSE d.save_token END AS save_token,
+        d.id IS NOT NULL AS has_draft
+      FROM posts p LEFT JOIN post_drafts d ON d.id=p.id
+      LEFT JOIN post_save_tokens t ON t.post_id=p.id AND t.post_version=p.updated_at WHERE p.id=?`,
+    )
+    .bind(id)
+    .first<SaveStateRow>();
+}
+export async function savePostContent(
+  db: D1Database,
+  postId: string,
+  values: Record<string, unknown>,
+  objects?: MediaStore,
+): Promise<SaveOutcome> {
+  const id = isUlid(postId) ? postId.toUpperCase() : (await findPost(db, postId))?.id;
+  if (!id) throw new ValidationError("記事が見つかりません");
   const intent = values.intent ?? "save";
   if (intent !== "save" && intent !== "publish" && intent !== "unpublish")
     throw new ValidationError("保存操作が不正です");
+  const { saveId, recover } = saveIdentifiers(values);
   const input = parsePostInput({ ...values, status: intent === "publish" ? "published" : "draft" });
+  // 本文の正規化・文字列化・描画キーは1回だけ求め、生成物と参照の処理で共有する。
+  const prepared = await prepareBody(input.body);
+  const [old, media] = await Promise.all([
+    readSaveState(db, id),
+    readMedia(db, mediaKeys(prepared)),
+  ]);
+  if (!old) throw new ValidationError("記事が見つかりません");
+  if (
+    old.format_version !== FORMAT_VERSION ||
+    old.content_schema_version !== CONTENT_SCHEMA_VERSION ||
+    old.body_format !== "tiptap-json"
+  )
+    throw new Error("未対応の文書形式です。元データを保持しています。");
+  const replay = (row: SaveStateRow, requestId: string, artifacts: typeof media): SaveOutcome => ({
+    version: row.updated_at,
+    status: row.status,
+    hasDraft: !!row.has_draft,
+    publishedAt: row.published_at,
+    saveId: requestId,
+    renderKeys: readyRenderKeys(prepared, artifacts),
+    replayed: true,
+  });
+  const priorId = storedSaveId(old.save_token);
+  // 応答を失った同じ試行の再送。すでに書き込んだ版をそのまま返す。
+  if (saveId && priorId === saveId) return replay(old, saveId, media);
+  // 応答を失った自身の保存が現在の版を作った場合に限り、その版を基準とみなす。
+  const recovered = !!priorId && recover.includes(priorId);
+  if (
+    typeof values.expectedVersion !== "string" ||
+    (values.expectedVersion !== old.updated_at && !recovered)
+  )
+    throw new Error("CONFLICT: 記事が変更されています。入力を保持したまま再読込してください");
   if (
     values.editingState &&
     typeof values.editingState === "object" &&
@@ -196,10 +299,21 @@ export async function savePostContent(
     if (values.publishedAt !== old.published_at?.slice(0, 10))
       publishedAt = values.publishedAt + "T00:00:00.000Z";
   }
-  const body = JSON.stringify(input.body);
-  const token = crypto.randomUUID();
+  const body = prepared.json;
+  const requestId = saveId ?? crypto.randomUUID();
+  // 同じ要求が同時に届いても、勝った実行だけが参照や公開行を変えられるようにする。
+  const token = requestId + ":" + crypto.randomUUID();
+  prepared.media = media;
   const accepted = objects
-    ? await acceptMedia(db, objects, id, input.body, values.renderArtifacts)
+    ? await acceptMedia(
+        db,
+        objects,
+        id,
+        input.body,
+        values.renderArtifacts,
+        prepared,
+        intent === "save",
+      )
     : undefined;
   // One conditional write arbitrates all concurrent saves and publication requests.
   const statements = [
@@ -244,6 +358,7 @@ export async function savePostContent(
         false,
         "draft",
         token,
+        prepared,
       )),
     );
   } else {
@@ -269,6 +384,18 @@ export async function savePostContent(
         ),
     );
     statements.push(
+      db
+        .prepare(`
+        INSERT INTO post_save_tokens(post_id,post_version,save_token)
+        SELECT ?,?,? WHERE EXISTS(
+          SELECT 1 FROM post_drafts WHERE id=? AND updated_at=? AND save_token=?
+        ) AND EXISTS(SELECT 1 FROM posts WHERE id=? AND updated_at=?)
+        ON CONFLICT(post_id) DO UPDATE SET
+          post_version=excluded.post_version,save_token=excluded.save_token
+      `)
+        .bind(id, now, token, id, now, token, id, now),
+    );
+    statements.push(
       ...(await mediaReferenceStatements(
         db,
         id,
@@ -278,6 +405,7 @@ export async function savePostContent(
         intent === "publish",
         "published",
         token,
+        prepared,
       )),
     );
     statements.push(
@@ -289,15 +417,36 @@ export async function savePostContent(
     );
   }
   const result = await db.batch(statements);
-  if (!result[0]?.meta.changes)
-    throw new Error(
-      "CONFLICT: 記事の変更またはエイリアスの重複があります。入力を保持して再取得してください",
-    );
+  if (!result[0]?.meta.changes) {
+    const current = await readSaveState(db, id);
+    if (saveId && current && storedSaveId(current.save_token) === saveId)
+      return replay(current, saveId, await readMedia(db, mediaKeys(prepared)));
+    if (!current || current.updated_at !== old.updated_at)
+      throw new Error("CONFLICT: 記事が変更されています。入力を保持したまま再読込してください");
+    // 失敗の理由を分けるのは失敗したときだけにし、通常の保存にD1の往復を足さない。
+    // 別名の重複は入力の誤りで、版の競合と違って別名を直せば次の保存で通る。
+    if (
+      alias &&
+      (await db
+        .prepare(
+          "SELECT 1 FROM posts WHERE canonical_alias=? AND id<>? UNION ALL SELECT 1 FROM post_drafts WHERE canonical_alias=? AND id<>? LIMIT 1",
+        )
+        .bind(alias, id, alias, id)
+        .first())
+    )
+      throw new SaveRejected(
+        422,
+        `URL別名「${alias}」は別の記事で使われています。別の名前にしてください`,
+      );
+    throw new Error("CONFLICT: 記事が変更されています。入力を保持したまま再読込してください");
+  }
   return {
     version: now,
     status: intent === "save" ? old.status : intent === "publish" ? "published" : "draft",
     hasDraft: intent === "save",
     publishedAt,
+    saveId: requestId,
+    renderKeys: readyRenderKeys(prepared, prepared.media),
   };
 }
 

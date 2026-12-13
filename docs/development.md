@@ -40,7 +40,7 @@ pnpm db:seed:local
 
 サンプルは下書きの `/blog/document-showcase` です。管理者目線で開き、編集して保存すると数式・MermaidのSVGを管理クライアントが生成します。SQL投入だけではSVGを生成せず、生成前は欠落の診断を表示します。固定ID・別名を使うため、同じDBへの重複投入には対応しません。生成元は [src/content/sample-document.ts](../src/content/sample-document.ts)、SQL生成処理は [scripts/seed-document.mjs](../scripts/seed-document.mjs) です。
 
-`pnpm db:migrate:local` はcf標準の `d1 migrations apply` を使います。`pnpm db:seed:local` もdevと同じ保存先を使います。SQLを直接実行する場合は `pnpm exec cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --local --persist-to .cache/webmcp-test --sql @<SQLファイル>` を使います。
+`pnpm db:migrate:local` はcf標準の `d1 migrations apply` を使います。`pnpm db:seed:local` もdevと同じ保存先を使います。SQLを直接実行する場合は `pnpm exec cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --local --persist-to .cache/webmcp-test --sql "<SQL>"` を使います。`--sql` は `@ファイル` の参照を読まないため、サンプル投入は生成したSQLを文字列で渡します。
 
 `pnpm db:reset:local` は既定のローカルD1の記事・メディア台帳・WebMCPリクエストを破棄し、全マイグレーションと下書きサンプルの投入をやり直します。R2オブジェクトは削除しません。本番には接続しません。分離した検証用DBでは `node scripts/reset-local-db.mjs --discard-test-data --persist-to .cache/webmcp-test` を使います。既存データを保持したい場合は、新しい保存先にマイグレーションを適用してください。
 

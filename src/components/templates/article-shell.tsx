@@ -1,18 +1,29 @@
-import { readArticleMetadata } from "../editor/article-metadata";
+import { readArticleMetadata, writeArticleMetadata } from "../editor/article-metadata";
 import { useNavigate } from "@qwik.dev/router";
 import { observeArticleImages } from "../editor/article-image";
 import { observeArticleAnnotations } from "../editor/article-annotations";
 import { ArticleEditControls } from "~/components/molecules/article-edit-controls";
 import {
   createDraftAutosaver,
+  createSaveIdentifier,
+  sameDraft,
   type DraftAutosaver,
   type DraftSnapshot,
+  type SaveRequest,
   type SaveResult,
   type AutosaveState,
 } from "../editor/draft-autosave";
+import {
+  clearDraftBackup,
+  readDraftBackup,
+  writeDraftBackup,
+  type RecoverableDraft,
+} from "../editor/draft-backup";
 import type { SaveIntent } from "~/server/posts";
 import { StickyHeader } from "~/components/molecules/sticky-header";
 import { BlogTopbar } from "~/components/molecules/topbar";
+import { ConfirmationDialog } from "~/components/molecules/confirmation-dialog";
+import { EditorDock } from "~/components/molecules/editor-dock";
 import {
   $,
   component$,
@@ -21,7 +32,6 @@ import {
   useConstant,
   useSignal,
   useStore,
-  useTask$,
   useVisibleTask$,
   type NoSerialize,
   type QRL,
@@ -74,7 +84,6 @@ export function canSwitchToView(mode: EditorUiState["mode"]): boolean {
 
 interface EditorUiState {
   mode: "view" | "loading" | "edit";
-  editorReady: boolean;
   saving: boolean;
   publishing: boolean;
   saveState: AutosaveState;
@@ -87,6 +96,20 @@ interface EditorUiState {
   tags: string[];
   status: "draft" | "published";
   alias: string;
+  /** 端末に、サーバーの内容と異なる未保存の写しがある。編集はその扱いを選ぶまで始めない。 */
+  restorable: boolean;
+  /** 写しを書いた日時（表示用）。 */
+  restoreSavedAt: string;
+  /** 写しの基準の版より後に、サーバーの記事が更新されている。 */
+  restoreStale: boolean;
+  /** 利用者が閉じたエラー通知の文。同じ文は再表示しない。 */
+  dismissedError: string;
+}
+
+/** 端末の写しの復元・破棄。編集ランタイムの外で動く。 */
+interface BackupActions {
+  restore(): Promise<void>;
+  discard(): void;
 }
 
 interface ArticleShellProps {
@@ -101,9 +124,7 @@ interface ArticleShellProps {
   hasDraft?: boolean;
   autoEditFromQuery?: boolean;
   canEdit?: boolean;
-  onSave$?: QRL<
-    (draft: DraftSnapshot, intent: SaveIntent, keepalive?: boolean) => Promise<SaveResult>
-  >;
+  onSave$?: QRL<(request: SaveRequest) => Promise<SaveResult>>;
 }
 
 // Mount editor effects only for managers, so readers do not resume editor state
@@ -115,21 +136,19 @@ const ArticleEditorLifecycle = component$(
     formattingToolbar: Signal<HTMLElement | undefined>;
     editorMount: Signal<HTMLElement | undefined>;
     autosaver: Signal<NoSerialize<DraftAutosaver> | undefined>;
+    backupActions: Signal<NoSerialize<BackupActions> | undefined>;
     postId?: string;
     version?: string;
     initialContent: JSONContent;
     autoEditFromQuery?: boolean;
     enterEdit$: QRL<() => Promise<void>>;
-    enterView$: QRL<() => Promise<void>>;
-    saveDraft$: QRL<(intent?: SaveIntent) => Promise<void>>;
+    enterView$: QRL<(beforeCapture?: () => void) => Promise<void>>;
+    saveDraft$: QRL<(intent?: SaveIntent, beforeCapture?: () => void) => Promise<void>>;
     onSave$?: ArticleShellProps["onSave$"];
   }) => {
     const { ui, controller, formattingToolbar, editorMount } = props;
-    useTask$(({ cleanup, track }) => {
-      const ready = track(() => ui.editorReady);
-      if (ready) cleanup(() => controller.value?.destroy());
-    });
-
+    /** 最後に見たメタデータ。保存の応答で変わった値はここを先に更新し、変更として数えない。 */
+    const metadataSnapshot = useSignal<string>();
     // Native listeners must run in the same trusted gesture as an iOS toolbar tap;
     // a resumable handler can refocus too late after Safari starts hiding the keyboard.
     // eslint-disable-next-line qwik/no-use-visible-task
@@ -162,6 +181,7 @@ const ArticleEditorLifecycle = component$(
             !start ||
             !touch ||
             !target ||
+            target.getAttribute("aria-disabled") === "true" ||
             Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 8
           ) {
             return;
@@ -206,7 +226,13 @@ const ArticleEditorLifecycle = component$(
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(
       ({ cleanup }) => {
-        if (!props.onSave$) return;
+        if (!props.onSave$) {
+          cleanup(() => controller.value?.destroy());
+          return;
+        }
+        const postId = props.postId;
+        const backupWriter = createSaveIdentifier();
+        let restored: RecoverableDraft | null = null;
         // Retain this article root: a queued unload save must not read the next route.
         const metadataRoot =
           (editorMount.value ?? document.querySelector("[data-editor-mount]"))?.closest(
@@ -219,71 +245,181 @@ const ArticleEditorLifecycle = component$(
           editingState: null,
           alias: ui.alias.trim(),
         });
+        // IMEの変換中は送らない。compositionend が届かない場合に備え、更新の途絶えた変換は終わったとみなす。
+        let composingSince = 0;
+        // view.composing は変換を放置すると立ったままになるので使わず、最後の変換イベントからの時間で判定する。
+        const composing = () => composingSince > 0 && Date.now() - composingSince < 15_000;
+        const writeLocalCopy = (draft: DraftSnapshot) => {
+          if (postId && writeDraftBackup(postId, props.version ?? "", draft, backupWriter)) {
+            restored?.discard();
+            restored = null;
+          }
+        };
         const saver = createDraftAutosaver({
           initial: read(),
           read,
-          blocked: () =>
-            !!controller.value?.getWorkingState()?.pending ||
-            !!controller.value?.getWorkingState()?.uploading,
-          save: (draft, intent, keepalive) => props.onSave$!(draft, intent, keepalive),
+          busy: () => !!controller.value?.isBusy(),
+          composing,
+          online: () => navigator.onLine,
+          save: (request) => props.onSave$!(request),
           state: (state, message) => {
             ui.saveState = state;
             ui.saving = state === "saving";
             ui.error = message ?? "";
-            if (state === "error") ui.publishing = false;
+            // 解消したら、次に同じ失敗が起きたときに通知を出し直す。
+            if (!ui.error) ui.dismissedError = "";
+            if (state === "error" || state === "auth") ui.publishing = false;
           },
           saved: (result, intent) => {
             if (intent !== "save") ui.publishing = false;
             ui.status = result.status;
-            if (!ui.publishedAt && result.publishedAt)
+            if (!ui.publishedAt && result.publishedAt) {
               ui.publishedAt = result.publishedAt.slice(0, 10);
+              // サーバーが決めた公開日は保存済みの内容。メタデータの変更として数えない。
+              metadataSnapshot.value = JSON.stringify([
+                ui.title,
+                ui.subtitle,
+                ui.description,
+                ui.tags,
+                ui.publishedAt,
+                ui.alias,
+              ]);
+            }
             ui.hasDraft = result.hasDraft;
             document.dispatchEvent(new Event("blog:article-saved"));
           },
+          backup: postId
+            ? (draft) => {
+                // 復元か破棄を選ぶまでは編集を始めないので、ここに来るのは選んだ後だけ。
+                // 念のため、選ぶ前の写しは上書きも削除もしない。
+                if (ui.restorable) return;
+                if (draft) writeLocalCopy(draft);
+                else clearDraftBackup(postId, backupWriter);
+              }
+            : undefined,
         });
         props.autosaver.value = noSerialize(saver);
+
+        let candidate: RecoverableDraft | null = null;
+        const findCandidate = () => {
+          if (!postId) return;
+          const current = read();
+          // A lost acknowledgement may leave an already-saved snapshot behind.
+          candidate = readDraftBackup(postId, Date.now(), (draft) => sameDraft(draft, current));
+          ui.restorable = !!candidate;
+          if (!candidate) return;
+          ui.restoreSavedAt = new Date(candidate.savedAt).toLocaleString("ja-JP", {
+            dateStyle: "medium",
+            timeStyle: "short",
+          });
+          ui.restoreStale = !!candidate.baseVersion && candidate.baseVersion !== props.version;
+        };
+        findCandidate();
+        props.backupActions.value = noSerialize({
+          async restore() {
+            const backup = candidate;
+            if (!backup || !postId) return;
+            // 選んだので編集を始められる。編集に入れなければ、写しの選択に戻す。
+            ui.restorable = false;
+            if (ui.mode !== "edit") await props.enterEdit$();
+            if (ui.mode !== "edit") {
+              ui.restorable = true;
+              return;
+            }
+            let replaced = false;
+            try {
+              replaced = !!controller.value?.replaceDocument(backup.draft.body);
+            } catch {
+              replaced = false;
+            }
+            if (!replaced) {
+              ui.error =
+                "端末の写しの本文は形式が合わず復元できませんでした。保存済みの内容で編集しています。";
+              candidate = null;
+              return;
+            }
+            writeArticleMetadata(backup.draft, metadataRoot);
+            Object.assign(ui, {
+              title: backup.draft.title,
+              subtitle: backup.draft.subtitle,
+              description: backup.draft.description,
+              tags: backup.draft.tags,
+              alias: backup.draft.alias ?? ui.alias,
+              publishedAt: backup.draft.publishedAt || ui.publishedAt,
+            });
+            restored = backup;
+            candidate = null;
+            ui.restorable = false;
+            writeLocalCopy(read());
+            saver.touch();
+          },
+          discard() {
+            candidate?.discard();
+            candidate = null;
+            ui.restorable = false;
+            findCandidate();
+          },
+        });
+
         const beforeUnload = (event: BeforeUnloadEvent) => {
-          if (
-            saver.dirty() ||
-            controller.value?.getWorkingState()?.pending ||
-            controller.value?.getWorkingState()?.uploading
-          ) {
+          if (saver.dirty() || controller.value?.isBusy()) {
             event.preventDefault();
             event.returnValue = "";
           }
         };
-        const leaving = () => {
-          if (saver.dirty()) void saver.flush("save", true).catch(() => {});
-        };
+        const leaving = () => saver.leave("unload");
         const hidden = () => {
-          if (document.visibilityState === "hidden") leaving();
+          if (document.visibilityState === "hidden") saver.leave("hidden");
         };
-        const online = () => {
-          void saver.flush().catch(() => {});
+        const online = () => saver.resume(true);
+        const compositionStart = () => {
+          composingSince = Date.now();
+        };
+        const compositionEnd = () => {
+          composingSince = 0;
+          saver.resume();
+        };
+        // ヘッダーのブラウザー所有の欄は、Qwikの入力ハンドラーを待たずに変更として数える。
+        const input = (event: Event) => {
+          if (
+            ui.mode === "edit" &&
+            event.target instanceof Element &&
+            event.target.closest("[data-article-field]")
+          )
+            saver.touch();
         };
         window.addEventListener("beforeunload", beforeUnload);
         window.addEventListener("pagehide", leaving);
         window.addEventListener("online", online);
         document.addEventListener("visibilitychange", hidden);
+        document.addEventListener("compositionstart", compositionStart, true);
+        document.addEventListener("compositionupdate", compositionStart, true);
+        document.addEventListener("compositionend", compositionEnd, true);
+        metadataRoot?.addEventListener("input", input, true);
         cleanup(() => {
-          void saver
-            .flush("save", true)
-            .catch(() => {})
-            .finally(() => saver.dispose());
+          saver.leave("unload");
+          saver.dispose();
+          controller.value?.destroy();
           props.autosaver.value = undefined;
+          props.backupActions.value = undefined;
           window.removeEventListener("beforeunload", beforeUnload);
           window.removeEventListener("pagehide", leaving);
           window.removeEventListener("online", online);
           document.removeEventListener("visibilitychange", hidden);
+          document.removeEventListener("compositionstart", compositionStart, true);
+          document.removeEventListener("compositionupdate", compositionStart, true);
+          document.removeEventListener("compositionend", compositionEnd, true);
+          metadataRoot?.removeEventListener("input", input, true);
         });
       },
       { strategy: "document-ready" },
     );
 
+    // Qwikの状態を通るメタデータの変更（日付・タグ・WebMCP・復元）も同じ予定にまとめる。
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(
       ({ track }) => {
-        track(() =>
+        const current = track(() =>
           JSON.stringify([
             ui.title,
             ui.subtitle,
@@ -293,7 +429,10 @@ const ArticleEditorLifecycle = component$(
             ui.alias,
           ]),
         );
-        if (ui.mode === "edit") props.autosaver.value?.schedule();
+        const previous = metadataSnapshot.value;
+        metadataSnapshot.value = current;
+        if (previous !== undefined && previous !== current && ui.mode === "edit")
+          props.autosaver.value?.touch();
       },
       { strategy: "document-ready" },
     );
@@ -317,11 +456,22 @@ const ArticleEditorLifecycle = component$(
             initialBody: props.initialContent,
             controller: () => controller.value,
             enter: props.enterEdit$,
-            save: $(async (intent: SaveIntent = "save") => {
-              if (intent === "save") await props.enterView$();
-              else await props.saveDraft$(intent);
-            }),
+            async save(intent = "save", beforeCapture) {
+              if (intent === "save") await props.enterView$(beforeCapture);
+              else await props.saveDraft$(intent, beforeCapture);
+            },
             dirty: () => props.autosaver.value?.dirty() ?? false,
+            metadataChanged: () => {
+              metadataSnapshot.value = JSON.stringify([
+                ui.title,
+                ui.subtitle,
+                ui.description,
+                ui.tags,
+                ui.publishedAt,
+                ui.alias,
+              ]);
+              props.autosaver.value?.touch();
+            },
             version: () => props.version ?? "",
           });
       },
@@ -392,11 +542,15 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   }));
   const editorMount = useSignal<HTMLElement>();
   const formattingToolbar = useSignal<HTMLElement>();
+  const history = useSignal({ undo: false, redo: false });
+  const unpublishDialog = useSignal<HTMLDialogElement>();
+  const unpublishError = useSignal("");
+  const restoreDialog = useSignal<HTMLDialogElement>();
   const controller = useSignal<NoSerialize<EditorController>>();
   const autosaver = useSignal<NoSerialize<DraftAutosaver>>();
+  const backupActions = useSignal<NoSerialize<BackupActions>>();
   const ui = useStore<EditorUiState>({
     mode: "view",
-    editorReady: false,
     saving: false,
     publishing: false,
     saveState: "saved",
@@ -409,6 +563,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     tags: article.tags,
     status: props.publicationStatus ?? "published",
     alias: props.canonicalAlias ?? "",
+    restorable: false,
+    restoreSavedAt: "",
+    restoreStale: false,
+    dismissedError: "",
   });
   const presentation = createArticlePresentation(ui);
 
@@ -425,6 +583,13 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     // Let the busy control paint before the editor mounts in one long task; the button
     // then never shows a stale "edit" action for an article that is already editable.
     await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    // 端末に未保存の写しがあれば、復元か破棄を選んでから編集する。選ぶ前に編集すると、
+    // その入力の写しを書く場所が無くなる（古い写しを上書きできない）。
+    if (ui.restorable) {
+      ui.mode = "view";
+      restoreDialog.value?.showModal();
+      return;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         if (!controller.value) {
@@ -434,11 +599,13 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           content: props.initialContent ?? EMPTY_DOCUMENT,
           postId: props.postId,
           workingState: props.article.editingState,
-          // The document stays in the editor; autosave reads it when its timer fires.
-          onUpdate: () => autosaver.value?.schedule(),
+          // 文書はエディターに置いたままにし、自動保存は変更を数えて送るときに読む。
+          onUpdate: () => autosaver.value?.touch(),
+          onHistoryChange: (state) => {
+            history.value = state;
+          },
           onMathEdit: () => {},
         });
-        ui.editorReady = true;
         ui.mode = "edit";
         return;
       } catch (error) {
@@ -459,14 +626,17 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     }
   });
 
-  const saveDraft$ = $(async (intent: SaveIntent = "save") => {
+  const saveDraft$ = $(async (intent: SaveIntent = "save", beforeCapture?: () => void) => {
     try {
       ui.error = "";
+      // 利用者の操作の失敗は、前に閉じた通知と同じ文でも出し直す。
+      ui.dismissedError = "";
       Object.assign(ui, readArticleMetadata(ui, editorMount.value?.closest("main.paper") ?? null));
       if (!autosaver.value) throw new Error("保存の準備中です。もう一度お試しください。");
-      await autosaver.value.flush(intent);
+      await autosaver.value.flush(intent, beforeCapture);
     } catch (error) {
       ui.error = error instanceof Error ? error.message : "保存できませんでした。";
+      if (beforeCapture) throw error;
     }
   });
   const publish$ = $(async () => {
@@ -478,9 +648,23 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       ui.publishing = false;
     }
   });
-  const enterView$ = $(async () => {
-    if (!canSwitchToView(ui.mode) || ui.publishing) return;
-    await saveDraft$();
+  const openRestore$ = $(() => restoreDialog.value?.showModal());
+  const restoreBackup$ = $(async () => {
+    restoreDialog.value?.close();
+    await backupActions.value?.restore();
+  });
+  const discardBackup$ = $(async () => {
+    restoreDialog.value?.close();
+    backupActions.value?.discard();
+    await enterEdit$();
+  });
+  const enterView$ = $(async (beforeCapture?: () => void) => {
+    const guard = typeof beforeCapture === "function" ? beforeCapture : undefined;
+    if (!canSwitchToView(ui.mode) || ui.publishing) {
+      if (guard) guard();
+      return;
+    }
+    await saveDraft$("save", guard);
     if (ui.error || autosaver.value?.dirty()) return;
     controller.value?.enterView();
     ui.mode = "view";
@@ -500,6 +684,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           formattingToolbar={formattingToolbar}
           editorMount={editorMount}
           autosaver={autosaver}
+          backupActions={backupActions}
           postId={props.postId}
           version={props.version}
           initialContent={props.initialContent ?? EMPTY_DOCUMENT}
@@ -511,7 +696,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         />
       )}
       <VirtualKeyboardViewport internalScroll={ui.mode === "edit"}>
-        <StickyHeader q:slot="top" class="article-sticky-header" title={ui.title || "無題"}>
+        <StickyHeader
+          q:slot="top"
+          class="article-sticky-header"
+          title={ui.title || "無題"}
+          prefetch={ui.mode === "view"}
+        >
           {props.canEdit !== false && (
             <ArticleEditControls
               placement="sticky"
@@ -521,8 +711,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               published={ui.status === "published"}
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
+              restorable={ui.restorable}
               onPublish$={publish$}
               onRetry$={$(() => saveDraft$())}
+              onRestore$={openRestore$}
               onEditIntent$={preloadEditor$}
               onEditRequest$={enterEdit$}
               onDoneRequest$={enterView$}
@@ -535,6 +727,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             title={ui.title || "無題"}
             showTitle={false}
             variant="inline"
+            prefetch={ui.mode === "view"}
           >
             {props.canEdit !== false && (
               <ArticleEditControls
@@ -545,8 +738,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 published={ui.status === "published"}
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
+                restorable={ui.restorable}
                 onPublish$={publish$}
                 onRetry$={$(() => saveDraft$())}
+                onRestore$={openRestore$}
                 onEditIntent$={preloadEditor$}
                 onEditRequest$={enterEdit$}
                 onDoneRequest$={enterView$}
@@ -566,13 +761,9 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             editable={ui.mode === "edit"}
             onPublicationToggle$={$(async () => {
               if (ui.publishing || ui.mode !== "edit") return;
-              if (ui.status === "published" && window.confirm("この記事を非公開にしますか？")) {
-                ui.publishing = true;
-                try {
-                  await saveDraft$("unpublish");
-                } finally {
-                  ui.publishing = false;
-                }
+              if (ui.status === "published") {
+                unpublishError.value = "";
+                unpublishDialog.value?.showModal();
               } else if (ui.status === "draft") await publish$();
             })}
             onDateInput$={$((value) => {
@@ -613,80 +804,78 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         </BlogPaper>
 
         {ui.mode === "edit" && (
-          <aside q:slot="bottom" class="editor-dock" aria-label="記事編集ツール">
-            <div
-              ref={formattingToolbar}
-              class="editor-formatting"
-              role="toolbar"
-              aria-label="本文の書式"
-              preventdefault:mousedown
-              onMouseDown$={() => {}}
-            >
-              <button
-                type="button"
-                title="元に戻す"
-                aria-label="元に戻す"
-                onClick$={() => command$({ type: "undo" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 0 12" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="やり直す"
-                aria-label="やり直す"
-                onClick$={() => command$({ type: "redo" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="表を挿入"
-                aria-label="表を挿入"
-                data-insert-table
-                onClick$={() => command$({ type: "palette", command: "table" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="画像をアップロード"
-                aria-label="画像をアップロード"
-                onClick$={() => command$({ type: "palette", command: "upload-image" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M3 3h18v18H3zM3 17l6-6 5 5 3-3 4 4" />
-                  <circle cx="16" cy="8" r="1.5" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                title="リンクを挿入"
-                aria-label="リンクを挿入"
-                data-insert-link
-                onClick$={() => command$({ type: "palette", command: "link" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 1 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"
-                    transform="translate(1 0)"
-                  />
-                </svg>
-              </button>
-            </div>
-          </aside>
+          <EditorDock
+            q:slot="bottom"
+            toolbarRef={formattingToolbar}
+            history={history}
+            onCommand$={command$}
+          />
         )}
       </VirtualKeyboardViewport>
 
-      {ui.error && (
-        <p class="editor-error" role="alert">
-          {ui.error}
-        </p>
+      {ui.error && ui.error !== ui.dismissedError && (
+        <div class="editor-error" role="alert">
+          <p>{ui.error}</p>
+          <div class="editor-error-actions">
+            {ui.saveState === "auth" && (
+              // 入力を残したまま別のタブでログインし、戻って「再試行」を押す。
+              <a href="/auth/login" target="_blank" rel="noopener">
+                ログイン
+              </a>
+            )}
+            <button
+              type="button"
+              onClick$={() => {
+                ui.dismissedError = ui.error;
+              }}
+            >
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
+      {props.canEdit !== false && (
+        <ConfirmationDialog
+          id="restore-backup"
+          dialog={restoreDialog}
+          title="この端末に未保存の写しがあります"
+          subject={`${ui.restoreSavedAt} の写し`}
+          description={
+            ui.restoreStale
+              ? "写しを残した後に、記事が別の場所で更新されています。復元すると、その更新を写しの内容で置き換えます。"
+              : "前に保存できなかった編集です。復元して続けるか、写しを破棄して保存済みの内容で編集します。"
+          }
+          confirmLabel="復元"
+          secondaryLabel="写しを破棄"
+          busy={false}
+          error=""
+          onConfirm$={restoreBackup$}
+          onSecondary$={discardBackup$}
+        />
+      )}
+      {props.canEdit !== false && (
+        <ConfirmationDialog
+          id="unpublish"
+          dialog={unpublishDialog}
+          title="記事を非公開にしますか"
+          subject={ui.title || "無題"}
+          description="読者からは見えなくなります。内容は残り、あとで公開し直せます。"
+          confirmLabel="非公開にする"
+          busy={ui.publishing}
+          error={unpublishError.value}
+          onConfirm$={$(async () => {
+            if (ui.publishing) return;
+            unpublishError.value = "";
+            ui.publishing = true;
+            try {
+              await saveDraft$("unpublish");
+            } finally {
+              ui.publishing = false;
+            }
+            if (ui.error) unpublishError.value = ui.error;
+            else unpublishDialog.value?.close();
+          })}
+        />
       )}
     </ArticleStyleBoundary>
   );

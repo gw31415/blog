@@ -1,7 +1,11 @@
 import { isRecord } from "../../src/content/record";
 import type { RegisteredTool } from "../../src/webmcp/browser";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Dialog, type Page } from "@playwright/test";
+
+function acceptBeforeUnload(dialog: Dialog) {
+  if (dialog.type() === "beforeunload") void dialog.accept();
+}
 
 declare global {
   interface Window {
@@ -162,13 +166,22 @@ for (const width of [1280, 390]) {
         title: "保持される入力",
       });
       const stale = await call(page, "get_editor_state");
-      page.once("dialog", (dialog) => dialog.accept());
+      // save_post は確認を出さない。競合で残った未保存の入力は、再読込の beforeunload だけが尋ねる。
       expect(
         (await call(page, "save_post", { expectedState: stale.data.stateToken })).error?.code,
       ).toBe("CONFLICT");
       await expect(page.locator("[data-article-field=title]")).toHaveText("保持される入力");
-      await page.reload();
+      page.on("dialog", acceptBeforeUnload);
+      try {
+        await page.reload();
+      } finally {
+        page.off("dialog", acceptBeforeUnload);
+      }
       await expect(page.locator("[data-article-field=title]")).toHaveText("別タブの更新");
+      // 別タブの保存後に残した写しでも、基準版が違えば上書きを警告する。
+      await expect(page.locator("#restore-backup-description")).toContainText(
+        "その更新を写しの内容で置き換えます",
+      );
       state = await call(page, "get_editor_state");
       page.once("dialog", (dialog) => dialog.accept());
       expect(

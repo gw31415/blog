@@ -1,14 +1,10 @@
 import { Slot, component$ } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
 import { ArticleSurfaceBoundary } from "./article-surface-styles";
+import { EditorChromeBoundary } from "./editor-chrome-styles";
 
 const articleShellStyles = css`
   display: contents;
-  & .article-content h4 {
-    margin-block: 1.5em 0.5em;
-    font-weight: 600;
-    font-size: 1.1em;
-  }
   & .article-content .ProseMirror {
     white-space: pre-wrap;
   }
@@ -105,6 +101,29 @@ const articleShellStyles = css`
   /* ─────────────────────────────
        Header
        ───────────────────────────── */
+
+  &:has(.article-topbar [data-save-status]):not(:has(.editor-dock)) .article-content {
+    position: relative;
+    box-shadow: 0 -1px 0 var(--line-soft);
+  }
+
+  &:has(.article-topbar [data-save-status]):not(
+      :has(
+        .editor-dock,
+        [data-article-field="subtitle"]:not(:empty),
+        [data-article-field="description"]:not(:empty),
+        [data-article-field="tags"]:not(:empty)
+      )
+    )
+    .article-content::before {
+    content: "副題・説明・タグなし";
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-end: calc(100% + 0.4em);
+    color: var(--muted);
+    font: var(--small-size) / 1.2 var(--sans);
+    pointer-events: none;
+  }
 
   & .article-topbar {
     margin-bottom: 2lh;
@@ -360,10 +379,7 @@ const articleShellStyles = css`
     caret-color: var(--red);
   }
 
-  & .article-content > .ProseMirror[contenteditable="true"] > *:hover {
-    outline: 1px dashed rgb(135 89 79 / 20%);
-    outline-offset: 4px;
-  }
+  /* 編集中のブロックのhover枠は、下の (hover: hover) のブロックにある。 */
 
   &
     .article-content
@@ -524,15 +540,8 @@ const articleShellStyles = css`
     }
   }
 
-  @media (forced-colors: active) {
-    & .article-content[data-annotations-ready] em {
-      text-emphasis-color: CanvasText;
-    }
-    & .article-content ruby:has(> [data-ruby-base]) > rt {
-      color: CanvasText;
-      -webkit-text-fill-color: CanvasText;
-    }
-  }
+  /* 強調点とルビの強制カラーは下の唯一の (forced-colors: active) ブロックにある。
+     qstyleは同じメディアクエリの繰り返しのうち最後のブロックしか残さない。 */
 
   & mark {
     color: inherit;
@@ -561,6 +570,10 @@ const articleShellStyles = css`
   }
 
   @media (hover: hover) and (pointer: fine) {
+    & .article-content > .ProseMirror[contenteditable="true"] > *:hover {
+      outline: 1px dashed rgb(135 89 79 / 20%);
+      outline-offset: 4px;
+    }
     & a:hover {
       color: var(--link-hover);
 
@@ -835,7 +848,15 @@ const articleShellStyles = css`
     opacity: 1;
   }
 
+  /* 唯一の (forced-colors: active) ブロック。qstyleは最後の1つ以外を捨てる。 */
   @media (forced-colors: active) {
+    & .article-content[data-annotations-ready] em {
+      text-emphasis-color: CanvasText;
+    }
+    & .article-content ruby:has(> [data-ruby-base]) > rt {
+      color: CanvasText;
+      -webkit-text-fill-color: CanvasText;
+    }
     & .paper.paper {
       background: Canvas;
       background-blend-mode: normal;
@@ -855,6 +876,9 @@ const articleShellStyles = css`
       input[type="checkbox"] {
       color: CanvasText;
       border-color: CanvasText;
+    }
+    & .aside-label::before {
+      color: CanvasText;
     }
   }
 
@@ -922,156 +946,6 @@ const articleShellStyles = css`
   /* ─────────────────────────────
        Table
        ───────────────────────────── */
-
-  & .table-controls {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    pointer-events: none;
-    font-family: var(--sans);
-    font-size: 13px;
-    line-height: 1.4;
-    text-align: left;
-  }
-
-  & .table-controls[hidden],
-  .table-handle[hidden] {
-    display: none;
-  }
-
-  & .table-handle {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transform: translate(-50%, -50%);
-    width: 14px;
-    height: 14px;
-    padding: 0;
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    background: var(--paper, #faf8f4);
-    color: var(--ink);
-    font: 10px/1 var(--sans);
-    text-align: center;
-    cursor: pointer;
-    pointer-events: auto;
-    touch-action: none;
-    user-select: none;
-    -webkit-touch-callout: none;
-  }
-
-  & .table-handle::after {
-    content: "";
-    position: absolute;
-    inset: -5px;
-  }
-
-  & .table-handle[data-dragging] {
-    cursor: grabbing;
-    outline: 2px solid var(--red);
-    outline-offset: 2px;
-  }
-
-  & .table-drag-ghost,
-  .table-drop-line {
-    position: fixed;
-    z-index: 2;
-    pointer-events: none;
-  }
-
-  & .table-drag-ghost {
-    padding: 6px 10px;
-    border: 1px solid var(--red);
-    border-radius: 0;
-    background: var(--paper, #faf8f4);
-    color: var(--ink);
-    opacity: 0.85;
-    white-space: nowrap;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
-  }
-
-  & .table-drop-line {
-    background: var(--red);
-  }
-
-  & .table-handle:focus-visible,
-  .table-controls-menu button:focus-visible,
-  .table-header-toggle input:focus-visible {
-    outline: 2px solid var(--red);
-    outline-offset: 2px;
-  }
-
-  & .table-controls-menu,
-  .table-controls-error {
-    position: absolute;
-    z-index: 1;
-    padding: 4px;
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    background: var(--paper, #faf8f4);
-    box-shadow: 4px 4px 0 rgb(53 47 37 / 10%);
-    pointer-events: auto;
-  }
-
-  & .table-controls-menu {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(86px, 1fr));
-    gap: 0;
-    padding: 0;
-  }
-
-  & .table-controls-menu button {
-    display: block;
-    width: 100%;
-    padding: 7px 10px;
-    border: 0;
-    border-right: 1px solid var(--line-soft);
-    border-bottom: 1px solid var(--line-soft);
-    border-radius: 0;
-    background: transparent;
-    color: var(--ink);
-    text-align: left;
-    white-space: nowrap;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  & .table-header-toggle {
-    display: flex;
-    align-items: center;
-    grid-column: 1 / -1;
-    gap: 0.5em;
-    padding: 0.5em 0.75em;
-    border-bottom: 1px solid var(--line-soft);
-    cursor: pointer;
-  }
-
-  & .table-header-toggle input {
-    margin: 0;
-    accent-color: var(--red);
-  }
-
-  & .table-controls-menu button:nth-of-type(2n) {
-    border-right: 0;
-  }
-
-  & .table-controls-menu button:nth-last-of-type(-n + 2) {
-    border-bottom: 0;
-  }
-
-  & .table-controls-menu button[data-table-action="delete"] {
-    color: var(--link);
-  }
-
-  & .table-controls-menu button:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-
-  & .table-controls-menu button:not(:disabled):hover {
-    background: rgb(135 89 79 / 10%);
-  }
 
   & .table-wrap {
     margin: var(--body-leading) 0;
@@ -1147,6 +1021,10 @@ const articleShellStyles = css`
     content: none;
   }
 
+  & [data-editor-mode="edit"] caption[data-article-role="table-title"]:empty:not([hidden]) {
+    transform: translateY(-14px);
+  }
+
   & [data-editor-mode="edit"] [data-article-role="table-title"]:empty::after {
     content: "表の題名を入力";
     color: var(--muted);
@@ -1155,6 +1033,7 @@ const articleShellStyles = css`
   & th,
   & td {
     padding: 0.25em 0.5em;
+    height: 1lh;
 
     text-align: start;
     vertical-align: top;
@@ -1164,6 +1043,33 @@ const articleShellStyles = css`
 
   & :is(th, td) > p {
     margin: 0;
+  }
+
+  & [data-editor-mode="edit"] .ProseMirror tr > :is(th, td):not(:last-child) {
+    box-shadow: inset -1px 0 var(--line-soft);
+  }
+
+  & [data-editor-mode="edit"] .ProseMirror th {
+    background-color: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+
+  &
+    [data-editor-mode="edit"]
+    .ProseMirror
+    th
+    > p:has(> .ink > br.ProseMirror-trailingBreak:only-child) {
+    position: relative;
+  }
+
+  &
+    [data-editor-mode="edit"]
+    .ProseMirror
+    th
+    > p:has(> .ink > br.ProseMirror-trailingBreak:only-child)::before {
+    position: absolute;
+    pointer-events: none;
+    color: var(--muted);
+    content: "見出し";
   }
 
   & th {
@@ -1296,6 +1202,19 @@ const articleShellStyles = css`
     margin: 0;
   }
 
+  &
+    [data-editor-mode="edit"]
+    figcaption
+    > p:has(> .ink > br.ProseMirror-trailingBreak:only-child)::before {
+    position: absolute;
+    pointer-events: none;
+    color: var(--muted);
+    font-size: calc(var(--small-size) + 1px);
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+    content: "キャプションを入力";
+  }
+
   & .article-content figure:has(> figcaption > p:not(:empty)),
   & .article-content figure.mermaid-diagram:has(> figcaption:not(:empty)) {
     counter-increment: figure;
@@ -1359,28 +1278,35 @@ const articleShellStyles = css`
     text-align: start;
   }
 
-  /* ASCII letters with CSS frames: no SVG, emoji or special-symbol font dependency. */
+  /* 角張った記号（四角の中の「i」、三角の中の「!」）を、編集アイコンと同じ24単位の
+     方眼にマスクで描く。フォント・絵文字・角丸の枠は使わない。本文16pxでは1pxが
+     1.5単位で、1pxの枠は補足の罫線に揃い、2pxの印は整数ピクセルになるため、1xでも
+     2xでもくっきり描ける。箱は従来の寸法と位置を保ち、ラベルの行を動かさない。 */
   & .aside-label::before {
-    content: "i";
-    display: grid;
-    place-items: center;
+    --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.25 2.25h19.5v19.5H2.25z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.5 6h3v3h-3zM10.5 10.5h3V18h-3z'/%3E%3C/svg%3E");
+    content: "";
     align-self: start;
     inline-size: var(--callout-icon-size);
     block-size: var(--callout-icon-size);
     box-sizing: border-box;
     margin-block-start: calc((var(--body-leading) - var(--callout-icon-size)) / 2);
-    border: var(--callout-rule-width) solid currentColor;
-    border-radius: 50%;
-    color: var(--muted);
-    -webkit-text-fill-color: currentColor;
-    font-family: sans-serif;
-    font-weight: 600;
-    line-height: 1;
+    background-color: currentColor;
+    -webkit-mask: var(--aside-icon) center / contain no-repeat;
+    mask: var(--aside-icon) center / contain no-repeat;
+    /* マスクは背景で塗るため、強制カラーでは置き換えられてしまう。 */
+    forced-color-adjust: none;
+  }
+
+  /* 強制カラーは上の (forced-colors: active) ブロックを参照。qstyleは同じメディア
+     クエリの最後のブロックしか残さないため、その指定はすべてそこにまとめる。 */
+  @media (forced-colors: none) {
+    & .aside-label::before {
+      color: var(--muted);
+    }
   }
 
   & .aside[data-kind="warning"] .aside-label::before {
-    content: "!";
-    border-radius: 0;
+    --aside-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.75 21.75 21.75H2.25z' fill='none' stroke='black' stroke-width='1.5'/%3E%3Cpath d='M10.5 10.5h3V15h-3zM10.5 16.5h3v3h-3z'/%3E%3C/svg%3E");
   }
 
   & .article-content[data-editor-mode="edit"] [data-article-role="callout-label"] {
@@ -1440,477 +1366,14 @@ const articleShellStyles = css`
   }
 
   /* ─────────────────────────────
-       Transient editor controls
-       Fixed overlays keep the paper geometry identical in both modes.
-       ───────────────────────────── */
-
-  & .editor-dock,
-  & .editor-error {
-    color: #322b22;
-    -webkit-text-fill-color: currentcolor;
-    font-family: var(--sans);
-    text-align: start;
-  }
-
-  & .editor-dock button {
-    min-height: 28px;
-    padding: 2px 6px;
-
-    color: inherit;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    font-family: inherit;
-    font-size: 11px;
-    font-stretch: inherit;
-    font-style: inherit;
-    font-variant: inherit;
-    font-weight: inherit;
-    line-height: inherit;
-    cursor: pointer;
-  }
-
-  & .editor-dock button:hover {
-    color: var(--link);
-    background: transparent;
-  }
-
-  & .editor-formatting button[aria-pressed="true"],
-  & .editor-formatting button[aria-pressed="true"]:hover {
-    color: #fffaf0;
-    -webkit-text-fill-color: #fffaf0;
-    border-radius: 0;
-    background: #352f25;
-  }
-
-  & .editor-dock button:disabled {
-    cursor: wait;
-    opacity: 0.48;
-  }
-
-  & .editor-error {
-    position: fixed;
-    z-index: 45;
-    top: 58px;
-    right: 14px;
-    max-width: min(360px, calc(100vw - 28px));
-    margin: 0;
-    padding: 9px 12px;
-    border: 1px solid #a35d51;
-    background: #fff8ed;
-    font-size: 12px;
-  }
-
-  & .editor-dock {
-    position: relative;
-
-    width: min(var(--paper-measure), 100vw);
-    max-height: min(52vh, 420px);
-    margin-inline: auto;
-    overflow: visible;
-
-    border-top: 1px solid var(--line-soft);
-    border-bottom: 0;
-    border-radius: 0;
-    background: rgb(242 234 213 / 98%);
-    box-shadow: none;
-  }
-
-  & .editor-dock::after {
-    display: block;
-    height: calc(0.75rem + env(safe-area-inset-bottom));
-    background: var(--page-background);
-    content: "";
-  }
-
-  & .editor-formatting {
-    display: flex;
-    justify-content: space-between;
-    gap: 0;
-    width: min(var(--content-measure), calc(100% - 2 * var(--paper-inset)));
-    margin-inline: auto;
-    height: 32px;
-    padding-block: 2px;
-    padding-inline: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    border-bottom: 1px solid rgb(86 70 55 / 14%);
-  }
-
-  & .editor-formatting button {
-    flex: 0 0 auto;
-  }
-
-  & .math-dialog textarea {
-    width: 100%;
-    min-height: 36px;
-    padding: 7px 9px;
-    color: #352f25;
-    border: 1px solid var(--line);
-    border-radius: 0;
-    background: #fffaf0;
-    font: 13px/1.35 var(--sans);
-  }
-
-  & .math-dialog textarea:focus {
-    outline: 2px solid rgb(135 89 79 / 42%);
-    outline-offset: 2px;
-  }
-
-  & .math-dialog > label {
-    display: grid;
-    gap: 12px;
-    padding: 16px;
-  }
-
-  & .math-dialog > h2 {
-    padding: 14px 16px 12px;
-    border-bottom: 1px solid var(--line-soft);
-  }
-
-  & .math-dialog textarea {
-    resize: vertical;
-    font-family: var(--mono);
-  }
-
-  & .math-dialog-preview {
-    min-height: 64px;
-    margin: 0 16px;
-    padding: 12px;
-    overflow-x: auto;
-    border: 1px solid rgb(86 70 55 / 25%);
-    text-align: center;
-  }
-
-  & .math-dialog-error {
-    margin-inline: 16px;
-  }
-
-  & .math-dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0;
-    margin-top: 16px;
-    border-top: 1px solid var(--line-soft);
-  }
-
-  & .math-dialog-actions button {
-    min-width: 84px;
-    min-height: 36px;
-    border-left: 1px solid var(--line-soft);
-  }
-
-  & .document-command-dialog {
-    width: min(440px, calc(100vw - 28px));
-    max-height: min(80dvh, 640px);
-    margin: auto;
-    padding: 0;
-    overflow: auto;
-    color: var(--ink);
-    -webkit-text-fill-color: currentcolor;
-    border: 1px solid var(--line-strong);
-    border-radius: 0;
-    background: var(--paper);
-    box-shadow: 8px 8px 0 rgb(53 47 37 / 14%);
-    font-family: var(--sans);
-    text-align: start;
-  }
-
-  & .document-command-dialog::backdrop {
-    background: rgb(53 47 37 / 32%);
-  }
-
-  & .document-command-dialog:not([data-command-form]) {
-    padding: 12px;
-  }
-
-  & .document-command-dialog[data-command-form] > h2 {
-    margin: 0;
-    padding: 14px 16px 12px;
-    border-bottom: 1px solid var(--line-soft);
-    font-size: 17px;
-    font-weight: 400;
-  }
-
-  & .document-command-dialog form {
-    margin: 0;
-  }
-
-  & .document-command-fields {
-    display: grid;
-    gap: 14px;
-    padding: 16px;
-  }
-
-  & .document-command-fields label {
-    display: grid;
-    gap: 6px;
-    color: var(--muted);
-    font-size: 10px;
-    letter-spacing: 0.05em;
-  }
-
-  & .document-command-dialog input,
-  & .document-command-fields select,
-  & .document-command-fields textarea {
-    box-sizing: border-box;
-    width: 100%;
-    min-height: 36px;
-    padding: 7px 9px;
-    color: var(--ink);
-    border: 1px solid var(--line);
-    border-radius: 0;
-    background-color: #fffaf0;
-    font: 13px/1.35 var(--sans);
-    letter-spacing: normal;
-  }
-
-  & .document-command-dialog:not([data-command-form]) > input {
-    margin-bottom: 8px;
-  }
-
-  & .document-command-fields select {
-    appearance: none;
-    padding-right: 32px;
-    background-image:
-      linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-    background-position:
-      calc(100% - 17px) 50%,
-      calc(100% - 12px) 50%;
-    background-size: 5px 5px;
-    background-repeat: no-repeat;
-  }
-
-  & .document-command-fields textarea {
-    min-height: 10rem;
-    resize: vertical;
-  }
-
-  & .document-command-dialog input:focus,
-  & .document-command-fields select:focus,
-  & .document-command-fields textarea:focus {
-    outline: 2px solid rgb(135 89 79 / 42%);
-    outline-offset: 2px;
-  }
-
-  & .document-command-dialog [role="alert"] {
-    margin: 0 16px;
-    color: var(--link);
-    font-size: 11px;
-  }
-
-  & .document-command-dialog [role="alert"]:empty {
-    display: none;
-  }
-
-  & .document-command-actions {
-    display: flex;
-    justify-content: flex-end;
-    border-top: 1px solid var(--line-soft);
-  }
-
-  & .document-command-actions button {
-    min-width: 84px;
-    min-height: 36px;
-    padding: 2px 10px;
-    color: var(--ink);
-    border: 0;
-    border-left: 1px solid var(--line-soft);
-    border-radius: 0;
-    background: transparent;
-    font: 11px/1.3 var(--sans);
-    cursor: pointer;
-  }
-
-  & .document-command-actions button[type="submit"] {
-    color: #fffaf0;
-    -webkit-text-fill-color: #fffaf0;
-    background: var(--ink);
-  }
-
-  & .document-command-dialog button:disabled {
-    opacity: 0.5;
-  }
-
-  & .document-command-dialog.document-insert-popover {
-    position: fixed;
-    margin: 0;
-    width: min(280px, calc(100vw - 16px));
-    z-index: 100;
-    box-shadow: 2px 3px 0 rgb(53 47 37 / 14%);
-  }
-
-  & .document-table-popover .document-command-fields {
-    display: flex;
-    align-items: end;
-    gap: 8px;
-    padding: 10px;
-  }
-
-  & .document-table-popover .document-command-fields label {
-    flex: 1;
-    min-width: 0;
-    gap: 4px;
-  }
-
-  & .document-table-popover .document-command-fields input {
-    width: 100%;
-    padding: 4px 6px;
-  }
-
-  & .document-table-popover .document-command-actions button {
-    padding: 6px 12px;
-  }
-
-  & .editor-formatting button svg {
-    display: block;
-    width: 1.4em;
-    height: 1.4em;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  & .document-link-popover .document-command-fields {
-    padding: 10px;
-    gap: 8px;
-  }
-
-  & .document-link-popover .document-command-fields label {
-    gap: 3px;
-  }
-
-  & .document-link-popover .document-command-fields input {
-    padding: 4px 6px;
-  }
-
-  & .document-link-popover .document-command-actions button {
-    padding: 6px 12px;
-  }
-
-  & .document-command-suggestions {
-    position: fixed;
-    z-index: 100;
-    width: min(216px, calc(100vw - 16px));
-    max-height: 224px;
-    overflow: auto;
-    overscroll-behavior: contain;
-    padding: 3px;
-    border: 1px solid var(--line-strong);
-    background: var(--paper);
-    box-shadow: 2px 3px 0 rgb(53 47 37 / 12%);
-    color: var(--ink);
-    font: var(--small-size)/1.5 var(--sans);
-  }
-
-  & .document-command-suggestions input {
-    box-sizing: border-box;
-    width: 100%;
-    padding: 4px 6px;
-    border: 0;
-    border-bottom: 1px solid var(--line-soft);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-  }
-
-  & .document-command-suggestions [role="option"] {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    padding: 4px 7px;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-  }
-
-  & .document-command-label,
-  & .document-command-name {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
-
-  & .document-command-name {
-    max-width: 50%;
-    flex-shrink: 1;
-    opacity: 0.55;
-    font: 0.85em/1.5 var(--mono);
-  }
-
-  & .document-command-suggestions [role="option"]:is(:hover, [aria-selected="true"]) {
-    background: var(--ink);
-    color: var(--paper);
-    -webkit-text-fill-color: var(--paper);
-  }
-
-  & .editor-invisible-characters {
-    position: fixed;
-    inset: 0;
-    z-index: 1;
-    overflow: hidden;
-    pointer-events: none;
-    user-select: none;
-  }
-
-  & .editor-invisible-characters span {
-    position: absolute;
-    transform: translateY(-50%);
-    color: var(--muted);
-    -webkit-text-fill-color: var(--muted);
-    opacity: 0.6;
-    font: 9px/1 var(--sans);
-    white-space: nowrap;
-  }
-
-  & .document-upload-status {
-    position: fixed;
-    bottom: 70px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--paper);
-    color: var(--ink);
-    padding: 8px;
-    z-index: 100;
-  }
-
-  & .document-command-dialog [role="listbox"] {
-    max-height: 50dvh;
-    overflow: auto;
-  }
-
-  & .document-command-dialog [role="option"] {
-    display: block;
-    width: 100%;
-    padding: 8px;
-    color: var(--ink);
-    border: 0;
-    background: transparent;
-    font: 12px/1.4 var(--sans);
-    text-align: left;
-    cursor: pointer;
-  }
-
-  & .document-command-dialog [role="option"][aria-selected="true"] {
-    color: #fffaf0;
-    -webkit-text-fill-color: #fffaf0;
-    background: var(--ink);
-  }
-
-  /* ─────────────────────────────
        Smartphone
        ───────────────────────────── */
 
   @media (max-width: 600px) {
+    & [data-article-field="tags"][data-placeholder]:empty::before {
+      content: "タグ";
+    }
+
     & .paper {
       --paper-inset: 1.5em;
 
@@ -1920,15 +1383,6 @@ const articleShellStyles = css`
         max(var(--paper-inset), env(safe-area-inset-left));
 
       box-shadow: none;
-    }
-
-    & .editor-dock {
-      --paper-inset: 1.5em;
-      width: 100vw;
-    }
-
-    & .editor-formatting {
-      width: calc(100% - 2 * var(--paper-inset));
     }
 
     & .content {
@@ -1946,37 +1400,8 @@ const articleShellStyles = css`
     }
   }
 
-  & .editor-dock--source {
-    background: var(--paper);
-    max-height: calc(100 * var(--virtual-keyboard-svh, 1svh) - 32px);
-    display: flex;
-    flex-direction: column;
-  }
-  & .editor-dock--source .editor-formatting {
-    display: none;
-  }
-  & .render-source-dialog {
-    position: static;
-    flex: 0 1 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    width: min(var(--render-article-width), 100%);
-    max-width: none;
-    min-height: 0;
-    max-height: none;
-    margin-block: 0;
-    margin-inline-start: var(--render-article-inline-start, 0px);
-    margin-inline-end: 0;
-    padding: 0;
-    overflow: hidden;
-    border: 0;
-    background: transparent;
-    color: var(--ink);
-  }
-  & .render-source-dialog:not([open]) {
-    display: none;
-  }
+  /* ソース編集のプレビュー。編集欄はドックが持つ。記事面のこの複製はここに置き、
+     詳細度が同じときに上の記事の指定より優先させる。 */
   & .render-source-preview {
     font-size: var(--body-size);
     line-height: var(--body-leading);
@@ -2004,91 +1429,19 @@ const articleShellStyles = css`
     width: 100%;
     overflow: auto;
   }
-  & [data-blog-role="source-code"] .hljs-operator {
-    color: var(--syn-purple);
-    -webkit-text-fill-color: var(--syn-purple);
-  }
   & .render-source-preview [role="alert"]:empty {
     display: none;
   }
-  & .render-source-panel {
-    flex: 0 0 auto;
-    width: 100%;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    background: var(--paper);
-    border: 0;
-  }
-  & .render-source-panel pre[data-blog-surface="code"] {
-    margin: 0;
-    padding-top: 34px;
-    padding-bottom: 15px;
-  }
-  & .render-source-surface {
-    position: relative;
-    height: clamp(64px, 14svh, 120px);
-  }
-  & .render-source-surface code,
-  & .render-source-surface textarea {
-    box-sizing: border-box;
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    font: inherit;
-    letter-spacing: normal;
-    white-space: pre;
-    overflow: auto;
-    tab-size: 2;
-  }
-  & .render-source-surface code {
-    pointer-events: none;
-    scrollbar-width: none;
-  }
-  & .render-source-surface textarea {
-    resize: none;
-    background: transparent;
-    color: transparent;
-    -webkit-text-fill-color: transparent;
-    caret-color: var(--syn-text);
-    outline: none;
-  }
-  & .render-source-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0;
-    margin-top: 8px;
-    border-top: 1px solid var(--line-soft);
-  }
-  & .render-source-actions button {
-    min-width: 72px;
-    min-height: 30px;
-    padding: 2px 10px;
-    border-left: 1px solid var(--line-soft);
-    border-radius: 0;
-    font-size: 11px;
-  }
-  & .render-source-actions button[type="submit"] {
-    color: #fffaf0;
-    -webkit-text-fill-color: #fffaf0;
-    background: #352f25;
-  }
-  & .render-source-actions button[type="submit"]:disabled {
-    opacity: 0.48;
-  }
 `;
 
+// 編集部品の境界がダイアログの置き場（この data-qstyle-boundary 要素）を包むので、
+// 編集ランタイムがここに追加するポップオーバーもそのスコープに入る。
 export const ArticleStyleBoundary = component$(() => (
-  <div class="article-style" css={articleShellStyles} data-qstyle-boundary>
-    <ArticleSurfaceBoundary>
-      <Slot />
-    </ArticleSurfaceBoundary>
-  </div>
+  <EditorChromeBoundary>
+    <div class="article-style" css={articleShellStyles} data-qstyle-boundary>
+      <ArticleSurfaceBoundary>
+        <Slot />
+      </ArticleSurfaceBoundary>
+    </div>
+  </EditorChromeBoundary>
 ));

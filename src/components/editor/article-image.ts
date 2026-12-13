@@ -40,10 +40,14 @@ export function observeArticleImages(root: HTMLElement) {
       "img[data-article-image],img[data-math-image]",
     )) {
       const source = image.getAttribute("src") ?? "";
-      const known = dimensions.get(source);
+      const measured = image.hasAttribute("data-editor-intrinsic-size");
+      const known = measured
+        ? { width: String(image.naturalWidth), height: String(image.naturalHeight) }
+        : dimensions.get(source);
       if (known) {
         image.setAttribute("width", known.width);
         image.setAttribute("height", known.height);
+        if (measured) dimensions.set(source, known);
       } else
         dimensions.set(source, {
           width: image.getAttribute("width") ?? "960",

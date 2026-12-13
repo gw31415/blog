@@ -31,6 +31,10 @@ plain string. Without it every dev stylesheet answers 404, so pages render
 unstyled until client code injects the CSS. Remove this part when qstyle reads
 `code` from the load result itself.
 
+## qstyle: 開発サーバーのCSS配信
+
+qstyle 0.2.0 の開発用ミドルウェアは `pluginContainer.load` の戻り値を文字列と仮定し、それ以外を404にする。vite-plus 1.10 のViteは `{ code }` を返すため、devのSSRが出力する `/virtual:qstyle/…css` の `<link>` がすべて404になり、編集ランタイムがCSSを注入するまで記事が無装飾で表示される（閲覧と編集の座標比較も崩れる）。[vite.config.ts](../vite.config.ts) の `qstyle-dev-css` が同じURLを先に処理し、文字列と `{ code }` の両方を返す。本番ビルドは影響を受けない。qstyleが戻り値の形を両方扱うようになったら削除する。
+
 ## Qwik CLI: color environment
 
 `@qwik.dev__core@2.0.0-beta.45.patch` preserves `NO_COLOR` when launching build

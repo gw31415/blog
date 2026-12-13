@@ -70,8 +70,8 @@ export function handlePosition(
 ): { x: number; y: number } {
   return axis === "row"
     ? {
-        // The visible 14px handle touches the rule. Its pseudo-element expands
-        // the pointer target to 24px without adding visible whitespace.
+        // 見える14pxのハンドルは罫線に接する。疑似要素が見える余白を作らずに
+        // ポインターの当たり判定（24px、タッチでは最大44px）を広げる。
         x: Math.max(12, Math.min(table.x - 7, viewportWidth - 12)) - mount.x,
         y: item.y - mount.y + item.height / 2,
       }
@@ -347,7 +347,7 @@ class TableControls {
           button.setAttribute("aria-label", `${index + 1}${axis === "row" ? "行" : "列"}目の操作`);
           button.setAttribute("aria-haspopup", "menu");
           button.setAttribute("aria-expanded", "false");
-          button.textContent = axis === "row" ? "⋮" : "⋯";
+          // つまみはCSS（editor-chrome-styles.tsx）で描き、ラベルが名前を与える。
           const handle = { table, position, axis, index, button, tableDOM, itemDOM };
           const disabledReason = reorderDisabledReason(table);
           button.title = disabledReason
@@ -407,6 +407,12 @@ class TableControls {
       }
       handle.button.style.left = `${point.x}px`;
       handle.button.style.top = `${point.y}px`;
+      // 行の高さ・列の幅でその軸方向のタッチの当たり判定を制限し、隣のハンドルと
+      // 重ならないようにする（editor-chrome-styles.tsx）。
+      handle.button.style.setProperty(
+        "--table-handle-span",
+        `${Math.floor(handle.axis === "row" ? item.height : item.width)}px`,
+      );
     }
     if (this.active?.button.hidden) this.close(false);
     if (this.menu && this.active) {

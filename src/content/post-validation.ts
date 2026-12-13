@@ -1,7 +1,7 @@
 import { normalizeSingleLine } from "./article";
 import { normalizeDocument } from "./document";
 import { POST_LIMITS } from "./post-limits";
-import { ValidationError } from "./validation-error";
+import { PayloadLimitError, ValidationError } from "./validation-error";
 
 export function normalizeTags(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((tag): tag is string => typeof tag === "string"))
@@ -25,14 +25,17 @@ export function validatePostContent(values: Record<string, unknown>, publication
   if (description && description.length > POST_LIMITS.description)
     throw new ValidationError(`説明は${POST_LIMITS.description}文字以内です`);
   const raw = values.body;
-  if (JSON.stringify(raw).length > POST_LIMITS.body) throw new ValidationError("本文が長すぎます");
+  if (raw === undefined) throw new ValidationError("本文が不正です");
+  if (JSON.stringify(raw).length > POST_LIMITS.body)
+    throw new PayloadLimitError("本文が長すぎます");
   const tags = normalizeTags(values.tags ?? []);
   if (tags.length > POST_LIMITS.tags || tags.some((tag) => tag.length > POST_LIMITS.tag))
     throw new ValidationError(`タグは${POST_LIMITS.tags}個まで、各${POST_LIMITS.tag}文字以内です`);
   const body = normalizeDocument(raw);
-  if (JSON.stringify(body).length > POST_LIMITS.body) throw new ValidationError("本文が長すぎます");
+  if (JSON.stringify(body).length > POST_LIMITS.body)
+    throw new PayloadLimitError("本文が長すぎます");
   // 1件の記事を操作記録（mcp_audit）の1行に収める上限。WebMCP・MCP の入力の上限と同じ。
   if (JSON.stringify({ title, subtitle, description, tags, body }).length > POST_LIMITS.total)
-    throw new ValidationError("入力が長すぎます");
+    throw new PayloadLimitError("入力が長すぎます");
   return { title, subtitle, description, tags, body };
 }
