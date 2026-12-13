@@ -35,7 +35,8 @@ async function expectErrorPage(page: Page, title: string, description?: string) 
 }
 
 const NOT_FOUND_LEAD = "URLが間違っているか、ページが移動・削除された可能性があります。";
-const ARTICLE_LEAD = "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。";
+const ARTICLE_LEAD =
+  "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。";
 
 /** The stamp is decoration: the heading and the status line already say it. */
 async function expectStamp(page: Page, present: boolean) {
@@ -57,6 +58,22 @@ test.describe("unmatched URLs", () => {
     await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
     await expectStamp(page, true);
     await expect(page.locator("#journal .postmark")).not.toContainText("404");
+  });
+
+  test("the narrow error page puts recovery before the postal annotation", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto(missingPage);
+
+    const recovery = page.getByRole("link", { name: "記事一覧へ" });
+    const stamp = page.locator("#journal .postmark");
+    const recoveryBox = await recovery.boundingBox();
+    const stampBox = await stamp.boundingBox();
+    expect(recoveryBox).not.toBeNull();
+    expect(stampBox).not.toBeNull();
+    if (!recoveryBox || !stampBox) return;
+    expect(recoveryBox.height).toBeGreaterThanOrEqual(44);
+    expect(recoveryBox.y + recoveryBox.height).toBeLessThanOrEqual(stampBox.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
   test("2: a trailing slash is a 404, not a redirect", async ({ page, request }) => {
