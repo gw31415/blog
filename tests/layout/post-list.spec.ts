@@ -178,7 +178,7 @@ test("mobile envelopes keep desktop spacing while year, month and day share the 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   const draftWithoutTags = page
     .locator('.dated-letter[data-status="draft"]')
-    .filter({ hasNot: page.locator(".post-tags") })
+    .filter({ hasNot: page.locator(".article-classification") })
     .first();
   await expect(draftWithoutTags).toBeVisible();
   expect(
@@ -399,17 +399,11 @@ test("deletes only a newly created test draft after confirmation", async ({ page
   const card = page
     .locator(".letter")
     .filter({ has: page.locator(`.letter-link[href="${path}"]`) });
-  await expect(card.locator(".post-tags .meta-tag")).toHaveCount(2);
-  expect(
-    await card.locator(".post-tags .meta-tag .ink").evaluateAll((elements) =>
-      elements.every((element) => {
-        const style = getComputedStyle(element);
-        return (
-          style.backgroundClip.includes("text") && style.webkitTextFillColor === "rgba(0, 0, 0, 0)"
-        );
-      }),
-    ),
-  ).toBe(true);
+  const classification = card.locator(".article-classification");
+  await expect(classification).toHaveText("タグ：共通部品、TypeScript");
+  await expect(classification.getByRole("link").or(classification.getByRole("button"))).toHaveCount(
+    0,
+  );
   const draftStyle = await card.evaluate((element) => {
     const row = element.querySelector(".letter-bottom")!.getBoundingClientRect();
     const draft = element.querySelector(".draft")!.getBoundingClientRect();

@@ -218,12 +218,18 @@ const articleShellStyles = css`
   }
 
   & .publication-status-measure,
+  & .publication-status-text,
   & .publication-status-button {
     grid-area: 1 / 1;
   }
 
   & .publication-status-measure {
     visibility: hidden;
+  }
+
+  & .publication-status-text {
+    color: var(--muted);
+    text-align: end;
   }
 
   & .publication-status-button {
@@ -716,7 +722,7 @@ const articleShellStyles = css`
 
   & .article-content > h2::before,
   & .article-content > .tiptap > h2::before {
-    content: "第" counter(section, cjk-ideographic) "節";
+    content: "第" counter(section, cjk-ideographic) "節" / "";
 
     color: var(--muted);
     -webkit-text-fill-color: var(--muted);
@@ -1361,7 +1367,7 @@ const articleShellStyles = css`
 
   /* ASCII letters with CSS frames: no SVG, emoji or special-symbol font dependency. */
   & .aside-label::before {
-    content: "i";
+    content: "i" / "";
     display: grid;
     place-items: center;
     align-self: start;
@@ -1379,8 +1385,24 @@ const articleShellStyles = css`
   }
 
   & .aside[data-kind="warning"] .aside-label::before {
-    content: "!";
+    content: "!" / "";
     border-radius: 0;
+  }
+
+  /* Keep the printed decorations when CSS generated-content alternatives are unsupported. */
+  @supports not (content: "i" / "") {
+    & .article-content > h2::before,
+    & .article-content > .tiptap > h2::before {
+      content: "第" counter(section, cjk-ideographic) "節";
+    }
+
+    & .aside-label::before {
+      content: "i";
+    }
+
+    & .aside[data-kind="warning"] .aside-label::before {
+      content: "!";
+    }
   }
 
   & .article-content[data-editor-mode="edit"] [data-article-role="callout-label"] {

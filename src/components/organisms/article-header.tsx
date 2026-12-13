@@ -1,5 +1,5 @@
 import { RenderOnce, sync$, type QRL } from "@qwik.dev/core";
-import { BlogTags } from "../molecules/tags";
+import { BlogClassification, BlogTags } from "../molecules/tags";
 import { singleLineInput, singleLinePaste, singleLineKey } from "../foundations/single-line-input";
 
 interface BlogHeaderProps {
@@ -15,6 +15,7 @@ interface BlogHeaderProps {
   initialDescription: string;
   subtitle?: string;
   editable?: boolean;
+  reader?: boolean;
   onTagsChange$?: QRL<(tags: string[]) => void>;
   onDateInput$?: QRL<(value: string) => void>;
   onPublicationToggle$?: QRL<() => void>;
@@ -85,12 +86,16 @@ export function BlogHeader(props: BlogHeaderProps) {
         <RenderOnce>{props.initialDescription}</RenderOnce>
       </p>
       <div class="meta type-meta">
-        <BlogTags
-          initialTags={props.initialTags}
-          tags={props.tags}
-          editable={props.editable}
-          onTagsChange$={props.onTagsChange$}
-        />
+        {props.reader ? (
+          <BlogClassification tags={props.tags} />
+        ) : (
+          <BlogTags
+            initialTags={props.initialTags}
+            tags={props.tags}
+            editable={props.editable}
+            onTagsChange$={props.onTagsChange$}
+          />
+        )}
         <span class="meta-controls">
           <span class="article-date-control">
             <time class="ink ink-muted" dateTime={props.dateTime} data-article-field="publishedAt">
@@ -133,21 +138,27 @@ export function BlogHeader(props: BlogHeaderProps) {
               <span class="publication-status-measure" aria-hidden="true">
                 （非公開）
               </span>
-              <button
-                type="button"
-                class="publication-status-button"
-                disabled={!props.editable}
-                aria-label={
-                  props.editable
-                    ? `公開状態を切り替え。現在${props.publicationStatus === "published" ? "公開" : "非公開"}`
-                    : props.publicationStatus === "published"
-                      ? "公開"
-                      : "非公開"
-                }
-                onClick$={props.onPublicationToggle$}
-              >
-                {props.publicationStatus === "published" ? "（公開）" : "（非公開）"}
-              </button>
+              {props.reader ? (
+                <span class="publication-status-text">
+                  {props.publicationStatus === "published" ? "（公開）" : "（非公開）"}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  class="publication-status-button"
+                  disabled={!props.editable}
+                  aria-label={
+                    props.editable
+                      ? `公開状態を切り替え。現在${props.publicationStatus === "published" ? "公開" : "非公開"}`
+                      : props.publicationStatus === "published"
+                        ? "公開"
+                        : "非公開"
+                  }
+                  onClick$={props.onPublicationToggle$}
+                >
+                  {props.publicationStatus === "published" ? "（公開）" : "（非公開）"}
+                </button>
+              )}
             </span>
           )}
         </span>

@@ -67,7 +67,7 @@ test("mobile metadata stays single-line and native controls remain usable", asyn
         .locator(`.aside[data-kind="${kind}"] .aside-label`)
         .first()
         .evaluate((el) => getComputedStyle(el, "::before").content),
-    ).toBe(`"${symbol}"`);
+    ).toMatch(new RegExp(`^"${symbol}"(?: / "")?$`));
   }
   // Leave the fixture unsaved.
 });

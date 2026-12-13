@@ -553,6 +553,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             dateTime={ui.publishedAt}
             dateLabel={presentation.dateLabel}
             publicationStatus={props.publicationStatus ? ui.status : undefined}
+            reader={props.canEdit === false}
             initialTitle={initialHeader.title}
             initialSubtitle={initialHeader.subtitle}
             initialDescription={initialHeader.description}
@@ -598,7 +599,11 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           )}
           <ArticleBodyObservers target={editorMount} />
           <BlogFooterContainer q:slot="footer" wide>
-            <BlogFooter left={BLOG_NAME} right={presentation.footerRight} />
+            <BlogFooter
+              left={BLOG_NAME}
+              right={presentation.footerRight}
+              archiveLink={props.canEdit === false}
+            />
           </BlogFooterContainer>
         </BlogPaper>
 

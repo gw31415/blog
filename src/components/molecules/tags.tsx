@@ -102,20 +102,33 @@ function commitAllTagText(editor: HTMLElement): void {
   }
 }
 
-/** Shared tag renderer; the editable branch keeps browser-owned nodes stable. */
+export function BlogClassification({ tags }: { tags: string[] }) {
+  if (!tags.length) return null;
+  return (
+    <span css={classificationStyles} class="article-classification type-meta ink ink-muted">
+      タグ：{tags.join("、")}
+    </span>
+  );
+}
+
+const classificationStyles = css`
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+`;
+
+/** The editable tag chips keep browser-owned nodes stable across mode switches. */
 export function BlogTags(props: {
   tags: string[];
   initialTags?: string[];
   editable?: boolean;
-  wrap?: boolean;
-  ink?: boolean;
   onTagsChange$?: QRL<(tags: string[]) => void>;
 }) {
   return (
     <span
       css={blogTagsStyles}
-      class={`meta-tags type-meta ${props.wrap ? "post-tags" : ""}`}
-      data-article-field={props.wrap ? undefined : "tags"}
+      class="meta-tags type-meta"
+      data-article-field="tags"
       data-placeholder="タグを入力"
       data-editable={props.editable ? "true" : undefined}
       data-empty={props.tags.length ? undefined : "true"}
@@ -175,7 +188,7 @@ export function BlogTags(props: {
       <RenderOnce>
         {(props.initialTags ?? props.tags).map((tag) => (
           <span class="meta-tag" contentEditable={props.editable ? "false" : undefined} key={tag}>
-            {props.ink ? <span class="ink ink-muted">{tag}</span> : tag}
+            {tag}
           </span>
         ))}
       </RenderOnce>
@@ -195,13 +208,5 @@ const blogTagsStyles = css`
     font-family: system-ui, sans-serif;
     font-size: 0.9em;
     white-space: nowrap;
-  }
-  &.post-tags {
-    line-height: 1.5;
-  }
-  &.post-tags .meta-tag {
-    max-inline-size: 100%;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
 `;

@@ -1,13 +1,22 @@
+import { Link } from "@qwik.dev/router";
 import { component$, Slot } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
 import { BLOG_NAME, formatJapaneseEraYear } from "~/content/article";
 
-export const BlogFooter = component$<{ left: string; right: string }>((props) => (
-  <footer css={blogFooterStyles} class="page-footer type-meta" data-layout-key="footer">
-    <span>{props.left}</span>
-    <span>{props.right}</span>
-  </footer>
-));
+export const BlogFooter = component$<{ left: string; right: string; archiveLink?: boolean }>(
+  (props) => (
+    <footer css={blogFooterStyles} class="page-footer type-meta" data-layout-key="footer">
+      {props.archiveLink ? (
+        <Link class="footer-archive-link" href="/#journal">
+          <span aria-hidden="true">←</span> 記事一覧へ
+        </Link>
+      ) : (
+        <span>{props.left}</span>
+      )}
+      <span>{props.right}</span>
+    </footer>
+  ),
+);
 
 const blogFooterStyles = css`
   display: flex;
@@ -25,6 +34,25 @@ const blogFooterStyles = css`
   letter-spacing: normal;
 
   color: var(--muted);
+
+  &:has(.footer-archive-link) {
+    align-items: center;
+  }
+
+  & .footer-archive-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    min-block-size: 44px;
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
+  }
+
+  & .footer-archive-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
 `;
 
 /** Use the article paper's content measure when the footer is outside its column. */

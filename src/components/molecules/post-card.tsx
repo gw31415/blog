@@ -1,7 +1,7 @@
 import { Link } from "@qwik.dev/router";
 import { css } from "@qstyle/qwik";
 import { component$, type QRL } from "@qwik.dev/core";
-import { BlogTags } from "~/components/molecules/tags";
+import { BlogClassification } from "~/components/molecules/tags";
 import { canonicalPath } from "~/content/post-url";
 import type { PostSummary } from "~/server/post-list";
 import { PostActions } from "../atoms/action-surface";
@@ -68,7 +68,7 @@ export const PostCard = component$<{
               )}
               {(post.tags.length > 0 || post.status === "draft") && (
                 <div class="letter-bottom">
-                  {post.tags.length > 0 && <BlogTags tags={post.tags} wrap ink />}
+                  {post.tags.length > 0 && <BlogClassification tags={post.tags} />}
                   {post.status === "draft" && <InkStamp class="draft">非公開</InkStamp>}
                 </div>
               )}
@@ -561,7 +561,7 @@ const postCardStyles = css`
     margin-top: 12px;
     color: var(--muted);
   }
-  & .letter-bottom .post-tags {
+  & .letter-bottom .article-classification {
     min-width: 0;
     font-size: var(--small-size);
   }
