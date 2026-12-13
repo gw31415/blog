@@ -19,10 +19,10 @@ export const AUDIT_MAX_SNAPSHOT_BYTES = 50_000_000;
 /** 合計の上限で数える、前の状態を持つ行1つあたりの手間（バイト）。小さな前の状態で行数を増やせないようにする。 */
 export const AUDIT_ROW_COST_BYTES = 1000;
 /**
- * 管理者本人以外の呼び出し元1つが、保持期間のうちに足せる「記事ごとの最初の前の状態」（IRREVERSIBLE_TOOLS 以外）の合計
- * （1行ごとの手間を含むバイト）。これらは save_draft などでは押し出さないため、上限を超える保存は記録せずに断る。
+ * 管理者本人以外の呼び出し元1つが、保持期間のうちに足せる固定の前の状態（pinned）の合計（1行ごとの手間を含むバイト）。
+ * 固定の前の状態は save_draft などでは押し出さないため、上限を超える保存は記録も実行もせずに断る。
  */
-export const AUDIT_CALLER_FIRST_BYTES = 20_000_000;
+export const AUDIT_CALLER_PINNED_BYTES = 20_000_000;
 /** 1行の previous_json の上限（バイト）。D1 の1行の上限（2MB）に収める。 */
 export const PREVIOUS_MAX_BYTES = 1_800_000;
 /**
@@ -41,7 +41,7 @@ export interface AuditCaller {
   caller: string;
   origin: "login" | "mcp" | "dev" | null;
   scope: string;
-  /** サイトの管理者本人（login・dev）以外。記事ごとの最初の前の状態を足せる量に上限がある。 */
+  /** サイトの管理者本人（login・dev）以外。固定の前の状態（pinned）を足せる量に上限がある。 */
   limited: boolean;
 }
 /** 1行に残す前の状態。json が null のときは note に理由を書く。 */
@@ -53,6 +53,8 @@ export interface Snapshot {
 export interface PreviousState {
   postId: string | null;
   snapshots: Snapshot[];
+  /** 置き換わる保存済みの版（save_draft だけ）。この呼び出し元が自分で書いた版かを見分ける。 */
+  version?: string | null;
   /** 置き換わる内容の一部が1行に収まらず残せない。save_draft・publish_saved_post・delete_post は実行しない。 */
   incomplete?: boolean;
 }
@@ -125,7 +127,10 @@ export async function previousState(
     return { postId, snapshots: [omitted("version mismatch")] };
   if (tool === "save_draft") {
     if (unchanged(editable, input)) return { postId, snapshots: [omitted("unchanged")] };
-    return single(postId, encode({ editable: saved(editable) }));
+    return {
+      ...single(postId, encode({ editable: saved(editable) })),
+      version: editable.updated_at,
+    };
   }
   const base = editable.has_draft ? await findPost(db, postId, false) : null;
   if (tool === "publish_saved_post") {
@@ -143,8 +148,8 @@ const irreversible = (tool: string) => (IRREVERSIBLE_TOOLS.includes(tool) ? 1 : 
  * 消せなくても記録は足す（記録を残すことを優先する）。
  * - 前の状態の合計は、IRREVERSIBLE_TOOLS の行を優先して残し、それ以外の行の古いものから previous_json を消す（行は残す）。
  *   IRREVERSIBLE_TOOLS 以外の行を足すときは、IRREVERSIBLE_TOOLS の前の状態を消さない（合計が一時的に上限を超えてもよい）。
- *   記事ごとの最も古い save_draft の前の状態（保持期間のうちに初めて上書きされる前の内容）も、save_draft などの行を足すときは消さない。
- *   draft-write の呼び出し元が別の下書きを大きな本文で保存し直しても、自分が上書きした記事の元の内容を押し出せない。
+ *   固定の前の状態（pinned: その呼び出し元が記録つきの書き込みで自分で書いたのではない内容）も、save_draft などの行を
+ *   足すときは消さない。draft-write の呼び出し元が別の下書きを大きな本文で保存し直しても、他人の内容を押し出せない。
  * - 前の状態を持たない行（拒否以外）は、足す行と同じ種類の中で新しい AUDIT_MAX_ROWS 行までにする。
  */
 async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: Date) {
@@ -158,7 +163,7 @@ async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: D
     await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
     await db
       .prepare(
-        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,kind,first,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY kind DESC,first DESC,id DESC) AS total FROM (SELECT id,previous_bytes,tool IN (${irreversibleList}) AS kind,post_id IS NOT NULL AND ROW_NUMBER() OVER (PARTITION BY post_id,tool IN (${irreversibleList}) ORDER BY id)=1 AS first FROM mcp_audit WHERE previous_json IS NOT NULL)) WHERE total>?${irreversible(tool) ? "" : " AND kind=0 AND first=0"})`,
+        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,kind,pinned,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY kind DESC,pinned DESC,id DESC) AS total FROM (SELECT id,previous_bytes,pinned,tool IN (${irreversibleList}) AS kind FROM mcp_audit WHERE previous_json IS NOT NULL)) WHERE total>?${irreversible(tool) ? "" : " AND kind=0 AND pinned=0"})`,
       )
       .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - cost, 0))
       .run();
@@ -186,50 +191,31 @@ export async function beginAudit(
 ): Promise<number[]> {
   const snapshots = previous.snapshots.length ? previous.snapshots : [omitted(null)];
   await prune(db, tool, snapshots, now);
-  // 管理者本人以外が記事の最初の前の状態を足すときは、その呼び出し元の最初の前の状態の合計が上限を超えない場合だけ足す
-  // （確認と挿入は1つの文）。最初の前の状態は save_draft などで押し出さないため、ここで量を抑える。
-  const quota =
-    who.limited && !IRREVERSIBLE_TOOLS.includes(tool) && previous.postId !== null
-      ? ` WHERE EXISTS(SELECT 1 FROM mcp_audit WHERE post_id=?1 AND previous_json IS NOT NULL AND tool NOT IN (${irreversibleList})) OR ?3 IS NULL OR (SELECT COALESCE(SUM(a.previous_bytes+${AUDIT_ROW_COST_BYTES}),0) FROM mcp_audit a WHERE a.caller=?2 AND a.previous_json IS NOT NULL AND a.tool NOT IN (${irreversibleList}) AND NOT EXISTS(SELECT 1 FROM mcp_audit b WHERE b.post_id=a.post_id AND b.id<a.id AND b.previous_json IS NOT NULL AND b.tool NOT IN (${irreversibleList})))+?4<=${AUDIT_CALLER_FIRST_BYTES}`
-      : null;
+  // 前の状態が、この呼び出し元が記録つきの書き込み（ok）で自分で作った版でなければ固定（pinned）にする。
+  // 管理者本人以外は、固定の前の状態の合計が上限を超えるなら足さない。判定と挿入は1つの文で行う。
   const inserted = await db.batch<{ id: number }>(
     snapshots.map((snapshot) =>
-      quota
-        ? db
-            .prepare(
-              `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) SELECT ?5,?2,?6,?7,?8,?1,'started',?9,?3,?10${quota} RETURNING id`,
-            )
-            .bind(
-              previous.postId,
-              who.caller,
-              snapshot.json,
-              snapshot.bytes + AUDIT_ROW_COST_BYTES,
-              now.toISOString(),
-              who.origin,
-              who.scope,
-              tool,
-              snapshot.note,
-              snapshot.bytes,
-            )
-        : db
-            .prepare(
-              "INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) VALUES(?,?,?,?,?,?,'started',?,?,?) RETURNING id",
-            )
-            .bind(
-              now.toISOString(),
-              who.caller,
-              who.origin,
-              who.scope,
-              tool,
-              previous.postId,
-              snapshot.note,
-              snapshot.json,
-              snapshot.bytes,
-            ),
+      db
+        .prepare(
+          `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes,pinned,previous_json) SELECT ?1,?2,?3,?4,?5,?6,'started',?7,?8,p,?9 FROM (SELECT CASE WHEN ?9 IS NULL OR ?10 IS NULL THEN 0 ELSE NOT EXISTS(SELECT 1 FROM mcp_audit WHERE post_id=?6 AND caller=?2 AND outcome='ok' AND version=?10) END AS p) WHERE p=0 OR ?11=0 OR (SELECT COALESCE(SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}),0) FROM mcp_audit WHERE caller=?2 AND pinned=1 AND previous_json IS NOT NULL)+?8+${AUDIT_ROW_COST_BYTES}<=${AUDIT_CALLER_PINNED_BYTES} RETURNING id`,
+        )
+        .bind(
+          now.toISOString(),
+          who.caller,
+          who.origin,
+          who.scope,
+          tool,
+          previous.postId,
+          snapshot.note,
+          snapshot.bytes,
+          snapshot.json,
+          IRREVERSIBLE_TOOLS.includes(tool) ? null : (previous.version ?? null),
+          who.limited ? 1 : 0,
+        ),
     ),
   );
   const ids = inserted.flatMap((result) => result.results.map((row) => row.id));
-  if (quota && !ids.length)
+  if (!ids.length && snapshots.length === 1 && who.limited)
     throw new ToolError(
       "AUDIT_UNAVAILABLE",
       "この呼び出し元が残せる操作の記録の上限に達したため実行しませんでした。ブラウザーの編集画面から操作してください",
@@ -241,6 +227,8 @@ export interface AuditResult {
   outcome: "ok" | "failed";
   postId?: string | null;
   note?: string | null;
+  /** 書き込みが作った記事の版。この呼び出し元が次に同じ版を上書きしたとき、その前の状態を固定にしない。 */
+  version?: string | null;
   /** 何も変えずに失敗したと分かっているときは、前の状態を消して上限の枠を空ける。 */
   dropSnapshot?: boolean;
 }
@@ -249,9 +237,17 @@ export async function finishAudit(db: D1Database, ids: number[], result: AuditRe
   const note = result.note ?? null;
   await db
     .prepare(
-      `UPDATE mcp_audit SET outcome=?,post_id=COALESCE(?,post_id),note=CASE WHEN ? IS NULL THEN note WHEN note IS NULL THEN ? ELSE note||'; '||? END${result.dropSnapshot ? ",previous_json=NULL,previous_bytes=0" : ""} WHERE id IN (SELECT value FROM json_each(?))`,
+      `UPDATE mcp_audit SET outcome=?,post_id=COALESCE(?,post_id),version=?,note=CASE WHEN ? IS NULL THEN note WHEN note IS NULL THEN ? ELSE note||'; '||? END${result.dropSnapshot ? ",previous_json=NULL,previous_bytes=0" : ""} WHERE id IN (SELECT value FROM json_each(?))`,
     )
-    .bind(result.outcome, result.postId ?? null, note, note, note, JSON.stringify(ids))
+    .bind(
+      result.outcome,
+      result.postId ?? null,
+      result.version ?? null,
+      note,
+      note,
+      note,
+      JSON.stringify(ids),
+    )
     .run();
 }
 /**

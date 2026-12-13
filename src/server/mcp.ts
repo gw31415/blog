@@ -166,6 +166,7 @@ async function auditedCall(
   await finish({
     outcome: "ok",
     postId: resultPostId(result),
+    version: isRecord(result) && typeof result.version === "string" ? result.version : null,
     note: isRecord(result) && typeof result.warning === "string" ? "warning" : null,
   });
   // wrangler tail でも追えるように1行のログも出す（Workers Logs は切っているため、記録の正本は mcp_audit）。

@@ -23,7 +23,7 @@ import {
   AUDIT_MAX_ROWS,
   AUDIT_MAX_SNAPSHOT_BYTES,
   AUDIT_ROW_COST_BYTES,
-  AUDIT_CALLER_FIRST_BYTES,
+  AUDIT_CALLER_PINNED_BYTES,
 } from "./mcp-audit";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -1194,11 +1194,12 @@ const past = (
     previous?: string;
     bytes?: number;
     post?: string;
+    pinned?: boolean;
   },
 ) =>
   sql
     .prepare(
-      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes,post_id) VALUES(?,?,'admin',?,?,?,?,?)",
+      "INSERT INTO mcp_audit(at,caller,scope,tool,outcome,previous_json,previous_bytes,post_id,pinned) VALUES(?,?,'admin',?,?,?,?,?,?)",
     )
     .run(
       values.at ?? new Date().toISOString(),
@@ -1208,6 +1209,7 @@ const past = (
       values.previous ?? null,
       values.bytes ?? 0,
       values.post ?? null,
+      values.pinned ? 1 : 0,
     );
 const count = (sql: Sql, where: string) =>
   Number(sql.prepare(`SELECT COUNT(*) AS n FROM mcp_audit WHERE ${where}`).get()?.n);
@@ -1381,7 +1383,8 @@ describe("MCP audit", () => {
       query.startsWith("INSERT INTO mcp_audit"),
     );
     expect(inserts).toHaveLength(2);
-    expect(inserts.every(([query]) => query.split("(?,").length === 2)).toBe(true);
+    // 1つの文が足すのは1行（前の状態の値は1つ）。
+    expect(inserts.map(([query]) => query.match(/'started'/g)?.length)).toEqual([1, 1]);
     prepare.mockRestore();
     // どちらかが1行に収まらなければ、残せない内容を消さないよう削除も公開も断る（ブラウザーから操作する）。
     withDraft(sql, postId(2), "公".repeat(350_000), "作".repeat(650_000));
@@ -1690,97 +1693,107 @@ describe("MCP audit", () => {
     );
   });
 
-  it("keeps the first state a save replaced in each post while other drafts are saved over and over", async () => {
+  it("keeps every state a token replaced that it did not write itself, while it saves its own drafts over and over", async () => {
     const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
-    const headers = assertion(await serviceToken("writer"));
-    // 1. トークンが記事 X を上書きした（X の元の内容が前の状態）。
-    past(sql, { caller: "writer", post: postId(1), previous: '{"editable":"X"}', bytes: 16 });
-    // 2. 別の下書き Y を大きな本文で何度も保存し直し、合計の上限を超えさせる。
+    const writer = assertion(await serviceToken("writer"));
+    const versionOf = (id: string) =>
+      text(sql.prepare("SELECT updated_at FROM editable_posts WHERE id=?").get(id)?.updated_at);
+    const save = async (id: string, title: string) =>
+      data(
+        await call(
+          tool(1, "save_draft", { identifier: id, expectedVersion: versionOf(id), title }),
+          writer,
+        ),
+      );
+    insert(sql, postId(1), "draft", "持ち主の題");
+    insert(sql, postId(2), "draft", "トークンの下書き");
+    // 1. トークンが記事 P を一度保存する（持ち主の内容は固定）。
+    await save(postId(1), "一回目");
+    // 2. 持ち主がブラウザーで P を書き直す（記録されない）。
+    sql
+      .prepare("UPDATE posts SET title='持ち主の書き直し',updated_at='2026-10-01' WHERE id=?")
+      .run(postId(1));
+    sql.prepare("DELETE FROM post_drafts WHERE id=?").run(postId(1));
+    // 3. トークンが P を上書きする。置き換わるのは持ち主の書き直しなので固定。
+    await save(postId(1), "壊す");
+    // 4. トークンが自分の下書き Q を保存し直す。2回目以降は自分で書いた版の上書きなので固定しない。
+    await save(postId(2), "Q1");
+    await save(postId(2), "Q2");
+    const pinnedOf = (post: string) =>
+      sql
+        .prepare("SELECT pinned FROM mcp_audit WHERE post_id=? ORDER BY id")
+        .all(post)
+        .map((row) => row.pinned);
+    expect(pinnedOf(postId(1))).toEqual([1, 1]);
+    expect(pinnedOf(postId(2))).toEqual([1, 0]);
+    // 5. Q の大きな保存し直しで合計の上限を超えさせる。
     const large = Math.ceil(AUDIT_MAX_SNAPSHOT_BYTES / 10);
     for (let index = 0; index < 12; index++)
       past(sql, { caller: "writer", post: postId(2), previous: "{}", bytes: large });
-    insert(sql, postId(3), "draft", "下書き");
-    data(
-      await call(
-        tool(1, "save_draft", {
-          identifier: postId(3),
-          expectedVersion: "2026-09-01",
-          title: "題",
-        }),
-        headers,
-      ),
-    );
-    // X の元の内容と、Y の最初の前の状態は残り、Y の後の保存の古いものから消える。
-    const kept = (post: string) =>
-      sql
-        .prepare(
-          "SELECT previous_json FROM mcp_audit WHERE post_id=? AND previous_json IS NOT NULL ORDER BY id",
-        )
-        .all(post)
-        .map((row) => row.previous_json);
-    expect(kept(postId(1))).toEqual(['{"editable":"X"}']);
-    expect(kept(postId(2)).length).toBeLessThan(12);
+    await save(postId(2), "Q3");
+    // 持ち主の書き直し（と最初の内容）は残り、トークンが自分で書いた版の前の状態だけが古いものから消える。
+    const titles = sql
+      .prepare(
+        "SELECT json_extract(previous_json,'$.editable.title') AS title FROM mcp_audit WHERE post_id=? AND previous_json IS NOT NULL ORDER BY id",
+      )
+      .all(postId(1))
+      .map((row) => row.title);
+    expect(titles).toEqual(["持ち主の題", "持ち主の書き直し"]);
     expect(
-      sql
-        .prepare("SELECT previous_json FROM mcp_audit WHERE post_id=? ORDER BY id LIMIT 1")
-        .get(postId(2))?.previous_json,
-    ).toBe("{}");
-    // 3. 安い失敗（検証で断られる保存。行は足す）を重ねても、前の状態を持つ X の行は消えない。
-    const version = text(
-      sql.prepare("SELECT updated_at FROM editable_posts WHERE id=?").get(postId(3))?.updated_at,
-    );
-    const before = count(sql, "1");
+      count(sql, `post_id='${postId(2)}' AND pinned=0 AND previous_json IS NULL`),
+    ).toBeGreaterThan(0);
+    // 6. 安い失敗（検証で断られる保存。行は足す）を重ねても、前の状態を持つ P の行は消えない。
     for (let index = 0; index < AUDIT_MAX_ROWS + 5; index++)
       expect(
         failureText(
           await call(
             tool(index, "save_draft", {
-              identifier: postId(3),
-              expectedVersion: version,
+              identifier: postId(2),
+              expectedVersion: versionOf(postId(2)),
               alias: "A B",
             }),
-            headers,
+            writer,
           ),
         ),
       ).toMatch(/^REJECTED: /);
-    expect(count(sql, "1")).toBeGreaterThan(before);
-    expect(kept(postId(1))).toEqual(['{"editable":"X"}']);
+    expect(count(sql, `post_id='${postId(1)}' AND previous_json IS NOT NULL`)).toBe(2);
   });
 
-  it("refuses a token's save once the first states it added would exceed its share", async () => {
+  it("refuses a token's save once the pinned states it added would exceed its share", async () => {
     const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
     const writer = assertion(await serviceToken("writer"));
     const owner = session(await userToken("owner@example.test"));
-    // writer が別々の記事の最初の前の状態で、自分の上限をほぼ使い切っている。
-    const each = Math.floor(AUDIT_CALLER_FIRST_BYTES / 4) - AUDIT_ROW_COST_BYTES;
-    for (let index = 0; index < 4; index++)
-      past(sql, { caller: "writer", post: postId(100 + index), previous: "{}", bytes: each });
-    for (const id of [postId(1), postId(2)]) insert(sql, id, "draft", "下書き");
-    const save = (id: string, headers: Record<string, string>) =>
+    const versionOf = (id: string) =>
+      text(sql.prepare("SELECT updated_at FROM editable_posts WHERE id=?").get(id)?.updated_at);
+    const save = (id: string, title: string, headers: Record<string, string>) =>
       call(
-        tool(1, "save_draft", { identifier: id, expectedVersion: "2026-09-01", title: "新" }),
+        tool(1, "save_draft", { identifier: id, expectedVersion: versionOf(id), title }),
         headers,
       );
-    // 新しい記事の最初の前の状態は足せないため、保存せずに断る。
-    expect(failureText(await save(postId(1), writer))).toMatch(
+    for (const id of [postId(1), postId(2), postId(3)]) insert(sql, id, "draft", "下書き");
+    // 自分で書いた版の上書きは固定しないため、上限に達しても保存できる（先に1つ作っておく）。
+    data(await save(postId(3), "自分の版", writer));
+    // writer が固定の前の状態で、自分の上限をほぼ使い切る。
+    const each = Math.floor(AUDIT_CALLER_PINNED_BYTES / 4) - AUDIT_ROW_COST_BYTES;
+    for (let index = 0; index < 4; index++)
+      past(sql, {
+        caller: "writer",
+        post: postId(100 + index),
+        previous: "{}",
+        bytes: each,
+        pinned: true,
+      });
+    // 他人の内容を置き換える保存は、記録も実行もせずに断る。
+    expect(failureText(await save(postId(1), "新", writer))).toMatch(
       /^AUDIT_UNAVAILABLE: この呼び出し元が/,
     );
     expect(sql.prepare("SELECT title FROM editable_posts WHERE id=?").get(postId(1))?.title).toBe(
       "下書き",
     );
-    // 管理者本人は上限を受けない。最初の前の状態がある記事の2回目以降の保存は、writer でも足せる。
-    data(await save(postId(2), owner));
-    const version = text(
-      sql.prepare("SELECT updated_at FROM editable_posts WHERE id=?").get(postId(2))?.updated_at,
-    );
-    data(
-      await call(
-        tool(2, "save_draft", { identifier: postId(2), expectedVersion: version, title: "次" }),
-        writer,
-      ),
-    );
-    expect(count(sql, `post_id='${postId(2)}' AND previous_json IS NOT NULL`)).toBe(2);
     expect(count(sql, `post_id='${postId(1)}'`)).toBe(0);
+    data(await save(postId(3), "次の版", writer));
+    // 管理者本人は上限を受けない。
+    data(await save(postId(2), "新", owner));
   });
 
   it("records denials only for verified callers, atomically per caller, without evicting others", async () => {
