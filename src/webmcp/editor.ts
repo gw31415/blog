@@ -36,13 +36,13 @@ async function token(value: string) {
 export function registerEditorTools(binding: EditorBinding) {
   const { ui } = binding;
   // Browser-owned header fields may have an input handler still queued by Qwik.
-  const read = () => {
+  const read = (body = binding.controller()?.getJSON() ?? binding.initialBody) => {
     return {
       ...readArticleMetadata(ui),
       publishedAt: ui.publishedAt,
       alias: ui.alias,
       status: ui.status,
-      body: binding.controller()?.getJSON() ?? binding.initialBody,
+      body,
     };
   };
   let saved = JSON.stringify(read());
@@ -78,7 +78,7 @@ export function registerEditorTools(binding: EditorBinding) {
         "編集内容または選択範囲が変わりました。get_editor_stateで再取得してください",
       );
   };
-  const validate = async (
+  const validateContent = (
     data: Omit<ReturnType<typeof read>, "body" | "tags"> & { body: unknown; tags: unknown },
     publication: boolean,
   ) => {
@@ -97,6 +97,10 @@ export function registerEditorTools(binding: EditorBinding) {
         /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(data.alias))
     )
       throw new ToolError("INVALID_INPUT", "URL別名には英小文字・数字・ハイフンを使用してください");
+    return content;
+  };
+  const validate = async (data: Parameters<typeof validateContent>[0], publication: boolean) => {
+    const content = validateContent(data, publication);
     if (publication) {
       const [{ validatePublication }, { validateMermaidDocument }] = await Promise.all([
         import("../content/validate-publication"),
@@ -204,20 +208,28 @@ export function registerEditorTools(binding: EditorBinding) {
         // Resolve existence server-side instead of accepting an arbitrary resource URL.
         const image = await remote("attach_image", input, signal);
         await checkState(input);
-        const beforeEnter = JSON.stringify(revision());
+        // A first mount establishes a selection. Preserve any existing selection across enter().
+        const current = binding.controller()?.isReady() ? snapshot : revision;
+        const beforeEnter = JSON.stringify(current());
         await binding.enter();
-        if (JSON.stringify(revision()) !== beforeEnter)
+        if (JSON.stringify(current()) !== beforeEnter)
           throw new ToolError("CONFLICT", "編集開始中に内容が変わりました。再取得してください");
         ensureIdle();
         signal?.throwIfAborted();
         if (
           ui.mode !== "edit" ||
-          !binding.controller()?.run({
-            type: "image",
-            src: responseText(image, "url"),
-            alt: inputText(input, "alt"),
-            caption: inputText(input, "caption"),
-          })
+          !binding.controller()?.insertValidatedImage?.(
+            {
+              type: "image",
+              src: responseText(image, "url"),
+              alt: inputText(input, "alt"),
+              caption: inputText(input, "caption"),
+            },
+            (body) => {
+              validateContent(read(body), false);
+              return true;
+            },
+          )
         )
           throw new ToolError("FAILED", "画像を挿入できませんでした");
         return { saved: false, stateToken: await token(JSON.stringify(snapshot())) };

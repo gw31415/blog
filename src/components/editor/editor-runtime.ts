@@ -8,7 +8,12 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { replaceCodeLanguage } from "./code-language";
 import { createEditorExtensions } from "./editor-extensions";
-import type { EditorCommand, EditorHandle, MountArticleEditorOptions } from "./editor-controller";
+import type {
+  EditorCommand,
+  EditorHandle,
+  InsertValidatedImage,
+  MountArticleEditorOptions,
+} from "./editor-controller";
 import { serializeArticleMarkdown } from "./markdown";
 import { createTableControlsPlugin } from "./table-controls";
 
@@ -65,6 +70,27 @@ export function requestMathEditWhenEditable(
   onMathEdit: (request: MathEditRequest) => void,
 ): void {
   if (editable) onMathEdit(request);
+}
+
+export function insertValidatedImage(
+  editor: Editor,
+  ...[image, validate]: Parameters<InsertValidatedImage>
+) {
+  // Tiptap dispatches on run() even when a command returns false.
+  let approved = false;
+  const chain = editor.chain().command(({ commands, tr }) => {
+    if (
+      !commands.setImage({ src: image.src, alt: image.alt, title: image.caption }) ||
+      !tr.docChanged ||
+      tr.doc.eq(tr.before)
+    )
+      return false;
+    approved = validate(finalizeWorkingDocument(tr.doc.toJSON()));
+    return approved;
+  });
+  if (!approved || !chain.run()) return false;
+  editor.commands.focus();
+  return true;
 }
 
 function runCommand(editor: Editor, command: EditorCommand): boolean {
@@ -280,6 +306,9 @@ export async function mountArticleEditor(
         pendingObserver?.disconnect();
         pendingObserver = undefined;
       }
+    },
+    insertValidatedImage(image, validate) {
+      return insertValidatedImage(editor, image, validate);
     },
     run(command) {
       if (command.type === "palette") {

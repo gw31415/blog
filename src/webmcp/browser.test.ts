@@ -105,14 +105,16 @@ it("validates remote data and preserves server error codes", async () => {
 function siteTools(responses: Record<string, unknown>, confirm: (message: string) => boolean) {
   const tools = new Map<string, RegisteredTool>();
   const calls: { name: string; input: unknown }[] = [];
+  const page = { pathname: "/", mount: null as { dataset: { webmcpArticleId?: string } } | null };
   vi.stubGlobal("document", {
+    querySelector: (selector: string) => (selector === "[data-editor-mount]" ? page.mount : null),
     modelContext: {
       registerTool(tool: RegisteredTool) {
         tools.set(tool.name, tool);
       },
     },
   });
-  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("window", { confirm, location: page });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, { body }: { body: string }) => {
@@ -125,7 +127,7 @@ function siteTools(responses: Record<string, unknown>, confirm: (message: string
   );
   const navigate = vi.fn(async () => {});
   registerSiteTools(true, navigate);
-  return { tool: (name: string) => tools.get(name)!, calls, navigate };
+  return { tool: (name: string) => tools.get(name)!, calls, navigate, page };
 }
 const versionedInput = { identifier: "post", expectedVersion: "v1" };
 it("confirms publish_saved_post with the saved title once the version matches", async () => {
@@ -317,4 +319,54 @@ it("checks the mounted article again when publication confirmation returns", asy
   } finally {
     leave();
   }
+});
+
+it.each(["save_draft", "publish_saved_post"])(
+  "holds %s until the mounted article is known and different, before bridge registration",
+  async (name) => {
+    const confirm = vi.fn(() => true);
+    const { page, tool, calls } = siteTools(
+      {
+        get_draft: { id: "POST", title: "題", version: "v1" },
+        [name]: { saved: true },
+      },
+      confirm,
+    );
+    page.pathname = "/blog/current-alias";
+    const write = () => tool(name).execute(versionedInput);
+    const busy = { ok: false, error: { code: "BUSY" } };
+    expect(await write()).toMatchObject(busy);
+    page.mount = { dataset: {} };
+    expect(await write()).toMatchObject(busy);
+    page.mount.dataset.webmcpArticleId = "POST";
+    expect(await write()).toMatchObject(busy);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(calls.map((call) => call.name)).toEqual(["get_draft"]);
+    page.mount.dataset.webmcpArticleId = "OTHER";
+    expect(await write()).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toEqual({ name, input: { ...versionedInput, identifier: "POST" } });
+  },
+);
+
+it("reads the mount again after lookup and confirmation", async () => {
+  const dataset = { webmcpArticleId: "OTHER" };
+  const { page, tool, calls } = siteTools(
+    {
+      get_draft: { id: "POST", title: "題", version: "v1" },
+    },
+    () => {
+      dataset.webmcpArticleId = "POST";
+      return true;
+    },
+  );
+  page.pathname = "/blog/article";
+  page.mount = { dataset };
+  const pending = tool("save_draft").execute(versionedInput);
+  page.mount = null;
+  expect(await pending).toMatchObject({ error: { code: "BUSY" } });
+  page.mount = { dataset };
+  expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
+    error: { code: "BUSY" },
+  });
+  expect(calls.map((call) => call.name)).toEqual(["get_draft", "get_draft"]);
 });

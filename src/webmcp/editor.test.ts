@@ -1,6 +1,11 @@
+import { Editor } from "@tiptap/core";
+import { createEditorController } from "../components/editor/editor-controller";
+import { createEditorExtensions } from "../components/editor/editor-extensions";
+import { insertValidatedImage } from "../components/editor/editor-runtime";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { isRecord } from "../content/record";
 import { EMPTY_DOCUMENT } from "../content/document";
+import { validatePostContent } from "../content/post-validation";
 import { POST_LIMITS } from "../content/post-limits";
 import type { RegisteredTool } from "./browser";
 import { registerEditorTools, type EditorBinding } from "./editor";
@@ -117,4 +122,54 @@ it("validates the serialized aggregate after merging a partial edit with the exi
   expect(await execute("update_draft", { expectedState, tags: ["版"] })).toMatchObject({
     ok: true,
   });
+});
+
+it("commits the selected image insertion only when the prospective article fits", async () => {
+  const tiptap = new Editor({
+    element: null,
+    extensions: createEditorExtensions(),
+    content: {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "文".repeat(490000) }] }],
+    },
+  });
+  const controller = createEditorController<{ innerHTML: string }>(async () => ({
+    mountArticleEditor: () => ({
+      setEditable() {},
+      run: () => false,
+      insertValidatedImage: (image, validate) => insertValidatedImage(tiptap, image, validate),
+      getWorkingState: () => ({ selection: tiptap.state.selection.toJSON() }),
+      getJSON: () => tiptap.getJSON(),
+      getMarkdown: () => "",
+      destroy: () => tiptap.destroy(),
+    }),
+  }));
+  await controller.enterEdit({ innerHTML: "" });
+  const { binding, execute, state } = editor();
+  binding.controller = () => controller;
+  const url = "/images/variants/example";
+  vi.stubGlobal("fetch", async () => Response.json({ ok: true, data: { url } }));
+  const transaction = vi.fn();
+  tiptap.on("transaction", transaction);
+  const before = tiptap.state;
+  const attach = async () =>
+    execute("attach_image", {
+      expectedState: (await state()).stateToken,
+      variantId: "example",
+      alt: "図".repeat(1000),
+    });
+  binding.ui.tags = Array.from({ length: 640 }, (_, i) => String(i).padEnd(90, "x"));
+  expect(() =>
+    validatePostContent({ ...binding.ui, body: controller.getJSON() }, false),
+  ).not.toThrow();
+  expect(await attach()).toMatchObject({
+    error: { code: "INVALID_INPUT", message: "入力が長すぎます" },
+  });
+  expect(transaction).not.toHaveBeenCalled();
+  expect(tiptap.state.doc).toBe(before.doc);
+  expect(tiptap.state.selection.eq(before.selection)).toBe(true);
+  binding.ui.tags = ["版"];
+  expect(await attach()).toMatchObject({ ok: true, data: { saved: false } });
+  expect(tiptap.state.doc.firstChild?.firstChild?.attrs.src).toBe(url);
+  controller.destroy();
 });

@@ -350,12 +350,17 @@ const ArticleBodyObservers = component$((props: { target: Signal<HTMLElement | u
   return null;
 });
 
-const articleBody = (html: string, elementRef: Signal<HTMLElement | undefined>) => (
+const articleBody = (
+  html: string,
+  elementRef: Signal<HTMLElement | undefined>,
+  postId?: string,
+) => (
   <RenderOnce>
     <article
       class="article-content"
       data-layout-key="article"
       data-editor-mount
+      data-webmcp-article-id={postId}
       ref={elementRef}
       dangerouslySetInnerHTML={html}
     ></article>
@@ -364,10 +369,10 @@ const articleBody = (html: string, elementRef: Signal<HTMLElement | undefined>) 
 
 type ArticleBodyProps = { html: string; elementRef: Signal<HTMLElement | undefined> };
 
-const ArticleBody = component$((props: ArticleBodyProps) => {
+const ArticleBody = component$((props: ArticleBodyProps & { postId?: string }) => {
   // After mounting, Tiptap owns this DOM; a re-render must not restore the SSR HTML.
   const html = useConstant(() => props.html);
-  return articleBody(html, props.elementRef);
+  return articleBody(html, props.elementRef, props.postId);
 });
 
 // Readers never mount the editor, so they need no pinned copy of the HTML: the
@@ -588,7 +593,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           />
           {/* After mounting, Tiptap owns this DOM; mode updates must not restore the SSR HTML. */}
           {props.canEdit !== false ? (
-            <ArticleBody key="article-body" html={props.initialHtml} elementRef={editorMount} />
+            <ArticleBody
+              key="article-body"
+              postId={props.postId}
+              html={props.initialHtml}
+              elementRef={editorMount}
+            />
           ) : (
             <ReaderArticleBody
               key="article-body"

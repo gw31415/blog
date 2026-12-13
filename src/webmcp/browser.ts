@@ -135,10 +135,23 @@ function canLeave() {
   if (editor?.dirty())
     throw new ToolError("UNSAVED_CHANGES", "未保存の変更があります。保存してから移動してください");
 }
+function currentArticleId() {
+  const mount = document.querySelector<HTMLElement>("[data-editor-mount]");
+  const mountedId = mount?.dataset.webmcpArticleId;
+  const bridgeId = editor?.postId();
+  if (
+    (mount && !mountedId) ||
+    (editor && !bridgeId) ||
+    (mountedId && bridgeId && mountedId !== bridgeId) ||
+    (!mountedId && !bridgeId && /^\/blog\/[^/]+\/?$/.test(window.location.pathname))
+  )
+    throw new ToolError("BUSY", "記事の読み込みが完了してから実行してください");
+  return mountedId ?? bridgeId;
+}
 // 取得・確認中に編集画面が切り替わることがある。保存済みの版を画面の外から進めない。
 function guardEditor(id: string, publishing: boolean) {
   if (publishing) canLeave();
-  if (editor?.postId() === id)
+  if (currentArticleId() === id)
     throw new ToolError(
       "BUSY",
       publishing
@@ -172,7 +185,8 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
       if (name === "save_draft" || name === "publish_saved_post") {
         const publishing = name === "publish_saved_post";
         if (publishing) canLeave();
-        else if (!editor) return remote(name, input, signal);
+        const currentId = currentArticleId();
+        if (!publishing && !currentId) return remote(name, input, signal);
         const post = await remote("get_draft", { identifier: input.identifier }, signal);
         const id = responseText(post, "id");
         if (publishing) {

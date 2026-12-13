@@ -19,7 +19,13 @@ export interface MathEditRequest {
   position: number;
 }
 
+export type InsertValidatedImage = (
+  image: Extract<EditorCommand, { type: "image" }>,
+  validate: (body: JSONContent) => boolean,
+) => boolean;
+
 export interface EditorHandle {
+  insertValidatedImage?: InsertValidatedImage;
   setEditable(editable: boolean): void;
   run(command: EditorCommand): boolean;
   getWorkingState?(): Record<string, unknown>;
@@ -55,6 +61,7 @@ export interface EditorController<Element extends Pick<HTMLElement, "innerHTML">
     options?: Omit<MountArticleEditorOptions<Element>, "element">,
   ): Promise<EditorHandle>;
   enterView(): void;
+  insertValidatedImage: InsertValidatedImage;
   getWorkingState(): Record<string, unknown> | undefined;
   replaceDocument(content: JSONContent): boolean;
   getJSON(): JSONContent | undefined;
@@ -108,6 +115,9 @@ export function createEditorController<
 
     getWorkingState() {
       return handle?.getWorkingState?.();
+    },
+    insertValidatedImage(image, validate) {
+      return handle?.insertValidatedImage?.(image, validate) ?? false;
     },
     replaceDocument(content) {
       return handle?.replaceDocument?.(content) ?? false;
