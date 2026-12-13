@@ -100,8 +100,8 @@ const editorDockStyles = css`
   overflow: visible;
   color: var(--ink);
   -webkit-text-fill-color: currentcolor;
-  background: var(--chrome-surface);
-  border-top: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--paper) 80%, var(--paper-deep));
+  border-top: 1px solid color-mix(in srgb, var(--ink) 24%, var(--paper));
   font-family: var(--sans);
   text-align: start;
 
@@ -109,7 +109,6 @@ const editorDockStyles = css`
   &::after {
     content: "";
     display: block;
-    background: var(--page-background);
   }
 
   /* 「& *」にしない。ソース編集のプレビューは記事のボックスモデルを保つ。 */
@@ -142,6 +141,7 @@ const editorDockStyles = css`
 
   /* 本文と同じ幅と余白で、ボタンを等間隔に並べる。 */
   & .editor-formatting {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     justify-content: space-between;
@@ -154,6 +154,16 @@ const editorDockStyles = css`
     border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   }
 
+  /* 等間隔のまま、履歴と挿入の境だけを空いている場所で区切る。 */
+  & .editor-formatting::before {
+    content: "";
+    position: absolute;
+    inset-block: 9px;
+    inset-inline-start: calc(37.5% + var(--editor-hit) / 8);
+    border-inline-start: 1px solid color-mix(in srgb, var(--ink) 24%, var(--paper));
+    pointer-events: none;
+  }
+
   /* グリフは18pxのまま、当たり判定だけをポインターに合わせて広げる。 */
   & .editor-formatting > button {
     display: grid;
@@ -162,6 +172,10 @@ const editorDockStyles = css`
     inline-size: var(--editor-hit);
     block-size: var(--editor-hit);
     padding: 0;
+  }
+
+  & .editor-formatting > button:focus-visible {
+    background: var(--link-hover-bg);
   }
 
   & .editor-formatting > button:active,
@@ -173,6 +187,9 @@ const editorDockStyles = css`
   @media (hover: hover) {
     & button:hover {
       color: var(--link);
+    }
+    & .editor-formatting > button:hover:not(:active) {
+      background: var(--link-hover-bg);
     }
     & .render-source-actions button[type="submit"]:not(:disabled):hover {
       color: var(--paper-bright);
