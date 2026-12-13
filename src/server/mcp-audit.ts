@@ -100,7 +100,7 @@ function deleteSnapshots(postId: string, editable: Post, base: Post | null): Pre
  * - save_draft: 作業下書きを重ねた内容（get_draft と同じ）を editable に残す。何も変えない保存は残さない。
  * - publish_saved_post: 公開で置き換わる記事本体を base に残す。
  * - delete_post: editable と、作業下書きがあればその下の base。
- * 記事が見つからない・版が違うときは残さない（ツールは NOT_FOUND や CONFLICT で失敗し、何も変えない）。
+ * 記事が見つからない・版が違うときは前の状態を読まない（呼び出し元は記録も実行もせずに NOT_FOUND や CONFLICT で断る）。
  * 返す snapshots の1つが1行になる。空なら前の状態を持たない1行にする。置き換わる内容が1行に収まらなければ incomplete。
  */
 export async function previousState(
@@ -135,6 +135,7 @@ const irreversible = (tool: string) => (IRREVERSIBLE_TOOLS.includes(tool) ? 1 : 
  * 足す前に、保持期間・前の状態の合計・行数の上限を超える分を消す。挿入とは別の文で実行し、
  * 消せなくても記録は足す（記録を残すことを優先する）。
  * - 前の状態の合計は、IRREVERSIBLE_TOOLS の行を優先して残し、それ以外の行の古いものから previous_json を消す（行は残す）。
+ *   IRREVERSIBLE_TOOLS 以外の行を足すときは、IRREVERSIBLE_TOOLS の前の状態を消さない（合計が一時的に上限を超えてもよい）。
  * - 前の状態を持たない行（拒否以外）は、足す行と同じ種類の中で新しい AUDIT_MAX_ROWS 行までにする。
  */
 async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: Date) {
@@ -148,7 +149,7 @@ async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: D
     await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
     await db
       .prepare(
-        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY tool IN (${irreversibleList}) DESC,id DESC) AS total FROM mcp_audit WHERE previous_json IS NOT NULL) WHERE total>?)`,
+        `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned' WHERE id IN (SELECT id FROM (SELECT id,tool,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) OVER (ORDER BY tool IN (${irreversibleList}) DESC,id DESC) AS total FROM mcp_audit WHERE previous_json IS NOT NULL) WHERE total>?${irreversible(tool) ? "" : ` AND tool NOT IN (${irreversibleList})`})`,
       )
       .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - cost, 0))
       .run();

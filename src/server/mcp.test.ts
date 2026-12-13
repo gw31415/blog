@@ -1310,7 +1310,7 @@ describe("MCP audit", () => {
         body: EMPTY_DOCUMENT,
       }),
     );
-    // 古い版の保存は何も変えずに失敗し、前の状態を残さない。
+    // 古い版の保存は記録も実行もせずに断る（記事が無いときも同じ）。
     expect(
       failureText(
         await run(4, "save_draft", {
@@ -1322,10 +1322,7 @@ describe("MCP audit", () => {
     ).toMatch(/^CONFLICT: /);
     expect(
       rows(sql).map((row) => [row.tool, row.post_id, row.outcome, row.note, row.previous_json]),
-    ).toEqual([
-      ["save_draft", postId(1), "ok", "unchanged", null],
-      ["save_draft", postId(1), "failed", "version mismatch; CONFLICT", null],
-    ]);
+    ).toEqual([["save_draft", postId(1), "ok", "unchanged", null]]);
     expect(same.version).not.toBe("2026-09-01");
   });
 
@@ -1586,21 +1583,37 @@ describe("MCP audit", () => {
       past(sql, { caller: "cleanup", tool: "cleanup_unused_images" });
     for (let index = 0; index < 5; index++) past(sql, { outcome: "denied", caller: "denied" });
     for (let index = 0; index < 50; index++) past(sql, { caller: `row${index}` });
-    // draft-write の呼び出し元が、何も変えずに失敗する安い呼び出しを上限より多く重ねる。
+    // 記事が無い・版が違う呼び出しは行を足さない。
+    insert(sql, postId(1), "draft", "下書き");
+    const before = count(sql, "1");
+    for (const [identifier, expectedVersion] of [
+      [postId(404), "v"],
+      [postId(1), "v"],
+    ])
+      expect(
+        failureText(await call(tool(0, "save_draft", { identifier, expectedVersion }), headers)),
+      ).toMatch(/^(NOT_FOUND|CONFLICT): /);
+    expect(count(sql, "1")).toBe(before);
+    // draft-write の呼び出し元が、何も変えずに失敗する安い呼び出し（検証で断られる保存）を上限より多く重ねる。
     const spam = AUDIT_MAX_ROWS + 20;
     for (let index = 0; index < spam; index++)
       expect(
         failureText(
           await call(
-            tool(index, "save_draft", { identifier: postId(404), expectedVersion: "v" }),
+            tool(index, "save_draft", {
+              identifier: postId(1),
+              expectedVersion: "2026-09-01",
+              alias: "A B",
+            }),
             headers,
           ),
         ),
-      ).toBe("NOT_FOUND: 記事が見つかりません");
+      ).toMatch(/^REJECTED: /);
     expect(count(sql, "caller='expired'")).toBe(0);
     // 押し出されるのは前の状態を持たない下書きの行だけで、古いものから消える。
     expect(count(sql, "caller LIKE 'row%'")).toBe(0);
-    expect(count(sql, "caller='writer'")).toBe(AUDIT_MAX_ROWS);
+    // 最後の呼び出しの行は前の状態を消した後に数に入るため、次に足すときに消える1行だけ上限を超える。
+    expect(count(sql, "caller='writer'")).toBe(AUDIT_MAX_ROWS + 1);
     expect(
       sql
         .prepare(
@@ -1639,12 +1652,32 @@ describe("MCP audit", () => {
       { caller: "saved", previous_json: null, previous_bytes: 0, note: "snapshot pruned" },
       { caller: "deleted", previous_json: "{}", previous_bytes: third, note: null },
     ]);
+    // 公開・削除の前の状態だけで上限に近くても、下書きの保存はそれを消さない。
+    sql.exec("DELETE FROM mcp_audit");
+    const half = Math.floor(AUDIT_MAX_SNAPSHOT_BYTES / 2) - AUDIT_ROW_COST_BYTES;
+    past(sql, { caller: "published", tool: "publish_saved_post", previous: "{}", bytes: half });
+    past(sql, { caller: "deleted", tool: "delete_post", previous: "{}", bytes: half });
+    insert(sql, postId(1), "draft", "下書き");
+    data(
+      await call(
+        tool(3, "save_draft", {
+          identifier: postId(1),
+          expectedVersion: "2026-09-01",
+          title: "題",
+        }),
+        headers,
+      ),
+    );
+    expect(count(sql, "previous_json IS NOT NULL")).toBe(3);
     // 小さな前の状態でも1行ごとの手間を数え、行数を際限なく増やせない。
     sql.exec("DELETE FROM mcp_audit");
-    const rowsWithin = Math.floor(AUDIT_MAX_SNAPSHOT_BYTES / (AUDIT_ROW_COST_BYTES + 2));
+    // 前の状態だけなら全部が上限に収まるが、1行ごとの手間を加えると10行が収まらない大きさ。
+    const small = 49_000;
+    const rowsWithin = Math.floor(AUDIT_MAX_SNAPSHOT_BYTES / (AUDIT_ROW_COST_BYTES + small));
+    expect((rowsWithin + 10) * small).toBeLessThan(AUDIT_MAX_SNAPSHOT_BYTES);
     sql.exec("BEGIN");
     for (let index = 0; index < rowsWithin + 10; index++)
-      past(sql, { caller: "tiny", previous: "{}", bytes: 2 });
+      past(sql, { caller: "tiny", previous: "{}", bytes: small });
     sql.exec("COMMIT");
     data(await call(tool(2, "create_draft", { requestId: "tiny" }), headers));
     expect(count(sql, "previous_json IS NOT NULL")).toBe(rowsWithin);

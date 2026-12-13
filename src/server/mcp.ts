@@ -119,6 +119,12 @@ async function auditedCall(
   const input = validateInput(name, args);
   const db = database(event);
   const previous = await previousState(db, name, input);
+  // 記事が無い・版が違う呼び出しは、記録も実行もせずに断る（ツールも同じ理由で何も変えずに失敗する）。
+  // 実行の前に別の保存が版を合わせても、前の状態を残さずに実行されることはない。
+  const skipped = previous.snapshots.length === 1 ? previous.snapshots[0].note : null;
+  if (skipped === "not found") throw new ToolError("NOT_FOUND", "記事が見つかりません");
+  if (skipped === "version mismatch")
+    throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
   if (previous.incomplete)
     throw unrecorded(
       "置き換わる内容が大きすぎて記録できないため実行しませんでした。ブラウザーの編集画面から操作してください",
