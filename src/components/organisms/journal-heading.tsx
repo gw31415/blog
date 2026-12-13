@@ -3,9 +3,13 @@ import { MusicRanma } from "./music-ranma";
 import { css } from "@qstyle/qwik";
 
 /** The page heading (the skip link's target), plus whatever the page slots under it, share one inline inset. */
-export const JournalHeading = component$<{ title: string; headingId: string }>((props) => (
+export const JournalHeading = component$<{
+  title: string;
+  headingId: string;
+  showRanma?: boolean;
+}>((props) => (
   <>
-    <MusicRanma />
+    {props.showRanma !== false && <MusicRanma />}
     <div id="journal" css={journalHeadingStyles} tabIndex={-1}>
       <h1 id={props.headingId} class="type-heading">
         {props.title}
