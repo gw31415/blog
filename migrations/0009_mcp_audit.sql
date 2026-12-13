@@ -7,7 +7,7 @@
 -- the large previous_json so reading it does not walk the snapshot's overflow pages.
 CREATE TABLE mcp_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  operation_id TEXT NOT NULL, -- shared by all recovery fragments of one call
+  operation_id TEXT NOT NULL,
   at TEXT NOT NULL,
   caller TEXT NOT NULL,
   origin TEXT CHECK(origin IS NULL OR origin IN ('login','mcp','dev')),

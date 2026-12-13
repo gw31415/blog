@@ -24,7 +24,10 @@ const string = (description: string, maxLength = 500): Field => ({
 });
 const integer: Field = { type: "integer", minimum: 0, maximum: 10000 };
 const identifier = string("記事IDまたはURL別名", 200);
-const state = string("get_editor_stateが返したstateToken。入力競合を検出する", 64);
+const state = string(
+  "get_editor_stateが返したstateToken。記事ID・保存版・編集内容・選択範囲の競合を検出する",
+  64,
+);
 const savedVersion = string("get_postまたはget_draftのversion", 100);
 function tool<Name extends string>(
   name: Name,
@@ -170,7 +173,12 @@ export const catalog = [
   ),
   tool(
     "save_draft",
-    "記事の作業下書きを更新する（公開版は変更しない）。省略した項目は現在の内容を維持。expectedVersionはget_postまたはget_draftのversion。",
+    {
+      common:
+        "記事の作業下書きを更新する（公開版は変更しない）。省略した項目は現在の内容を維持。expectedVersionはget_postまたはget_draftのversion。",
+      webmcp:
+        "記事の作業下書きを更新する（公開版は変更しない）。省略項目は維持。expectedVersionはget_postまたはget_draftのversion。画面に開いている記事はupdate_draftとsave_postを使う。",
+    },
     "manager",
     "server",
     {
@@ -193,7 +201,7 @@ export const catalog = [
       common:
         "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。",
       webmcp:
-        "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。expectedVersionはget_postまたはget_draftのversion。",
+        "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。画面に開いている記事はpublish_postを使う。expectedVersionはget_postまたはget_draftのversion。",
       mcp: "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。数式・Mermaid・新しい画像を含む本文は、ブラウザーの編集画面で描画を保存してからでないと公開できない（REJECTED）。",
     },
     "manager",

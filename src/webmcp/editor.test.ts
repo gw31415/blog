@@ -1,0 +1,120 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { isRecord } from "../content/record";
+import { EMPTY_DOCUMENT } from "../content/document";
+import { POST_LIMITS } from "../content/post-limits";
+import type { RegisteredTool } from "./browser";
+import { registerEditorTools, type EditorBinding } from "./editor";
+
+let disconnect: () => void;
+afterEach(() => {
+  disconnect?.();
+  vi.unstubAllGlobals();
+});
+function editor() {
+  const tools = new Map<string, RegisteredTool>();
+  vi.stubGlobal("document", {
+    modelContext: {
+      registerTool(tool: RegisteredTool) {
+        tools.set(tool.name, tool);
+      },
+    },
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  vi.stubGlobal("window", { location: { pathname: "/article" } });
+  let version = "v1";
+  const save = vi.fn(async () => {
+    version = "v2";
+  });
+  const binding: EditorBinding = {
+    id: "ARTICLE",
+    initialBody: EMPTY_DOCUMENT,
+    controller: () => undefined,
+    ui: {
+      mode: "edit",
+      saving: false,
+      error: "",
+      title: "題",
+      subtitle: "",
+      description: "",
+      tags: [],
+      publishedAt: "",
+      alias: "",
+      status: "draft",
+    },
+    version: () => version,
+    enter: async () => {},
+    save,
+  };
+  disconnect = registerEditorTools(binding);
+  const execute = (name: string, input = {}) => tools.get(name)!.execute(input);
+  const state = async () => {
+    const result = await execute("get_editor_state");
+    if (!isRecord(result) || !isRecord(result.data) || typeof result.data.stateToken !== "string")
+      throw new Error("state");
+    return { stateToken: result.data.stateToken };
+  };
+  return { binding, execute, save, state };
+}
+it("binds otherwise identical editor content to the article and its saved revision", async () => {
+  const { binding, execute, state } = editor();
+  const first = await state();
+  expect(await execute("save_post", { expectedState: first.stateToken })).toMatchObject({
+    ok: true,
+  });
+  const saved = await state();
+  expect(saved.stateToken).not.toBe(first.stateToken);
+  binding.id = "OTHER";
+  expect((await state()).stateToken).not.toBe(saved.stateToken);
+});
+
+it.each([
+  { title: "題".repeat(POST_LIMITS.title + 1) },
+  { subtitle: "副".repeat(POST_LIMITS.subtitle + 1) },
+  { description: "説".repeat(POST_LIMITS.description + 1) },
+  { tags: ["字".repeat(POST_LIMITS.tag + 1)] },
+  { tags: Array.from({ length: POST_LIMITS.tags + 1 }, (_, i) => String(i)) },
+])("keeps existing over-limit metadata editable until a valid re-save ($#)", async (fields) => {
+  const { binding, execute, save, state } = editor();
+  Object.assign(binding.ui, fields);
+  const expectedState = (await state()).stateToken;
+  for (const name of ["validate_post", "update_draft", "save_post"])
+    expect(await execute(name, name === "validate_post" ? {} : { expectedState })).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_INPUT" },
+    });
+  expect(binding.ui).toMatchObject(fields);
+  expect(save).not.toHaveBeenCalled();
+  expect(
+    await execute("update_draft", {
+      expectedState,
+      title: "題",
+      subtitle: "副",
+      description: "説",
+      tags: ["版"],
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await execute("save_post", { expectedState: (await state()).stateToken })).toMatchObject({
+    ok: true,
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("validates the serialized aggregate after merging a partial edit with the existing body", async () => {
+  const { binding, execute, state } = editor();
+  binding.initialBody = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "文".repeat(490000) }] }],
+  };
+  const tags = Array.from({ length: 800 }, (_, i) => String(i).padEnd(90, "x"));
+  const expectedState = (await state()).stateToken;
+  expect(await execute("update_draft", { expectedState, tags })).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_INPUT", message: "入力が長すぎます" },
+  });
+  expect(binding.ui.tags).toEqual([]);
+  expect(await execute("update_draft", { expectedState, tags: ["版"] })).toMatchObject({
+    ok: true,
+  });
+});

@@ -1,3 +1,5 @@
+import { mediaOccurrences } from "../content/media-fold";
+import { imageVariantId } from "./media";
 import { isRecord } from "../content/record";
 import { failure, ToolError, type Input } from "../webmcp/catalog";
 import type { Scope } from "./mcp-auth";
@@ -58,9 +60,26 @@ export interface PreviousState {
   incomplete?: boolean;
 }
 /** 上書き・削除の前に残す状態。editing_state は編集画面の中間状態なので含めない。 */
-function saved(post: Post) {
+async function saved(db: D1Database, post: Post) {
   const { editing_state: _editing, ...rest } = post;
-  return rest;
+  const ids = new Set<string>();
+  for (const { node } of mediaOccurrences(post.body)) {
+    if (node.type !== "image" && node.type !== "figure") continue;
+    const id = imageVariantId(node);
+    if (id) ids.add(id);
+  }
+  if (!ids.size) return rest;
+  const { results } = await db
+    .prepare(
+      `SELECT id,original_id FROM media_variants
+     WHERE state='ready' AND original_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(JSON.stringify([...ids]))
+    .all<{ id: string; original_id: string }>();
+  return {
+    ...rest,
+    variantOriginals: Object.fromEntries(results.map((row) => [row.id, row.original_id])),
+  };
 }
 const encoder = new TextEncoder();
 function encode(value: unknown): Snapshot {
@@ -94,12 +113,16 @@ function single(postId: string, snapshot: Snapshot): PreviousState {
  * 削除の前の状態。作業下書きがあれば、その下の記事本体（公開中の記事）も base に残す。
  * 1行に収まらなければ base と editable の2行に分ける。それでも収まらないものがあれば incomplete にする。
  */
-function deleteSnapshots(postId: string, editable: Post, base: Post | null): PreviousState {
-  const draft = encode({ editable: saved(editable) });
+function deleteSnapshots(
+  postId: string,
+  editable: Awaited<ReturnType<typeof saved>>,
+  base: Awaited<ReturnType<typeof saved>> | null,
+): PreviousState {
+  const draft = encode({ editable });
   if (!base) return single(postId, draft);
-  const both = encode({ editable: saved(editable), base: saved(base) });
+  const both = encode({ editable, base });
   if (fits(both)) return { postId, snapshots: [both] };
-  const published = encode({ base: saved(base) });
+  const published = encode({ base });
   if (fits(published) && fits(draft)) return { postId, snapshots: [published, draft] };
   return { postId, snapshots: [omitted("snapshot too large")], incomplete: true };
 }
@@ -128,7 +151,7 @@ export async function previousState(
   if (tool === "save_draft") {
     if (unchanged(editable, input)) return { postId, snapshots: [omitted("unchanged")] };
     return {
-      ...single(postId, encode({ editable: saved(editable) })),
+      ...single(postId, encode({ editable: await saved(db, editable) })),
       version: editable.updated_at,
     };
   }
@@ -137,57 +160,66 @@ export async function previousState(
   if (editable.has_draft && !base) throw new ToolError("NOT_FOUND", "記事が見つかりません");
   if (tool === "publish_saved_post") {
     // 作業下書きが無ければ、作業下書きを重ねた内容が記事本体そのもの。
-    return single(postId, encode({ base: saved(base ?? editable) }));
+    return single(postId, encode({ base: await saved(db, base ?? editable) }));
   }
-  return deleteSnapshots(postId, editable, base);
+  return deleteSnapshots(postId, await saved(db, editable), base && (await saved(db, base)));
 }
 const cutoff = (now: Date) =>
   new Date(now.getTime() - AUDIT_RETENTION_DAYS * 86_400_000).toISOString();
 /** 行の種類。前の状態を持たない行の上限は種類ごとに数える。 */
 const irreversible = (tool: string) => (IRREVERSIBLE_TOOLS.includes(tool) ? 1 : 0);
-/**
- * 足す前に、保持期間・前の状態の合計・行数の上限を超える分を消す。挿入とは別の文で実行し、
- * 消せなくても記録は足す（記録を残すことを優先する）。
- * 分割した行は同じ日時・種類で挿入し、容量と行数は操作ごとの合計を最新の行ID順に数える。
- * - 前の状態の合計は、IRREVERSIBLE_TOOLS の行を優先して残し、それ以外の行の古いものから previous_json を消す（行は残す）。
- *   IRREVERSIBLE_TOOLS 以外の行を足すときは、IRREVERSIBLE_TOOLS の前の状態を消さない（合計が一時的に上限を超えてもよい）。
- *   固定の前の状態（pinned: その呼び出し元が記録つきの書き込みで自分で書いたのではない内容）も、save_draft などの行を
- *   足すときは消さない。draft-write の呼び出し元が別の下書きを大きな本文で保存し直しても、他人の内容を押し出せない。
- * - 前の状態を持たない行（拒否以外）は、足す行と同じ種類の中で新しい AUDIT_MAX_ROWS 行までにする。
- */
-async function prune(db: D1Database, tool: string, snapshots: Snapshot[], now: Date) {
-  const cost = snapshots.reduce(
-    (total, snapshot) =>
-      total + (snapshot.json === null ? 0 : snapshot.bytes + AUDIT_ROW_COST_BYTES),
-    0,
-  );
+// 結果未記録の started は成功の可能性がある。操作全体が通常の保持期限を過ぎるまで保護する。
+async function expire(db: D1Database, now: Date) {
+  await db
+    .prepare(`DELETE FROM mcp_audit WHERE operation_id IN (
+    SELECT old.operation_id FROM mcp_audit AS old WHERE old.at<?1 AND NOT EXISTS (
+      SELECT 1 FROM mcp_audit AS recent WHERE recent.operation_id=old.operation_id AND recent.at>=?1
+    )
+  )`)
+    .bind(cutoff(now))
+    .run();
+}
+
+/** 実行中の全操作を先に数え、次に公開・削除、固定分、その他の順で操作単位に残す。 */
+async function prune(
+  db: D1Database,
+  tool: string,
+  snapshots: Snapshot[],
+  now: Date,
+  remaining: number,
+) {
+  const protectedGroup = irreversible(tool) ? "active" : "(active OR kind OR pinned)";
   const bare = snapshots.filter((snapshot) => snapshot.json === null).length;
   try {
-    await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
+    await expire(db, now);
     await db
       .prepare(
         `UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0,note=COALESCE(note||'; ','')||'snapshot pruned'
          WHERE operation_id IN (
            SELECT operation_id FROM (
-             SELECT operation_id,kind,pinned,
-               SUM(cost) OVER (ORDER BY kind DESC,pinned DESC,newest DESC) AS total
+             SELECT operation_id,${protectedGroup} AS protected,
+               SUM(CASE WHEN ${protectedGroup} THEN cost ELSE 0 END) OVER () AS reserved,
+               SUM(cost) OVER (ORDER BY active DESC,kind DESC,pinned DESC,newest DESC) AS total
              FROM (
                SELECT operation_id,MAX(id) AS newest,MAX(tool IN (${irreversibleList})) AS kind,
-                 MAX(pinned) AS pinned,SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}) AS cost
-               FROM mcp_audit WHERE previous_json IS NOT NULL GROUP BY operation_id
+                 MAX(pinned) AS pinned,MAX(outcome='started') AS active,
+                 SUM(CASE WHEN previous_json IS NULL THEN 0 ELSE previous_bytes+${AUDIT_ROW_COST_BYTES} END) AS cost
+               FROM mcp_audit GROUP BY operation_id HAVING MAX(previous_json IS NOT NULL)=1
              )
-           ) WHERE total>?${irreversible(tool) ? "" : " AND kind=0 AND pinned=0"})`,
+           ) WHERE protected=0 AND reserved<=?1 AND total>?1)`,
       )
-      .bind(Math.max(AUDIT_MAX_SNAPSHOT_BYTES - cost, 0))
+      .bind(remaining)
       .run();
     await db
       .prepare(
         `DELETE FROM mcp_audit WHERE operation_id IN (
            SELECT operation_id FROM (
-             SELECT operation_id,SUM(COUNT(*)) OVER (ORDER BY MAX(id) DESC) AS total
-             FROM mcp_audit WHERE outcome<>'denied' AND previous_json IS NULL
-               AND (tool IN (${irreversibleList}))=? GROUP BY operation_id
-           ) WHERE total>?
+             SELECT operation_id,MAX(outcome='started') AS active,
+               SUM(COUNT(*)) OVER (ORDER BY MAX(outcome='started') DESC,MAX(id) DESC) AS total
+             FROM mcp_audit GROUP BY operation_id
+             HAVING MAX(previous_json IS NOT NULL)=0 AND MAX(outcome='denied')=0
+               AND MAX(tool IN (${irreversibleList}))=?
+           ) WHERE active=0 AND total>?
          )`,
       )
       .bind(irreversible(tool), Math.max(AUDIT_MAX_ROWS - bare, 0))
@@ -207,12 +239,20 @@ export async function beginAudit(
   tool: string,
   previous: PreviousState,
   now = new Date(),
+  budget = AUDIT_MAX_SNAPSHOT_BYTES,
 ): Promise<number[]> {
   const snapshots = previous.snapshots.length ? previous.snapshots : [omitted(null)];
-  await prune(db, tool, snapshots, now);
+  const cost = snapshots.reduce(
+    (sum, row) => sum + (row.json === null ? 0 : row.bytes + AUDIT_ROW_COST_BYTES),
+    0,
+  );
+  const remaining = Math.min(budget, AUDIT_MAX_SNAPSHOT_BYTES) - cost;
+  if (remaining < 0) throw new ToolError("AUDIT_UNAVAILABLE", "操作記録の容量が不足しています");
+  await prune(db, tool, snapshots, now, remaining);
   // 同じ出所・呼び出し元・段階で書いた版だけを自分の版とする。固定分の上限は段階をまたいで数える。
   // 管理者本人の前の状態は常に固定する（draft-write の保存し直しで押し出させない）。
   // 管理者本人以外は、固定の前の状態の合計が上限を超えるなら足さない。判定と挿入は1つの文で行う。
+  // 同じ batch の先行断片を除き、全断片の合計で各 INSERT が同じ判定を行う。
   const operationId = crypto.randomUUID();
   const inserted = await db.batch<{ id: number }>(
     snapshots.map((snapshot) =>
@@ -227,10 +267,13 @@ export async function beginAudit(
                    AND outcome='ok' AND version=?10 AND tool IN ('save_draft','publish_saved_post')
                    AND note IS NOT 'unchanged'
                ) END AS p
-           ) WHERE p=0 OR ?3 IN ('login','dev') OR (
+           ) WHERE (?12=0 OR (
              SELECT COALESCE(SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}),0)
-             FROM mcp_audit WHERE caller=?2 AND origin=?3 AND pinned=1 AND previous_json IS NOT NULL
-           )+?8+${AUDIT_ROW_COST_BYTES}<=${AUDIT_CALLER_PINNED_BYTES} RETURNING id`,
+             FROM mcp_audit WHERE previous_json IS NOT NULL AND operation_id<>?11
+           )<=?13) AND (p=0 OR ?3 IN ('login','dev') OR (
+             SELECT COALESCE(SUM(previous_bytes+${AUDIT_ROW_COST_BYTES}),0)
+             FROM mcp_audit WHERE caller=?2 AND origin=?3 AND pinned=1 AND previous_json IS NOT NULL AND operation_id<>?11
+           )+?12<=${AUDIT_CALLER_PINNED_BYTES}) RETURNING id`,
         )
         .bind(
           now.toISOString(),
@@ -244,14 +287,16 @@ export async function beginAudit(
           snapshot.json,
           tool === "save_draft" ? (previous.version ?? null) : null,
           operationId,
+          cost,
+          remaining,
         ),
     ),
   );
   const ids = inserted.flatMap((result) => result.results.map((row) => row.id));
-  if (!ids.length && who.origin === "mcp" && tool === "save_draft" && previous.version)
+  if (!ids.length && cost)
     throw new ToolError(
       "AUDIT_UNAVAILABLE",
-      "この呼び出し元が残せる操作の記録の上限に達したため実行しませんでした。ブラウザーの編集画面から操作してください",
+      "この呼び出し元が利用できる操作記録の容量を超えるため実行しませんでした。ブラウザーの編集画面から操作してください",
     );
   if (ids.length !== snapshots.length) throw new Error("MCP audit rows were not returned");
   return ids;
@@ -264,6 +309,7 @@ export interface AuditResult {
   version?: string | null;
   /** 何も変えずに失敗したと分かっているときは、前の状態を消して上限の枠を空ける。 */
   dropSnapshot?: boolean;
+  requireSnapshot?: boolean;
 }
 /** 変更前に断ったと分かる失敗だけ、前の状態を破棄する。 */
 export function failedAudit(error: unknown): AuditResult {
@@ -282,7 +328,8 @@ export async function finishAudit(db: D1Database, ids: number[], result: AuditRe
       `UPDATE mcp_audit SET outcome=?,post_id=COALESCE(?,post_id),version=?,note=CASE WHEN ? IS NULL THEN note WHEN note IS NULL THEN ? ELSE note||'; '||? END${result.dropSnapshot ? ",previous_json=NULL,previous_bytes=0" : ""}
        WHERE operation_id=(
          SELECT operation_id FROM mcp_audit WHERE id IN (SELECT value FROM json_each(?))
-         GROUP BY operation_id HAVING COUNT(*)=?
+         GROUP BY operation_id HAVING COUNT(*)=? AND MIN(outcome='started')=1
+           AND (?=0 OR (COUNT(previous_json)=COUNT(*) AND MIN(previous_bytes=length(CAST(previous_json AS BLOB)))=1))
        )`,
     )
     .bind(
@@ -294,6 +341,7 @@ export async function finishAudit(db: D1Database, ids: number[], result: AuditRe
       note,
       JSON.stringify(ids),
       ids.length,
+      result.requireSnapshot ? 1 : 0,
     )
     .run();
   if (meta.changes !== ids.length) throw new Error("MCP audit finalization incomplete");
@@ -329,7 +377,7 @@ export async function recordDenied(
     .run();
   if (!meta.changes) return false;
   try {
-    await db.prepare("DELETE FROM mcp_audit WHERE at<?").bind(cutoff(now)).run();
+    await expire(db, now);
     await db
       .prepare(
         "DELETE FROM mcp_audit WHERE id IN (SELECT id FROM mcp_audit WHERE outcome='denied' AND caller=? ORDER BY id DESC LIMIT -1 OFFSET ?)",
@@ -359,6 +407,7 @@ export async function finishSuccessfulAudit(
   try {
     await finishAudit(db, rows, {
       outcome: "ok",
+      requireSnapshot: hasSnapshot,
       postId: resultPostId(result),
       // 置き換えた内容を記録した書き込みの版だけを残す（何も変えない保存などで、他人の内容を自分の版に見せかけない）。
       version:

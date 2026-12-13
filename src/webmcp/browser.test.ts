@@ -178,6 +178,7 @@ it("saves drafts without a confirmation", async () => {
   expect(confirm).not.toHaveBeenCalled();
 });
 it.each([
+  ["viewing", { editing: false, dirty: false }],
   ["editing", { editing: true, dirty: false }],
   ["holding unsaved changes", { editing: false, dirty: true }],
 ])("refuses save_draft for the post the editor is %s", async (_, state) => {
@@ -237,7 +238,7 @@ it.each(["save_draft", "publish_saved_post"])(
     leave();
     const disconnect = setEditorBridge({
       dirty: () => false,
-      editing: () => true,
+      editing: () => false,
       postId: () => "POST",
     });
     try {
@@ -294,5 +295,26 @@ it("publishes another article while a clean editor is open", async () => {
     });
   } finally {
     disconnect();
+  }
+});
+
+it("checks the mounted article again when publication confirmation returns", async () => {
+  let id = "OTHER";
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "POST", title: "題", version: "v1" } },
+    () => {
+      id = "POST";
+      return true;
+    },
+  );
+  const leave = setEditorBridge({ dirty: () => false, editing: () => false, postId: () => id });
+  try {
+    expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
+      ok: false,
+      error: { code: "BUSY" },
+    });
+    expect(calls.map((call) => call.name)).toEqual(["get_draft"]);
+  } finally {
+    leave();
   }
 });

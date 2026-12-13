@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { sqliteAdapter } from "../../tests/helpers/database";
@@ -6,6 +7,7 @@ import { ToolError } from "../webmcp/catalog";
 import {
   AUDIT_CALLER_PINNED_BYTES,
   AUDIT_MAX_SNAPSHOT_BYTES,
+  AUDIT_MAX_ROWS,
   finishSuccessfulAudit,
   AUDIT_ROW_COST_BYTES,
   beginAudit,
@@ -44,10 +46,12 @@ const input = { identifier: draft.id, expectedVersion: draft.updated_at };
 let sql: DatabaseSync;
 function auditDatabase() {
   sql = new DatabaseSync(":memory:");
-  sql.exec(`CREATE TABLE mcp_audit (
-    id INTEGER PRIMARY KEY, operation_id TEXT NOT NULL, at, caller, origin, scope, tool, post_id, outcome, note,
-    version, pinned, previous_bytes, previous_json
-  )`);
+  // 同じコメント除去・改行変換を通した実際のDDLで検証する。
+  sql.exec(
+    readFileSync("migrations/0009_mcp_audit.sql", "utf8")
+      .replace(/^--.*$/gm, "")
+      .replace(/\n/g, " "),
+  );
   return sqliteAdapter(sql);
 }
 afterEach(() => {
@@ -241,4 +245,149 @@ it("preserves both started records when the final update is unavailable", async 
   } finally {
     log.mockRestore();
   }
+});
+
+const groupCost = recovery.snapshots.reduce(
+  (total, part) => total + part.bytes + AUDIT_ROW_COST_BYTES,
+  0,
+);
+it("reserves every started fragment through the retention boundary and expires them together", async () => {
+  const db = auditDatabase();
+  const start = (at: Date) => beginAudit(db, owner, "delete_post", recovery, at, groupCost);
+  await start(now);
+  await expect(start(new Date("2026-10-10T00:00:00Z"))).rejects.toMatchObject({
+    code: "AUDIT_UNAVAILABLE",
+  });
+  expect(sql.prepare("SELECT outcome,previous_json FROM mcp_audit ORDER BY id").all()).toEqual(
+    recovery.snapshots.map((part) => ({ outcome: "started", previous_json: part.json })),
+  );
+  const next = await start(new Date("2026-10-10T00:00:00.001Z"));
+  expect(sql.prepare("SELECT id FROM mcp_audit ORDER BY id").all()).toEqual(
+    next.map((id) => ({ id })),
+  );
+});
+
+it("admits whole operations when two writers finish pruning before either batch runs", async () => {
+  const db = auditDatabase();
+  // D1 serializes write transactions. Hold both at admission, then run each SQLite batch in turn.
+  const batch = db.batch.bind(db);
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  db.batch = async <T>(statements: D1PreparedStatement[]) => {
+    if (first) {
+      first = false;
+      await ready;
+      return batch<T>(statements);
+    }
+    try {
+      return await batch<T>(statements);
+    } finally {
+      release();
+    }
+  };
+  const calls = await Promise.allSettled(
+    [owner, { ...owner, caller: "second" }].map((who) =>
+      beginAudit(db, who, "delete_post", recovery, now, groupCost * 2 - 1),
+    ),
+  );
+  expect(calls.filter((call) => call.status === "fulfilled")).toHaveLength(1);
+  expect(calls.find((call) => call.status === "rejected")).toMatchObject({
+    reason: { code: "AUDIT_UNAVAILABLE" },
+  });
+  expect(sql.prepare("SELECT previous_json FROM mcp_audit ORDER BY id").all()).toEqual(
+    recovery.snapshots.map((part) => ({ previous_json: part.json })),
+  );
+});
+
+it("counts completed owner history and protects a started draft even during higher priority admission", async () => {
+  const db = auditDatabase();
+  vi.mocked(findPost).mockResolvedValueOnce(draft);
+  const previous = await previousState(db, "save_draft", { ...input, title: "新版" });
+  const cost = previous.snapshots[0].bytes + AUDIT_ROW_COST_BYTES;
+  const budget = groupCost + cost - 1;
+  const ids = await beginAudit(db, owner, "save_draft", previous, now, budget);
+  await expect(beginAudit(db, owner, "delete_post", recovery, now, budget)).rejects.toMatchObject({
+    code: "AUDIT_UNAVAILABLE",
+  });
+  const result = { id: draft.id, version: "v2" };
+  expect(await finishSuccessfulAudit(db, ids, result, true)).toBe(result);
+  await expect(beginAudit(db, writer, "save_draft", previous, now, cost)).rejects.toMatchObject({
+    code: "AUDIT_UNAVAILABLE",
+  });
+  expect(sql.prepare("SELECT previous_json FROM mcp_audit").get()?.previous_json).toBe(
+    previous.snapshots[0].json,
+  );
+  expect(await beginAudit(db, owner, "delete_post", recovery, now, budget)).toHaveLength(2);
+  expect(
+    sql.prepare("SELECT previous_json FROM mcp_audit ORDER BY id").get()?.previous_json,
+  ).toBeNull();
+});
+
+it("reports incomplete history if the rows remain without the expected recovery data", async () => {
+  const db = auditDatabase();
+  const ids = await beginAudit(db, owner, "delete_post", recovery, now);
+  sql.prepare("UPDATE mcp_audit SET previous_json=NULL,previous_bytes=0 WHERE id=?").run(ids[0]);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await finishSuccessfulAudit(db, ids, { deleted: draft.id }, true)).toMatchObject({
+      deleted: draft.id,
+      auditRecorded: false,
+      warning: expect.stringContaining("再実行しない"),
+    });
+    expect(sql.prepare("SELECT DISTINCT outcome FROM mcp_audit").all()).toEqual([
+      { outcome: "started" },
+    ]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+const variantBody = (...ids: string[]) => ({
+  type: "doc",
+  content: [
+    {
+      type: "paragraph",
+      content: ids.map((id) => ({ type: "image", attrs: { src: "/images/variants/" + id } })),
+    },
+  ],
+});
+
+it("records only known ready variant associations for each stored revision", async () => {
+  const db = auditDatabase();
+  sql.exec(`CREATE TABLE media_variants(id,original_id,state);
+    INSERT INTO media_variants VALUES ('a','one','ready'),('b','two','ready'),('c','three','ready')`);
+  vi.mocked(findPost)
+    .mockResolvedValueOnce({ ...draft, body: variantBody("b", "a", "b") })
+    .mockResolvedValueOnce({ ...draft, body: variantBody("c", "legacy") });
+  const previous = await previousState(db, "delete_post", input);
+  const [part] = previous.snapshots;
+  const revision = JSON.parse(part.json!);
+  expect(revision.editable.variantOriginals).toEqual({ a: "one", b: "two" });
+  expect(revision.base.variantOriginals).toEqual({ c: "three" });
+  expect(part.bytes).toBe(new TextEncoder().encode(part.json!).byteLength);
+  vi.mocked(findPost).mockResolvedValueOnce({ ...draft, body: variantBody("legacy") });
+  const legacy = await previousState(db, "save_draft", { ...input, title: "改訂" });
+  expect(JSON.parse(legacy.snapshots[0].json!).editable.variantOriginals).toEqual({});
+});
+
+it("keeps an active bare row and removes both rows of a completed group at the count boundary", async () => {
+  const db = auditDatabase();
+  const bare = { postId: null, snapshots: [] };
+  const active = await beginAudit(db, owner, "cleanup_unused_images", bare, now);
+  const split = await beginAudit(db, owner, "delete_post", recovery, now);
+  await finishAudit(db, split, { outcome: "failed", dropSnapshot: true });
+  const insert = sql.prepare(`INSERT INTO mcp_audit(operation_id,at,caller,scope,tool,outcome)
+    VALUES (?,?,'editor','admin','cleanup_unused_images','ok')`);
+  for (let i = 0; i < AUDIT_MAX_ROWS - 3; i++) insert.run(String(i), now.toISOString());
+  await beginAudit(db, owner, "cleanup_unused_images", bare, now);
+  expect(sql.prepare("SELECT id,outcome FROM mcp_audit ORDER BY id LIMIT 1").get()).toEqual({
+    id: active[0],
+    outcome: "started",
+  });
+  expect(sql.prepare("SELECT COUNT(*) AS n FROM mcp_audit WHERE tool='delete_post'").get()?.n).toBe(
+    0,
+  );
 });

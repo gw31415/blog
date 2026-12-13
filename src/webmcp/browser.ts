@@ -138,7 +138,7 @@ function canLeave() {
 // 取得・確認中に編集画面が切り替わることがある。保存済みの版を画面の外から進めない。
 function guardEditor(id: string, publishing: boolean) {
   if (publishing) canLeave();
-  if (editor && editor.postId() === id && (editor.dirty() || editor.editing()))
+  if (editor?.postId() === id)
     throw new ToolError(
       "BUSY",
       publishing
@@ -175,13 +175,13 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         else if (!editor) return remote(name, input, signal);
         const post = await remote("get_draft", { identifier: input.identifier }, signal);
         const id = responseText(post, "id");
-        guardEditor(id, publishing);
         if (publishing) {
+          guardEditor(id, publishing);
           if (responseText(post, "version") !== input.expectedVersion)
             throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
           confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
-          guardEditor(id, publishing);
         }
+        guardEditor(id, publishing);
         return remote(name, { ...input, identifier: id }, signal);
       }
       if (name === "delete_post") {

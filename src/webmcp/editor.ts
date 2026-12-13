@@ -2,8 +2,8 @@ import { readArticleMetadata } from "../components/editor/article-metadata";
 import type { SaveIntent } from "../server/posts";
 import type { JSONContent } from "@tiptap/core";
 import type { EditorController } from "../components/editor/editor-controller";
-import { POST_LIMITS } from "../content/post-limits";
-import { normalizeDocument } from "../content/document";
+import { validatePostContent } from "../content/post-validation";
+import { ValidationError } from "../content/validation-error";
 import { formatShortDate, normalizeSingleLine } from "../content/article";
 import { catalog, ToolError, inputText, type Input } from "./catalog";
 import { confirmAction, registerTools, remote, responseText, setEditorBridge } from "./browser";
@@ -64,8 +64,9 @@ export function registerEditorTools(binding: EditorBinding) {
     if (ui.mode === "loading" || ui.saving || working?.pending || working?.uploading)
       throw new ToolError("BUSY", "未確定入力や画像アップロードを完了してから実行してください");
   };
+  const revision = () => ({ id: binding.id, version: binding.version(), ...read() });
   const snapshot = () => ({
-    ...read(),
+    ...revision(),
     selection: binding.controller()?.getWorkingState()?.selection ?? null,
   });
   const checkState = async (input: Input) => {
@@ -77,15 +78,17 @@ export function registerEditorTools(binding: EditorBinding) {
         "編集内容または選択範囲が変わりました。get_editor_stateで再取得してください",
       );
   };
-  const validate = async (data: ReturnType<typeof read>, publication: boolean) => {
-    const body = normalizeDocument(data.body);
-    if (
-      JSON.stringify(data.body).length > POST_LIMITS.body ||
-      JSON.stringify(body).length > POST_LIMITS.body
-    )
-      throw new ToolError("INVALID_INPUT", "本文が長すぎます");
-    if (data.title.length > 200 || (publication && !data.title.trim()))
-      throw new ToolError("INVALID_INPUT", "公開時は200文字以内のタイトルが必要です");
+  const validate = async (
+    data: Omit<ReturnType<typeof read>, "body" | "tags"> & { body: unknown; tags: unknown },
+    publication: boolean,
+  ) => {
+    let content: ReturnType<typeof validatePostContent>;
+    try {
+      content = validatePostContent(data, publication);
+    } catch (error) {
+      if (error instanceof ValidationError) throw new ToolError("INVALID_INPUT", error.message);
+      throw error;
+    }
     if (data.publishedAt) formatShortDate(data.publishedAt);
     if (
       data.alias &&
@@ -99,9 +102,10 @@ export function registerEditorTools(binding: EditorBinding) {
         import("../content/validate-publication"),
         import("../components/editor/mermaid-renderer"),
       ]);
-      await validatePublication(body);
-      await validateMermaidDocument(body);
+      await validatePublication(content.body);
+      await validateMermaidDocument(content.body);
     }
+    return content;
   };
   const applyMetadata = (data: ReturnType<typeof read>) => {
     Object.assign(ui, data);
@@ -129,8 +133,6 @@ export function registerEditorTools(binding: EditorBinding) {
         const current = snapshot();
         return {
           ...current,
-          id: binding.id,
-          version: binding.version(),
           stateToken: await token(JSON.stringify(current)),
           dirty: dirty(),
           mode: ui.mode,
@@ -148,17 +150,6 @@ export function registerEditorTools(binding: EditorBinding) {
         const data = read();
         for (const key of ["title", "subtitle", "description"] as const)
           if (input[key] !== undefined) data[key] = normalizeSingleLine(inputText(input, key));
-        if (input.tags)
-          data.tags = [
-            ...new Set(
-              (Array.isArray(input.tags)
-                ? input.tags.filter((tag): tag is string => typeof tag === "string")
-                : []
-              )
-                .map((tag) => normalizeSingleLine(tag).trim())
-                .filter(Boolean),
-            ),
-          ];
         if (input.alias !== undefined) data.alias = inputText(input, "alias").trim();
         if (input.publishedAt !== undefined) data.publishedAt = inputText(input, "publishedAt");
         if (
@@ -166,7 +157,7 @@ export function registerEditorTools(binding: EditorBinding) {
           (input.blocks || input.startBlock !== undefined || input.deleteCount !== undefined)
         )
           throw new ToolError("INVALID_INPUT", "本文全体と部分置換を同時に指定できません");
-        if (input.body) data.body = normalizeDocument(input.body);
+        let rawBody: unknown = input.body ?? data.body;
         if (
           input.blocks !== undefined ||
           input.startBlock !== undefined ||
@@ -185,13 +176,18 @@ export function registerEditorTools(binding: EditorBinding) {
           if (!Array.isArray(input.blocks))
             throw new ToolError("INVALID_INPUT", "blocksは配列です");
           content.splice(start, count, ...input.blocks);
-          data.body = normalizeDocument({ type: "doc", content });
+          rawBody = { type: "doc", content };
         }
-        await validate(data, false);
+        const normalized = await validate(
+          { ...data, body: rawBody, tags: input.tags ?? data.tags },
+          false,
+        );
+        if (input.tags) data.tags = normalized.tags;
+        if (input.body || input.blocks) data.body = normalized.body;
         await checkState(input);
-        const beforeEnter = JSON.stringify(read());
+        const beforeEnter = JSON.stringify(revision());
         await binding.enter();
-        if (JSON.stringify(read()) !== beforeEnter)
+        if (JSON.stringify(revision()) !== beforeEnter)
           throw new ToolError("CONFLICT", "編集開始中に内容が変わりました。再取得してください");
         ensureIdle();
         if (ui.mode !== "edit")
@@ -208,9 +204,9 @@ export function registerEditorTools(binding: EditorBinding) {
         // Resolve existence server-side instead of accepting an arbitrary resource URL.
         const image = await remote("attach_image", input, signal);
         await checkState(input);
-        const beforeEnter = JSON.stringify(read());
+        const beforeEnter = JSON.stringify(revision());
         await binding.enter();
-        if (JSON.stringify(read()) !== beforeEnter)
+        if (JSON.stringify(revision()) !== beforeEnter)
           throw new ToolError("CONFLICT", "編集開始中に内容が変わりました。再取得してください");
         ensureIdle();
         signal?.throwIfAborted();

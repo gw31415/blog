@@ -1665,17 +1665,19 @@ describe("MCP audit", () => {
     past(sql, { caller: "published", tool: "publish_saved_post", previous: "{}", bytes: half });
     past(sql, { caller: "deleted", tool: "delete_post", previous: "{}", bytes: half });
     insert(sql, postId(1), "draft", "下書き");
-    data(
-      await call(
-        tool(3, "save_draft", {
-          identifier: postId(1),
-          expectedVersion: "2026-09-01",
-          title: "題",
-        }),
-        headers,
-      ),
+    const full = await call(
+      tool(3, "save_draft", {
+        identifier: postId(1),
+        expectedVersion: "2026-09-01",
+        title: "題",
+      }),
+      headers,
     );
-    expect(count(sql, "previous_json IS NOT NULL")).toBe(3);
+    expect(failureText(full)).toMatch(/^AUDIT_UNAVAILABLE:/);
+    expect(count(sql, "previous_json IS NOT NULL")).toBe(2);
+    expect(sql.prepare("SELECT title FROM editable_posts WHERE id=?").get(postId(1))?.title).toBe(
+      "下書き",
+    );
     // 小さな前の状態でも1行ごとの手間を数え、行数を際限なく増やせない。
     sql.exec("DELETE FROM mcp_audit");
     // 前の状態だけなら全部が上限に収まるが、1行ごとの手間を加えると10行が収まらない大きさ。

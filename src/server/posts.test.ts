@@ -1,7 +1,9 @@
 import { expect, it } from "vite-plus/test";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT, FORMAT_VERSION } from "../content/document";
 import { POST_LIMITS } from "../content/post-limits";
-import { findPost, parsePostInput } from "./posts";
+import { testDatabase } from "../../tests/helpers/database";
+import { beginAudit, finishSuccessfulAudit, previousState } from "./mcp-audit";
+import { createDraft, findPost, parsePostInput, savePostContent } from "./posts";
 
 it("returns the document without retaining its database JSON string", async () => {
   const editingState = { selection: { anchor: 1, head: 1 } };
@@ -89,4 +91,40 @@ it("round trips the serialized heading with its default level at the saved body 
   const next = headingRecord(text + "字");
   expect(JSON.stringify(next.body).length).toBeLessThan(POST_LIMITS.body);
   expect(() => parsePostInput(next)).toThrow("本文が長すぎます");
+});
+
+it("records the previous saved revision on each ordinary draft save", async () => {
+  const { sql, db } = testDatabase();
+  try {
+    const id = await createDraft(db);
+    const owner = { caller: "editor", origin: "login", scope: "admin" } as const;
+    for (const title of ["初版", "改訂版"]) {
+      const current = (await findPost(db, id))!;
+      const expectedVersion = current.updated_at;
+      const previous = await previousState(db, "save_draft", {
+        identifier: id,
+        expectedVersion,
+        title,
+      });
+      const ids = await beginAudit(db, owner, "save_draft", previous);
+      const result = await savePostContent(db, id, {
+        ...headingRecord("本文"),
+        title,
+        expectedVersion,
+        subtitle: "副題",
+        description: "説明",
+        tags: ["記事"],
+      });
+      await finishSuccessfulAudit(db, ids, { id, ...result }, true);
+      expect(
+        sql
+          .prepare(`SELECT outcome,version,json_extract(previous_json,'$.editable.title') AS title
+        FROM mcp_audit WHERE id=?`)
+          .get(ids[0]),
+      ).toEqual({ outcome: "ok", version: result.version, title: current.title });
+      expect((await findPost(db, id))?.title).toBe(title);
+    }
+  } finally {
+    sql.close();
+  }
 });

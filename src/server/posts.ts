@@ -5,7 +5,7 @@ import type { RequestEventBase, RequestEventCommon } from "@qwik.dev/router";
 
 import { canonicalPath } from "~/content/post-url";
 import { ValidationError } from "~/content/validation-error";
-import { POST_LIMITS } from "~/content/post-limits";
+import { normalizeTags, validatePostContent } from "../content/post-validation";
 
 import {
   normalizeDocument,
@@ -37,11 +37,6 @@ type PostRow = Omit<Post, "tags" | "body" | "editing_state"> & {
   body_json: string;
   editing_state: string | null;
 };
-function normalizeTags(value: unknown): string[] {
-  if (!Array.isArray(value) || !value.every((tag): tag is string => typeof tag === "string"))
-    throw new ValidationError("タグは文字列配列です");
-  return [...new Set(value.map((tag) => normalizeSingleLine(tag).trim()).filter(Boolean))];
-}
 function decodePost(row: PostRow): Post {
   if (
     row.format_version !== FORMAT_VERSION ||
@@ -141,32 +136,15 @@ export function parsePostInput(values: Record<string, unknown>) {
   const status = values.status;
   if (status !== "draft" && status !== "published")
     throw new ValidationError("公開状態を選択してください");
-  if (typeof values.title !== "string") throw new ValidationError("タイトルは文字列です");
-  for (const key of ["subtitle", "description"])
-    if (values[key] != null && typeof values[key] !== "string")
-      throw new ValidationError(`${key}は文字列またはnullです`);
-  const title = normalizeSingleLine(values.title);
-  if (title.length > POST_LIMITS.title || (status === "published" && !title.trim()))
-    throw new ValidationError(`公開時はタイトルが必要です（${POST_LIMITS.title}文字以内）`);
-  const subtitle = values.subtitle == null ? null : normalizeSingleLine(formText(values.subtitle));
-  if (subtitle && subtitle.length > POST_LIMITS.subtitle)
-    throw new ValidationError(`副題は${POST_LIMITS.subtitle}文字以内です`);
-  const description = values.description == null ? null : formText(values.description);
-  if (description && description.length > POST_LIMITS.description)
-    throw new ValidationError(`説明は${POST_LIMITS.description}文字以内です`);
-  const raw = typeof values.body === "string" ? JSON.parse(values.body) : values.body;
-  if (JSON.stringify(raw).length > POST_LIMITS.body) throw new ValidationError("本文が長すぎます");
-  const tags = normalizeTags(
-    typeof values.tags === "string" ? JSON.parse(values.tags) : (values.tags ?? []),
+  const content = validatePostContent(
+    {
+      ...values,
+      body: typeof values.body === "string" ? JSON.parse(values.body) : values.body,
+      tags: typeof values.tags === "string" ? JSON.parse(values.tags) : values.tags,
+    },
+    status === "published",
   );
-  if (tags.length > POST_LIMITS.tags || tags.some((tag) => tag.length > POST_LIMITS.tag))
-    throw new ValidationError(`タグは${POST_LIMITS.tags}個まで、各${POST_LIMITS.tag}文字以内です`);
-  const body = normalizeDocument(raw);
-  if (JSON.stringify(body).length > POST_LIMITS.body) throw new ValidationError("本文が長すぎます");
-  // 1件の記事を操作記録（mcp_audit）の1行に収める上限。WebMCP・MCP の入力の上限と同じ。
-  if (JSON.stringify({ title, subtitle, description, tags, body }).length > POST_LIMITS.total)
-    throw new ValidationError("入力が長すぎます");
-  return { title, subtitle, description, tags, body, status };
+  return { ...content, status };
 }
 export async function createDraft(db: D1Database): Promise<string> {
   const id = newUlid();
