@@ -54,7 +54,7 @@ Cloudflareのダッシュボードで次を設定します。リポジトリ側�
 3. アプリの Application Audience (AUD) Tag を [cloudflare.config.ts](../cloudflare.config.ts) の `MCP_ACCESS_AUD` に設定します。
 4. サービストークンは Zero Trust → Access controls → Service credentials → Service Tokens で相手ごとに発行します。Client Secret は作成時に一度だけ表示されます。クライアントは `CF-Access-Client-Id` / `CF-Access-Client-Secret` ヘッダーを付けて `POST https://amas.dev/mcp` へ送ります。
 
-Workerは注入されたJWTの署名、issuer、audience、有効期限を検証し、利用者は `email`、サービストークンは `common_name`（Client ID）で識別します。ヘッダーがある場合はCookieにフォールバックしません。`MCP_ACCESS_AUD` が空・未設定ならサービストークン経路は無効で、公開読み取りと `/auth/login` のセッションだけが動きます。
+Workerは注入されたJWTの署名、issuer、audience、有効期限を検証し、利用者は `email`、サービストークンは `common_name`（Client ID）で識別します。ヘッダーがある場合はCookieにフォールバックしません。`/auth/login` のAUDのトークンは `email` を持つ利用者だけを認め、`common_name` だけのトークンは `/mcp` 用アプリのものとしてだけ扱います。`CF-Access-Client-Id` を送ったのに検証済みのJWTが無いツール呼び出し（`tools/call`、期限切れ・取り消し・誤った秘密）は、公開ツールでも401で返し、匿名の読み取りにはしません。ブラウザーからの要求は `Sec-Fetch-Site` が `same-origin` か `none` のときだけ受け付けます。`MCP_ACCESS_AUD` が空・未設定ならサービストークン経路は無効で、公開読み取りと `/auth/login` のセッションだけが動きます。
 
 ### スコープ
 
@@ -67,7 +67,7 @@ Workerは注入されたJWTの署名、issuer、audience、有効期限を検証
 ]
 ```
 
-スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。`publish` は `publish_saved_post` と `delete_post` に必要です。対応付けのないアイデンティティは、`/auth/login` のセッションなら全スコープ、サービストークンなら読み取りだけを許します。未設定や解析できないJSONは対応付けなしとして扱われ、この既定に戻ります。形式が不正な要素と未知のスコープは無視します。
+スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。取り消せない・外に見える操作（catalog の `consequentialHint` が真のツール。`publish_saved_post`・`delete_post`・`cleanup_unused_images`）は `publish` を要求します。ポータルのサービストークンは `draft-write` までにし、公開と削除はブラウザーの `/auth/login` のセッションから行います。対応付けのないアイデンティティは、`/auth/login` のセッションなら全スコープ、サービストークンなら読み取りだけを許します。未設定や解析できないJSONは対応付けなしとして扱われ、この既定に戻ります。形式が不正な要素と未知のスコープは無視します。
 
 Workerは対応付けを要求ごとに読むため、値を差し替えればWorkerの再デプロイなしで反映されます。ただし deploy の正本は `cloudflare.config.ts` なので、恒久的な対応付けは設定ファイルに書きます。ダッシュボードだけで変えた値は次の `pnpm deploy` で設定ファイルの値に戻ります。
 
