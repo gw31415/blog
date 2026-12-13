@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { sampleDocument } from "../src/content/sample-document.ts";
 const quote = (value) =>
@@ -17,8 +18,25 @@ const values = [
   null,
   JSON.stringify(sampleDocument),
 ];
-writeFileSync(
-  "scripts/seed-document.sql",
-  `INSERT INTO posts(id,canonical_alias,status,title,subtitle,description,tags,created_at,updated_at,published_at,body_json) VALUES (${values.map(quote).join(",")});\n`,
-);
+const sql = `INSERT INTO posts(id,canonical_alias,status,title,subtitle,description,tags,created_at,updated_at,published_at,body_json) VALUES (${values.map(quote).join(",")});\n`;
+writeFileSync("scripts/seed-document.sql", sql);
 console.log(`Generated sample: ${JSON.stringify(sampleDocument).length} JSON characters`);
+
+// cf d1 raw の --sql はファイル参照（@path）を読まないため、生成したSQLを文字列で渡す。
+if (process.argv.includes("--apply")) {
+  const result = spawnSync(
+    "cf",
+    [
+      "d1",
+      "raw",
+      "74e71308-26ca-42d5-b319-6100b7823b4f",
+      "--local",
+      "--persist-to",
+      process.env.BLOG_LOCAL_STATE || ".cache/webmcp-test",
+      "--sql",
+      sql,
+    ],
+    { stdio: "inherit" },
+  );
+  process.exitCode = result.status ?? 1;
+}
