@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
-  test(`paper grain continues beyond the body at ${width}px`, async ({ page }) => {
+  test(`body paper grain continues beyond a short body at ${width}px (page content hidden)`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width, height: 900 });
     // A short document exposes the same document canvas used past the page edges,
-    // without relying on a native trackpad rubber-band gesture. The 404 page now fills
-    // the viewport (100svh), so it only supplies the site stylesheet and body
-    // background here: hide its content and give the body a block of known height.
+    // without relying on a native trackpad rubber-band gesture. This checks the body's own
+    // CSS, not a real page: the 404 page fills the viewport (100svh), so it only supplies
+    // the site stylesheet here. Its content is hidden and the body gets a block of known height.
     // <style>/<script> elements stay, because qstyle emits some rules inside the body.
     const response = await page.goto("/__background-canvas-check", { waitUntil: "networkidle" });
     expect(response?.status()).toBe(404);

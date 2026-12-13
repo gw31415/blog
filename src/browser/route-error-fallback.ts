@@ -1,11 +1,18 @@
 /**
  * Client navigation fetches a route's loader data. When a loader throws a ServerError
  * (a missing article, a 403), the data endpoint answers 200 with the error inside the
- * envelope, the router rethrows it, and nobody renders it: the URL changes while the
- * old page stays. A full document load of the same URL lets the server render the
- * error page with the real status. Working links keep their SPA navigation.
+ * envelope, the router rethrows it, and nobody renders it: the address changes while the
+ * old page stays (or, in a production build, the page goes blank). A full document load
+ * of the same URL lets the server render the error page with the real status. Working
+ * links keep their SPA navigation.
+ *
+ * Only an error that follows a client navigation to the current address counts: the router
+ * moves the address (pushState, or popstate for Back/Forward) before it fetches the data.
+ * Any other unhandled ServerError, such as a failed `server$` call, is left alone. No state
+ * survives the reload, so a document that fails the same way cannot loop: it does not
+ * navigate on the client.
  */
-const RELOADED_KEY = "blog:route-error-reload";
+const NAVIGATION_WINDOW_MS = 30_000;
 
 function isServerError(error: unknown): error is { status: number } {
   return (
@@ -18,34 +25,32 @@ function isServerError(error: unknown): error is { status: number } {
   );
 }
 
-/** Reload once per URL: if the document load throws the same way, do not loop. */
-function reloadOnServerError(error: unknown) {
-  if (!isServerError(error)) return;
-  try {
-    if (sessionStorage.getItem(RELOADED_KEY) === location.href) return;
-    sessionStorage.setItem(RELOADED_KEY, location.href);
-  } catch {
-    /* Storage is optional; the document load below does not run client navigation. */
-  }
-  location.reload();
-}
-
-const onError = (event: ErrorEvent) => reloadOnServerError(event.error);
-const onRejection = (event: PromiseRejectionEvent) => reloadOnServerError(event.reason);
-
 export function installRouteErrorFallback(): () => void {
-  // The guard only has to outlive the reload it caused.
-  const timer = setTimeout(() => {
-    try {
-      sessionStorage.removeItem(RELOADED_KEY);
-    } catch {
-      /* Optional. */
-    }
-  }, 5000);
+  let started: { href: string; at: number } | undefined;
+  const markNavigation = () => {
+    started = { href: location.href, at: Date.now() };
+  };
+  const pushState = Reflect.get<History, "pushState">(history, "pushState");
+  const watchedPushState: History["pushState"] = function (this: History, ...args) {
+    const result = pushState.apply(this, args);
+    markNavigation();
+    return result;
+  };
+  history.pushState = watchedPushState;
+
+  const reloadOnFailedNavigation = (error: unknown) => {
+    if (!isServerError(error) || !started) return;
+    if (started.href !== location.href || Date.now() - started.at > NAVIGATION_WINDOW_MS) return;
+    location.reload();
+  };
+  const onError = (event: ErrorEvent) => reloadOnFailedNavigation(event.error);
+  const onRejection = (event: PromiseRejectionEvent) => reloadOnFailedNavigation(event.reason);
+  window.addEventListener("popstate", markNavigation);
   window.addEventListener("error", onError);
   window.addEventListener("unhandledrejection", onRejection);
   return () => {
-    clearTimeout(timer);
+    if (history.pushState === watchedPushState) history.pushState = pushState;
+    window.removeEventListener("popstate", markNavigation);
     window.removeEventListener("error", onError);
     window.removeEventListener("unhandledrejection", onRejection);
   };

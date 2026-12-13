@@ -70,4 +70,23 @@ describe("page metadata", () => {
     expect(get("robots")).toEqual(["noindex, nofollow"]);
     expect(head.links).toContainEqual({ rel: "alternate", href: "/blog/alias.md" });
   });
+  it("gives an error page no canonical link and no social card", () => {
+    const head = resolvePageHead(
+      {
+        title: "ページが見つかりません",
+        frontmatter: { errorPage: true },
+        meta: [
+          { name: "description", content: "説明" },
+          { name: "robots", content: "noindex" },
+        ],
+      },
+      new URL("https://amas.dev/no-such-page"),
+    );
+    expect(head.title).toBe("ページが見つかりません - amas.dev");
+    expect(head.meta).toEqual([
+      { name: "description", content: "説明" },
+      { name: "robots", content: "noindex" },
+    ]);
+    expect(head.links ?? []).toEqual([]);
+  });
 });

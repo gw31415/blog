@@ -69,11 +69,23 @@ const archiveStyles = css`
     outline: 2px solid var(--link);
     outline-offset: 4px;
   }
-  /* The column that grows to hold the page: #articles on the home page. */
-  & #articles,
-  & .archive-column {
+  /* The column that grows to hold the home page. */
+  & #articles {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
   }
+`;
+
+/** A column that grows to fill the archive, so a short page keeps its footer at the bottom. */
+export const ArchiveColumn = component$(() => (
+  <div css={archiveColumnStyles}>
+    <Slot />
+  </div>
+));
+
+const archiveColumnStyles = css`
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
 `;

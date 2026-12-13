@@ -25,15 +25,17 @@ async function expectErrorPage(page: Page, title: string, description?: string) 
   await expect(
     page.locator("#journal .actions").getByRole("link", { name: "記事一覧へ" }),
   ).toHaveAttribute("href", "/");
-  await expect(
-    page.locator("#journal .actions").getByRole("link", { name: "もう一度読み込む" }),
-  ).toHaveCount(0);
+  // The error page answers for whatever URL failed: no canonical link, no social card.
+  await expect(page.locator('link[rel="canonical"], meta[property^="og:"]')).toHaveCount(0);
+  // One way on: the admin entrance is not advertised to readers.
+  await expect(page.locator("#journal .actions a")).toHaveCount(1);
+  await expect(page.locator('a[href="/auth/login"]')).toHaveCount(0);
   // Neither the home page's column ids nor its list status block are reused here.
   await expect(page.locator("#articles, #articles-title, .more")).toHaveCount(0);
 }
 
 const NOT_FOUND_LEAD = "URLが間違っているか、ページが移動・削除された可能性があります。";
-const ARTICLE_LEAD = "URLが間違っているか、記事が削除・非公開になった可能性があります。";
+const ARTICLE_LEAD = "URLが間違っているか、記事が削除されたか、非公開になった可能性があります。";
 
 /** The stamp is decoration: the heading and the status line already say it. */
 async function expectStamp(page: Page, present: boolean) {
@@ -55,7 +57,6 @@ test.describe("unmatched URLs", () => {
     await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
     await expectStamp(page, true);
     await expect(page.locator("#journal .postmark")).not.toContainText("404");
-    await expect(page.locator("#journal .actions a")).toHaveCount(1);
   });
 
   test("2: a trailing slash is a 404, not a redirect", async ({ page, request }) => {
@@ -74,7 +75,9 @@ test.describe("unmatched URLs", () => {
   });
 
   for (const path of ["/api/nope", "/build/missing.js", "/assets/missing.png"]) {
-    test(`10: ${path} is a 404 (the error page is fine here)`, async ({ request }) => {
+    test(`10: ${path} is a 404 (only the status is asserted: the body is not specified)`, async ({
+      request,
+    }) => {
       for (const accept of [BROWSER_ACCEPT, "*/*"]) {
         const response = await request.get(path, { headers: { Accept: accept } });
         expect(response.status()).toBe(404);
@@ -181,6 +184,49 @@ test.describe("missing articles", () => {
   });
 });
 
+// These two exercise the production build: the router prefetches and caches there, and a
+// failed client navigation leaves a blank page rather than the old one (dev differs).
+async function clickDeadLink(page: Page, path: string) {
+  await page
+    .locator(".site-link")
+    .first()
+    .evaluate((link, target) => link.setAttribute("href", target), path);
+  await page.locator(`.site-link[href="${path}"]`).first().click();
+}
+
+test("7c: the same dead link, again and again, with Back and Forward between", async ({ page }) => {
+  await page.goto("/", { waitUntil: "networkidle" });
+  for (const [path, title] of [
+    [missingArticle, "記事が見つかりません"],
+    [missingArticle, "記事が見つかりません"],
+    ["/manage/images", "このページは表示できません"],
+    ["/manage/images", "このページは表示できません"],
+  ] as const) {
+    await clickDeadLink(page, path);
+    await expect(page.locator("#journal h1")).toHaveText(title);
+    expect(new URL(page.url()).pathname).toBe(path);
+    await expect(page.locator("body")).not.toHaveText("");
+    await page.goBack();
+    await expect(page.locator("#journal h1")).toHaveText("最近の記事");
+    await page.waitForLoadState("networkidle");
+  }
+  // Forward lands on the last dead URL and renders its page, not a blank one.
+  await page.goForward();
+  await expect(page.locator("#journal h1")).toHaveText("このページは表示できません");
+});
+
+test("7d: an error that did not change the page is not turned into a reload", async ({ page }) => {
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.evaluate(() => Reflect.set(window, "__spaMarker", true));
+  // What a failed action on the page it was submitted from looks like: a ServerError-shaped
+  // rejection while the address still is the rendered page.
+  await page.evaluate(() => {
+    void Promise.reject(Object.assign(new Error("forbidden"), { status: 403, data: {} }));
+  });
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => Reflect.get(window, "__spaMarker"))).toBe(true);
+});
+
 test("6: endpoints keep their status and never get the page", async ({ request }) => {
   const cases: { method: "GET" | "POST"; path: string; status: number; headers?: object }[] = [
     { method: "GET", path: "/images/variants/bad-id", status: 404 },
@@ -224,19 +270,26 @@ test("8: /manage/images without access shows the 403 page with the Access messag
   expect(raw.status()).toBe(403);
   const navigated = await page.goto("/manage/images");
   expect(navigated?.status()).toBe(403);
-  await expectErrorPage(
-    page,
-    "このページは表示できません",
-    "このページを表示する権限がありません。",
+  await expectErrorPage(page, "このページは表示できません", "閲覧に権限が必要なページです。");
+  await expect(page.locator("#journal .detail")).toHaveText(
+    "Cloudflare Accessへのログインが必要です。",
   );
-  await expect(page.locator("#journal")).toContainText("Cloudflare Accessへのログインが必要です");
   await expect(page.locator("#journal .status")).toHaveText("HTTP 403");
   await expectStamp(page, false);
-  // The way in: login goes through Access and returns to the home page.
-  await expect(
-    page.locator("#journal .actions").getByRole("link", { name: "ログイン" }),
-  ).toHaveAttribute("href", "/auth/login");
-  await expect(page.locator("#journal .actions a")).toHaveText(["記事一覧へ", "ログイン"]);
+  // The small lines carry the actual reason: they use the body ink, not the muted grey.
+  const colors = await page.evaluate(() =>
+    ["#journal .detail", "#journal .status", "#journal .lead"].map(
+      (selector) => getComputedStyle(document.querySelector(selector)!).color,
+    ),
+  );
+  expect(new Set(colors).size).toBe(1);
+});
+
+test("13: /404 and /404.html are not served as pages with status 200", async ({ request }) => {
+  for (const path of ["/404", "/404.html"]) {
+    const response = await request.get(path, { headers: html, maxRedirects: 0 });
+    expect(response.status(), path).toBe(404);
+  }
 });
 
 test("11: client navigation to an unmatched URL renders the page with the right title", async ({
