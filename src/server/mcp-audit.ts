@@ -1,5 +1,5 @@
 import { isRecord } from "../content/record";
-import type { Input } from "../webmcp/catalog";
+import { ToolError, type Input } from "../webmcp/catalog";
 import { findPost, type Post } from "./posts";
 
 /** 監査の行を残す日数。行を足す前に、これより古い行を消す。 */
@@ -18,6 +18,11 @@ export const AUDIT_DENIED_PER_MINUTE = 20;
 export const AUDIT_MAX_SNAPSHOT_BYTES = 50_000_000;
 /** 合計の上限で数える、前の状態を持つ行1つあたりの手間（バイト）。小さな前の状態で行数を増やせないようにする。 */
 export const AUDIT_ROW_COST_BYTES = 1000;
+/**
+ * 管理者本人以外の呼び出し元1つが、保持期間のうちに足せる「記事ごとの最初の前の状態」（IRREVERSIBLE_TOOLS 以外）の合計
+ * （1行ごとの手間を含むバイト）。これらは save_draft などでは押し出さないため、上限を超える保存は記録せずに断る。
+ */
+export const AUDIT_CALLER_FIRST_BYTES = 20_000_000;
 /** 1行の previous_json の上限（バイト）。D1 の1行の上限（2MB）に収める。 */
 export const PREVIOUS_MAX_BYTES = 1_800_000;
 /**
@@ -36,6 +41,8 @@ export interface AuditCaller {
   caller: string;
   origin: "login" | "mcp" | "dev" | null;
   scope: string;
+  /** サイトの管理者本人（login・dev）以外。記事ごとの最初の前の状態を足せる量に上限がある。 */
+  limited: boolean;
 }
 /** 1行に残す前の状態。json が null のときは note に理由を書く。 */
 export interface Snapshot {
@@ -179,26 +186,54 @@ export async function beginAudit(
 ): Promise<number[]> {
   const snapshots = previous.snapshots.length ? previous.snapshots : [omitted(null)];
   await prune(db, tool, snapshots, now);
+  // 管理者本人以外が記事の最初の前の状態を足すときは、その呼び出し元の最初の前の状態の合計が上限を超えない場合だけ足す
+  // （確認と挿入は1つの文）。最初の前の状態は save_draft などで押し出さないため、ここで量を抑える。
+  const quota =
+    who.limited && !IRREVERSIBLE_TOOLS.includes(tool) && previous.postId !== null
+      ? ` WHERE EXISTS(SELECT 1 FROM mcp_audit WHERE post_id=?1 AND previous_json IS NOT NULL AND tool NOT IN (${irreversibleList})) OR ?3 IS NULL OR (SELECT COALESCE(SUM(a.previous_bytes+${AUDIT_ROW_COST_BYTES}),0) FROM mcp_audit a WHERE a.caller=?2 AND a.previous_json IS NOT NULL AND a.tool NOT IN (${irreversibleList}) AND NOT EXISTS(SELECT 1 FROM mcp_audit b WHERE b.post_id=a.post_id AND b.id<a.id AND b.previous_json IS NOT NULL AND b.tool NOT IN (${irreversibleList})))+?4<=${AUDIT_CALLER_FIRST_BYTES}`
+      : null;
   const inserted = await db.batch<{ id: number }>(
     snapshots.map((snapshot) =>
-      db
-        .prepare(
-          "INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) VALUES(?,?,?,?,?,?,'started',?,?,?) RETURNING id",
-        )
-        .bind(
-          now.toISOString(),
-          who.caller,
-          who.origin,
-          who.scope,
-          tool,
-          previous.postId,
-          snapshot.note,
-          snapshot.json,
-          snapshot.bytes,
-        ),
+      quota
+        ? db
+            .prepare(
+              `INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) SELECT ?5,?2,?6,?7,?8,?1,'started',?9,?3,?10${quota} RETURNING id`,
+            )
+            .bind(
+              previous.postId,
+              who.caller,
+              snapshot.json,
+              snapshot.bytes + AUDIT_ROW_COST_BYTES,
+              now.toISOString(),
+              who.origin,
+              who.scope,
+              tool,
+              snapshot.note,
+              snapshot.bytes,
+            )
+        : db
+            .prepare(
+              "INSERT INTO mcp_audit(at,caller,origin,scope,tool,post_id,outcome,note,previous_json,previous_bytes) VALUES(?,?,?,?,?,?,'started',?,?,?) RETURNING id",
+            )
+            .bind(
+              now.toISOString(),
+              who.caller,
+              who.origin,
+              who.scope,
+              tool,
+              previous.postId,
+              snapshot.note,
+              snapshot.json,
+              snapshot.bytes,
+            ),
     ),
   );
   const ids = inserted.flatMap((result) => result.results.map((row) => row.id));
+  if (quota && !ids.length)
+    throw new ToolError(
+      "AUDIT_UNAVAILABLE",
+      "この呼び出し元が残せる操作の記録の上限に達したため実行しませんでした。ブラウザーの編集画面から操作してください",
+    );
   if (ids.length !== snapshots.length) throw new Error("MCP audit rows were not returned");
   return ids;
 }

@@ -91,6 +91,7 @@ function auditCaller(access: McpAccess): AuditCaller {
     caller: access.clientId ?? "anonymous",
     origin: access.origin,
     scope: scopeName(access.level),
+    limited: !access.owner && access.origin !== "dev",
   };
 }
 const unrecorded = (message: string) => new ToolError("AUDIT_UNAVAILABLE", message);
@@ -136,6 +137,8 @@ async function auditedCall(
   try {
     rows = await beginAudit(db, auditCaller(access), name, previous);
   } catch (error) {
+    // 呼び出し元の記録の上限は、そのまま理由を返す。
+    if (error instanceof ToolError) throw error;
     console.error("MCP audit failed", name, error);
     if (required)
       throw unrecorded("操作を記録できないため実行しませんでした。時間をおいて再試行してください");

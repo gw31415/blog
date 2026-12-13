@@ -23,6 +23,7 @@ import {
   AUDIT_MAX_ROWS,
   AUDIT_MAX_SNAPSHOT_BYTES,
   AUDIT_ROW_COST_BYTES,
+  AUDIT_CALLER_FIRST_BYTES,
 } from "./mcp-audit";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 
@@ -1744,6 +1745,42 @@ describe("MCP audit", () => {
       ).toMatch(/^REJECTED: /);
     expect(count(sql, "1")).toBeGreaterThan(before);
     expect(kept(postId(1))).toEqual(['{"editable":"X"}']);
+  });
+
+  it("refuses a token's save once the first states it added would exceed its share", async () => {
+    const { call, sql } = setup(scopes({ identity: "writer", scopes: ["draft-write"] }));
+    const writer = assertion(await serviceToken("writer"));
+    const owner = session(await userToken("owner@example.test"));
+    // writer が別々の記事の最初の前の状態で、自分の上限をほぼ使い切っている。
+    const each = Math.floor(AUDIT_CALLER_FIRST_BYTES / 4) - AUDIT_ROW_COST_BYTES;
+    for (let index = 0; index < 4; index++)
+      past(sql, { caller: "writer", post: postId(100 + index), previous: "{}", bytes: each });
+    for (const id of [postId(1), postId(2)]) insert(sql, id, "draft", "下書き");
+    const save = (id: string, headers: Record<string, string>) =>
+      call(
+        tool(1, "save_draft", { identifier: id, expectedVersion: "2026-09-01", title: "新" }),
+        headers,
+      );
+    // 新しい記事の最初の前の状態は足せないため、保存せずに断る。
+    expect(failureText(await save(postId(1), writer))).toMatch(
+      /^AUDIT_UNAVAILABLE: この呼び出し元が/,
+    );
+    expect(sql.prepare("SELECT title FROM editable_posts WHERE id=?").get(postId(1))?.title).toBe(
+      "下書き",
+    );
+    // 管理者本人は上限を受けない。最初の前の状態がある記事の2回目以降の保存は、writer でも足せる。
+    data(await save(postId(2), owner));
+    const version = text(
+      sql.prepare("SELECT updated_at FROM editable_posts WHERE id=?").get(postId(2))?.updated_at,
+    );
+    data(
+      await call(
+        tool(2, "save_draft", { identifier: postId(2), expectedVersion: version, title: "次" }),
+        writer,
+      ),
+    );
+    expect(count(sql, `post_id='${postId(2)}' AND previous_json IS NOT NULL`)).toBe(2);
+    expect(count(sql, `post_id='${postId(1)}'`)).toBe(0);
   });
 
   it("records denials only for verified callers, atomically per caller, without evicting others", async () => {
