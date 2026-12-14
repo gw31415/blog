@@ -1588,6 +1588,11 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       control.setAttribute("aria-disabled", String(!!unavailable));
       if (unavailable) control.setAttribute("aria-description", unavailable);
       else control.removeAttribute("aria-description");
+      const visibleReason = control.querySelector<HTMLElement>("[data-toolbar-reason]");
+      if (visibleReason && visibleReason.textContent !== unavailable) {
+        visibleReason.textContent = unavailable;
+        visibleReason.hidden = true;
+      }
       if (command.id === "bold")
         control.setAttribute("aria-pressed", marked && unmarked ? "mixed" : String(marked));
     }

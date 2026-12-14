@@ -426,77 +426,102 @@ test("late image insertion preserves the editor's active bold typing", async ({
   }
 });
 
-test("phone character formatting remains usable while an image upload is pending", async ({
-  page,
-  baseURL,
-}) => {
-  test.setTimeout(75_000);
-  await page.setViewportSize({ width: 390, height: 800 });
-  await openEditorFixture(page, baseURL);
-  const body = page.locator("article .ProseMirror[contenteditable=true]");
-  await expect(body).toBeVisible({ timeout: 45_000 });
-  await body.fill("Original image anchor");
-  const bytes = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 4;
-    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
-    return canvas.toDataURL("image/png").split(",")[1];
+test.describe("touch formatting", () => {
+  test.use({ hasTouch: true });
+
+  test("phone character formatting remains usable while an image upload is pending", async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(75_000);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await openEditorFixture(page, baseURL);
+    const body = page.locator("article .ProseMirror[contenteditable=true]");
+    await expect(body).toBeVisible({ timeout: 45_000 });
+    await body.fill("Original image anchor");
+    const bytes = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 4;
+      canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    const pending = deferred();
+    const resume = deferred();
+    await page.route("**/api/images", async (route) => {
+      pending.resolve();
+      await resume.promise;
+      await route.fulfill({ json: { url: "/toolkit-format-pending.png" } });
+    });
+    await page.route("**/toolkit-format-pending.png", (route) =>
+      route.fulfill({ contentType: "image/png", body: Buffer.from(bytes, "base64") }),
+    );
+    const file = page.waitForEvent("filechooser");
+    await page
+      .getByRole("toolbar", { name: "本文の書式" })
+      .getByRole("button", { name: "挿入", exact: true })
+      .tap();
+    await page
+      .getByRole("group", { name: "挿入", exact: true })
+      .getByRole("button", { name: "画像をアップロード", exact: true })
+      .tap();
+    await (
+      await file
+    ).setFiles({ name: "format.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
+    try {
+      await pending.promise;
+      await body.locator("p").first().click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+      const format = toolbar.getByRole("button", { name: "書式", exact: true });
+      const bold = toolbar.getByRole("button", { name: "太字", exact: true });
+      await expect(bold).toBeEnabled();
+      await bold.tap();
+      await expect(bold).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.insertText("Bold later");
+      await format.tap();
+      const menu = page.getByRole("group", { name: "書式", exact: true });
+      const heading = menu.getByRole("button", { name: "見出し H2", exact: true });
+      await expect(heading).toHaveAttribute("aria-disabled", "true");
+      await expect(heading).toHaveAttribute("aria-description", /画像を処理中/);
+      const reason = heading.getByText("画像を処理中です。完了後に使えます", { exact: true });
+      await expect(reason).toBeHidden();
+      const beforeUnavailable = await body.evaluate((host) => [
+        host.textContent,
+        window.getSelection()?.anchorOffset,
+      ]);
+      await heading.tap({ force: true });
+      await expect(menu).toBeVisible();
+      await expect(reason).toBeVisible();
+      const [reasonBox, menuBox] = await Promise.all([reason.boundingBox(), menu.boundingBox()]);
+      expect(reasonBox!.y).toBeGreaterThanOrEqual(menuBox!.y);
+      expect(reasonBox!.y + reasonBox!.height).toBeLessThanOrEqual(menuBox!.y + menuBox!.height);
+      await expect(body).toBeFocused();
+      expect(
+        await body.evaluate((host) => [host.textContent, window.getSelection()?.anchorOffset]),
+      ).toEqual(beforeUnavailable);
+      const italic = menu.getByRole("button", { name: "斜体", exact: true });
+      await expect(italic).toBeEnabled();
+      await italic.tap();
+      await expect(menu).toBeHidden();
+      await page.keyboard.insertText(" italic later");
+      const selection = () =>
+        body.evaluate(() => {
+          const s = window.getSelection();
+          return [s?.anchorNode?.textContent, s?.anchorOffset];
+        });
+      const before = await selection();
+      resume.resolve();
+      await expect(body.locator('img[src="/toolkit-format-pending.png"]')).toHaveCount(1);
+      await expect(body.locator("p").filter({ hasText: "Original image anchor" })).toHaveCount(1);
+      await expect(body.locator("b")).toContainText("Bold later");
+      await expect(body.locator("i")).toContainText("italic later");
+      expect(await selection()).toEqual(before);
+      await expect(body).toBeFocused();
+      await format.tap();
+      await expect(heading).toBeEnabled();
+    } finally {
+      resume.resolve();
+    }
   });
-  const pending = deferred();
-  const resume = deferred();
-  await page.route("**/api/images", async (route) => {
-    pending.resolve();
-    await resume.promise;
-    await route.fulfill({ json: { url: "/toolkit-format-pending.png" } });
-  });
-  await page.route("**/toolkit-format-pending.png", (route) =>
-    route.fulfill({ contentType: "image/png", body: Buffer.from(bytes, "base64") }),
-  );
-  const file = page.waitForEvent("filechooser");
-  await (await insertControl(page, "画像をアップロード")).click();
-  await (
-    await file
-  ).setFiles({ name: "format.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
-  try {
-    await pending.promise;
-    await body.locator("p").first().click();
-    await page.keyboard.press("End");
-    await page.keyboard.press("Enter");
-    const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
-    const format = toolbar.getByRole("button", { name: "書式", exact: true });
-    const bold = toolbar.getByRole("button", { name: "太字", exact: true });
-    await expect(bold).toBeEnabled();
-    await bold.click();
-    await expect(bold).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.insertText("Bold later");
-    await format.click();
-    const menu = page.getByRole("group", { name: "書式", exact: true });
-    const heading = menu.getByRole("button", { name: "見出し H2", exact: true });
-    await expect(heading).toHaveAttribute("aria-disabled", "true");
-    await expect(heading).toHaveAttribute("aria-description", /画像を処理中/);
-    await heading.dispatchEvent("click");
-    await expect(menu).toBeVisible();
-    const italic = menu.getByRole("button", { name: "斜体", exact: true });
-    await expect(italic).toBeEnabled();
-    await italic.click();
-    await expect(menu).toBeHidden();
-    await page.keyboard.insertText(" italic later");
-    const selection = () =>
-      body.evaluate(() => {
-        const s = window.getSelection();
-        return [s?.anchorNode?.textContent, s?.anchorOffset];
-      });
-    const before = await selection();
-    resume.resolve();
-    await expect(body.locator('img[src="/toolkit-format-pending.png"]')).toHaveCount(1);
-    await expect(body.locator("p").filter({ hasText: "Original image anchor" })).toHaveCount(1);
-    await expect(body.locator("b")).toContainText("Bold later");
-    await expect(body.locator("i")).toContainText("italic later");
-    expect(await selection()).toEqual(before);
-    await expect(body).toBeFocused();
-    await format.click();
-    await expect(heading).toBeEnabled();
-  } finally {
-    resume.resolve();
-  }
 });

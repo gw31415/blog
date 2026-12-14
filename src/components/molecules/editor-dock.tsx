@@ -169,10 +169,15 @@ export const EditorDock = component$(
           if (top < menuTop) insert.scrollTop += top - menuTop;
           else if (bottom > menuBottom) insert.scrollTop += bottom - menuBottom;
         };
+        const clearMenuReason = () => {
+          const reason = insert.querySelector<HTMLElement>("[data-toolbar-reason]:not([hidden])");
+          if (reason) reason.hidden = true;
+        };
         const close = (restoreFocus = false) => {
           if (insert.hidden) return;
           if (restoreFocus) toggle.focus({ preventScroll: true });
           insert.hidden = true;
+          clearMenuReason();
           insert.removeAttribute("data-overlay-header");
           toggle.setAttribute("aria-expanded", "false");
         };
@@ -220,7 +225,19 @@ export const EditorDock = component$(
         const clickItem = (event: Event) => {
           if (!(event.target instanceof Element)) return;
           const control = event.target.closest("[data-toolbar-insert]");
-          if (!control || control.getAttribute("aria-disabled") === "true") return;
+          if (!(control instanceof HTMLButtonElement)) return;
+          if (control.getAttribute("aria-disabled") === "true") {
+            const reason = control.querySelector<HTMLElement>("[data-toolbar-reason]");
+            clearMenuReason();
+            if (reason?.textContent) {
+              reason.hidden = false;
+              const menuEnd =
+                insert.getBoundingClientRect().top + insert.clientTop + insert.clientHeight;
+              if (reason.getBoundingClientRect().bottom > menuEnd)
+                insert.scrollTop += reason.getBoundingClientRect().bottom - menuEnd;
+            }
+            return;
+          }
           close(insert.contains(document.activeElement));
         };
         let focusedDockButton: HTMLButtonElement | undefined;
@@ -443,11 +460,13 @@ export const EditorDock = component$(
             <button key={tool.icon} type="button" data-toolbar-insert={tool.command}>
               <EditorIcon name={tool.icon} />
               {tool.label}
+              <span data-toolbar-reason hidden aria-hidden="true" />
             </button>
           ))}
           {MOBILE_INSERT_TOOLS.map((tool) => (
             <button key={tool.command} type="button" data-toolbar-insert={tool.command}>
               {tool.label}
+              <span data-toolbar-reason hidden aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -462,6 +481,7 @@ export const EditorDock = component$(
           {MOBILE_FORMAT_TOOLS.map((tool) => (
             <button key={tool.command} type="button" data-toolbar-insert={tool.command}>
               {tool.label}
+              <span data-toolbar-reason hidden aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -654,6 +674,20 @@ const editorDockStyles = css`
   & .editor-insert-menu > button[aria-disabled="true"] {
     color: var(--muted);
     cursor: default;
+  }
+
+  & .editor-insert-menu > button:has(> [data-toolbar-reason]:not([hidden])) {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+
+  & .editor-insert-menu [data-toolbar-reason]:not([hidden]) {
+    display: block;
+    flex-basis: 100%;
+    color: var(--ink);
+    font-size: 0.85em;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   & .editor-insert-menu > button + button {
