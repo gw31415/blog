@@ -67,10 +67,18 @@ test("keeps figure and caption through slash, Markdown fence, and save", async (
   await expect(figure.locator("img")).toHaveAttribute("src", src);
   await expect(editor.locator("pre")).toHaveCount(0);
 
+  const first = editor.getByText("Ordinary line", { exact: true });
+  await first.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.type("/heading-2");
+  await expect(suggestions.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(editor.locator("h2")).toHaveText("Ordinary line");
+
   await editor.evaluate((host) => {
     const selection = window.getSelection()!;
     selection.setBaseAndExtent(
-      host.querySelector("p")!.firstChild!,
+      host.querySelector("h2")!.firstChild!,
       0,
       host.querySelector("p:last-child")!.firstChild!,
       1,
@@ -81,14 +89,6 @@ test("keeps figure and caption through slash, Markdown fence, and save", async (
   await expect(suggestions.getByRole("option")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(figure.locator("img")).toHaveAttribute("src", src);
-
-  const first = editor.getByText("Ordinary line", { exact: true });
-  await first.click();
-  await page.keyboard.press("Home");
-  await page.keyboard.type("/heading-2");
-  await expect(suggestions.getByRole("option")).toHaveCount(1);
-  await page.keyboard.press("Enter");
-  await expect(editor.locator("h2")).toHaveText("Ordinary line");
 
   await reopenSavedFixture(page);
   await expect(page.locator("article figure img")).toHaveAttribute("src", src);
