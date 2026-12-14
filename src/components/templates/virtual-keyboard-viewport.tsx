@@ -66,6 +66,41 @@ const virtualKeyboardViewportStyles = css`
   }
 `;
 
+function syncPannedRecovery(root: HTMLElement, viewport: VisualViewport) {
+  const cropped =
+    viewport.offsetLeft !== 0 ||
+    viewport.width + 1 < root.ownerDocument.documentElement.clientWidth;
+  const placement = root.hasAttribute("data-scrolled") ? "sticky" : "inline";
+  for (const action of ["login", "retry"] as const) {
+    const flag = `data-${action}-offscreen`;
+    const previous = root.hasAttribute(flag);
+    if (!cropped && !previous) continue;
+    const inHeader = root.querySelector<HTMLElement>(
+      `[data-scroll-actions="${placement}"] [data-scroll-action="${action}"]`,
+    );
+    const inViewport = root.querySelector<HTMLElement>(`[data-viewport-recovery="${action}"]`);
+    const rect = cropped && inHeader && inViewport ? inHeader.getBoundingClientRect() : null;
+    const x = rect ? rect.left + rect.width / 2 : 0;
+    const y = rect ? rect.top + rect.height / 2 : 0;
+    const outside =
+      !!rect &&
+      (x < viewport.offsetLeft ||
+        x > viewport.offsetLeft + viewport.width ||
+        y < viewport.offsetTop ||
+        y > viewport.offsetTop + viewport.height);
+    if (outside === previous) continue;
+    const focused = root.ownerDocument.activeElement;
+    const equivalent =
+      focused && focused === (outside ? inHeader : inViewport)
+        ? outside
+          ? inViewport
+          : inHeader
+        : null;
+    root.toggleAttribute(flag, outside);
+    equivalent?.focus({ preventScroll: true });
+  }
+}
+
 export const VirtualKeyboardViewport = component$((props: { internalScroll: boolean }) => {
   const viewportRef = useSignal<HTMLElement>();
 
@@ -212,6 +247,7 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
             }
           }
 
+          syncPannedRecovery(root, visualViewport);
           if (
             notice &&
             root.contains(notice) &&
@@ -221,21 +257,39 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
           ) {
             const placement = root.hasAttribute("data-scrolled") ? "sticky" : "inline";
             const row = root.querySelector(`[data-scroll-actions="${placement}"]`);
-            const target = row?.querySelector<HTMLElement>(
-              row.querySelector("[data-save-login]")
-                ? "[data-save-login]"
-                : '[data-scroll-action="retry"]',
-            );
+            const action = row?.querySelector("[data-save-login]") ? "login" : "retry";
+            const target = root.hasAttribute(`data-${action}-offscreen`)
+              ? root.querySelector<HTMLElement>(`[data-viewport-recovery="${action}"]`)
+              : row?.querySelector<HTMLElement>(`[data-scroll-action="${action}"]`);
             target?.focus({ preventScroll: true });
           }
         });
       };
 
+      const recoveryObserver = new MutationObserver(() => {
+        if (
+          visualViewport.scale !== 1 ||
+          root.matches("[data-retry-offscreen], [data-login-offscreen]")
+        )
+          syncVisualViewport();
+      });
+      for (const row of root.querySelectorAll("[data-scroll-actions]"))
+        recoveryObserver.observe(row, { subtree: true, childList: true, characterData: true });
+      const syncPannedScroll = () => {
+        if (
+          visualViewport.scale !== 1 ||
+          root.matches("[data-retry-offscreen], [data-login-offscreen]")
+        )
+          syncVisualViewport();
+      };
+      scroller.addEventListener("scroll", syncPannedScroll, { passive: true });
       syncVisualViewport();
       visualViewport.addEventListener("resize", syncVisualViewport);
       visualViewport.addEventListener("scroll", syncVisualViewport);
       cleanup(() => {
         cancelAnimationFrame(animationFrame);
+        recoveryObserver.disconnect();
+        scroller.removeEventListener("scroll", syncPannedScroll);
         visualViewport.removeEventListener("resize", syncVisualViewport);
         visualViewport.removeEventListener("scroll", syncVisualViewport);
       });
@@ -244,7 +298,12 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
   );
 
   return (
-    <div ref={viewportRef} data-virtual-keyboard-viewport css={virtualKeyboardViewportStyles}>
+    <div
+      ref={viewportRef}
+      data-virtual-keyboard-viewport
+      tabIndex={-1}
+      css={virtualKeyboardViewportStyles}
+    >
       <div data-virtual-keyboard-region="top">
         <Slot name="top" />
       </div>

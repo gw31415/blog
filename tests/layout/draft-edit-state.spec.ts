@@ -334,11 +334,12 @@ for (const width of [1280, 390, 320]) {
       let failedSaves = 0;
       let failureStatus = 500;
       const firstError = deferred();
-      const keyboardRetryError = deferred();
+      const recoveryErrors = [deferred(), deferred()];
       await page.route(`**/api/posts/${id}`, async (route) => {
         failedSaves++;
         if (failedSaves === 1) await firstError.promise;
-        if (width === 390 && failedSaves === 3) await keyboardRetryError.promise;
+        if (width === 390 && (failedSaves === 3 || failedSaves === 4))
+          await recoveryErrors[failedSaves - 3].promise;
         return route.fulfill({
           status: failureStatus,
           contentType: "application/json",
@@ -402,20 +403,30 @@ for (const width of [1280, 390, 320]) {
         await expect(publish).toHaveCount(1);
         await expectHeaderActionsUnobstructed(page, true, false);
         await stickyRetry.focus();
-        await page.keyboard.press("Enter");
-        try {
-          await expect(stickyState).toHaveText("保存中…");
+        for (const [index, start] of [
+          async () => {
+            await page.context().setOffline(true);
+            await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+            await expect(stickyRetry).toBeFocused();
+            await page.context().setOffline(false);
+          },
+          async () => page.keyboard.press("Enter"),
+        ].entries()) {
+          await start();
+          try {
+            await expect(stickyState).toHaveText("保存中…");
+            await expect(stickyRetry).toBeFocused();
+            await expect(stickyRetry).toHaveAttribute("aria-disabled", "true");
+            await expect(publish).toHaveCount(1);
+            await page.keyboard.press("Enter");
+            await expect.poll(() => failedSaves).toBe(index + 3);
+          } finally {
+            recoveryErrors[index].resolve();
+          }
+          await expect(stickyState).toHaveText("保存失敗");
           await expect(stickyRetry).toBeFocused();
-          await expect(stickyRetry).toHaveAttribute("aria-disabled", "true");
           await expect(publish).toHaveCount(1);
-          await page.keyboard.press("Enter");
-          await expect.poll(() => failedSaves).toBe(3);
-        } finally {
-          keyboardRetryError.resolve();
         }
-        await expect(stickyState).toHaveText("保存失敗");
-        await expect(stickyRetry).toBeFocused();
-        await expect(publish).toHaveCount(1);
       }
       if (width === 320) {
         const notice = page.locator(".editor-error");
@@ -534,12 +545,41 @@ for (const width of [1280, 390, 320]) {
           }),
         ).toBe(true);
 
-        await setViewport(260, 100);
-        await expect(notice).toBeVisible();
+        // Pan left far enough that the original Login and Retry really leave the view.
+        await login.focus();
+        await setViewport(150, 100, 128, 0, 2);
+        const strip = page.locator(".editor-recovery-strip");
+        const visibleLogin = strip.getByRole("link", { name: "ログイン" });
+        const visibleRetry = strip.getByRole("button", { name: "再試行" });
+        await expect(visibleLogin).toBeFocused();
+        await expect(visibleLogin).toHaveAttribute("href", "/auth/login");
+        await expect(page.getByRole("link", { name: "ログイン" })).toHaveCount(1);
+        await expect(page.getByRole("button", { name: "再試行" })).toHaveCount(1);
+        for (const action of [visibleLogin, visibleRetry]) {
+          const rect = (await action.boundingBox())!;
+          expect(rect.x).toBeGreaterThanOrEqual(0);
+          expect(rect.x + rect.width).toBeLessThanOrEqual(128);
+          expect(rect.y).toBeGreaterThanOrEqual(100);
+          expect(rect.y + rect.height).toBeLessThanOrEqual(250);
+          expect(
+            await action.evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              return el.contains(
+                el.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+              );
+            }),
+          ).toBe(true);
+        }
+        await page.screenshot({ path: ".cache/draft-narrow-panned-recovery.png" });
         failureStatus = 500;
-        await retry.tap();
+        await visibleRetry.tap();
         await expect.poll(() => failedSaves).toBe(4);
         await expect(sticky.locator("[data-save-status]")).toHaveText("保存失敗");
+
+        await setViewport(260, 100);
+        await expect(notice).toBeVisible();
+        await expect(strip).toBeHidden();
+        await expect(retry).toBeVisible();
         await setViewport(viewportSize, 0);
         await expect(scroller).not.toHaveAttribute("data-virtual-keyboard-open");
         await expect.poll(async () => (await notice.boundingBox())!.y).toBe(ordinaryNoticeTop);

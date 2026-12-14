@@ -82,12 +82,29 @@ export function canSwitchToView(mode: EditorUiState["mode"]): boolean {
   return mode !== "loading";
 }
 
+function focusedRetry(viewport: HTMLElement | null) {
+  const active = viewport?.ownerDocument.activeElement;
+  return active?.matches('[data-scroll-action="retry"]') && viewport?.contains(active)
+    ? active
+    : null;
+}
+
+function handOffRetryFocus(viewport: HTMLElement | null) {
+  const active = focusedRetry(viewport);
+  if (!active) return;
+  const next = active
+    .closest("[data-scroll-actions]")
+    ?.querySelector<HTMLButtonElement>('[data-scroll-action="edit"]:not(:disabled)');
+  (next ?? viewport)?.focus({ preventScroll: true });
+}
+
 interface EditorUiState {
   mode: "view" | "loading" | "edit";
   saving: boolean;
   publishing: boolean;
   saveState: AutosaveState;
   retrying: boolean;
+  retainedRetry: boolean;
   hasDraft: boolean;
   error: string;
   publishedAt: string;
@@ -239,6 +256,8 @@ const ArticleEditorLifecycle = component$(
           (editorMount.value ?? document.querySelector("[data-editor-mount]"))?.closest(
             "main.paper",
           ) ?? null;
+        const viewport =
+          metadataRoot?.closest<HTMLElement>("[data-virtual-keyboard-viewport]") ?? null;
         const read = (): DraftSnapshot => ({
           ...readArticleMetadata(ui, metadataRoot),
           publishedAt: ui.publishedAt,
@@ -264,6 +283,12 @@ const ArticleEditorLifecycle = component$(
           online: () => navigator.onLine,
           save: (request) => props.onSave$!(request),
           state: (state, message) => {
+            if (state === "saving" || state === "pending") {
+              ui.retainedRetry ||= !!focusedRetry(viewport);
+            } else {
+              if (state === "saved" || state === "blocked") handOffRetryFocus(viewport);
+              ui.retainedRetry = false;
+            }
             ui.saveState = state;
             ui.saving = state === "saving";
             ui.error = message ?? "";
@@ -562,6 +587,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     publishing: false,
     saveState: "saved",
     retrying: false,
+    retainedRetry: false,
     hasDraft: props.hasDraft ?? false,
     error: "",
     publishedAt: article.publishedAt,
@@ -649,25 +675,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   });
   const retrySave$ = $(async (trigger: HTMLButtonElement) => {
     if (ui.retrying || (ui.saveState !== "error" && ui.saveState !== "auth")) return;
-    const viewport = trigger.closest("[data-virtual-keyboard-viewport]");
+    const viewport = trigger.closest<HTMLElement>("[data-virtual-keyboard-viewport]");
     ui.retrying = true;
     try {
       await saveDraft$();
     } finally {
-      // The control disappears only when recovery is no longer needed. If it
-      // still owns focus, continue in that bar; never pull focus back from editing.
-      const active = trigger.ownerDocument.activeElement;
-      if (
-        ui.saveState !== "error" &&
-        ui.saveState !== "auth" &&
-        active?.matches('[data-scroll-action="retry"]') &&
-        viewport?.contains(active)
-      ) {
-        const next = active
-          .closest("[data-scroll-actions]")
-          ?.querySelector<HTMLButtonElement>('[data-scroll-action="edit"]:not(:disabled)');
-        next?.focus({ preventScroll: true });
-      }
+      if (ui.saveState !== "error" && ui.saveState !== "auth") handOffRetryFocus(viewport);
       ui.retrying = false;
     }
   });
@@ -824,7 +837,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               published={ui.status === "published"}
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
-              retrying={ui.retrying}
+              retrying={ui.retrying || ui.retainedRetry}
               restorable={ui.restorable}
               onPublish$={openPublish$}
               onRetry$={retrySave$}
@@ -853,7 +866,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 published={ui.status === "published"}
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
-                retrying={ui.retrying}
+                retrying={ui.retrying || ui.retainedRetry}
                 restorable={ui.restorable}
                 onPublish$={openPublish$}
                 onRetry$={retrySave$}
@@ -932,20 +945,47 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             onCommand$={command$}
           />
         )}
-        {ui.error && ui.error !== ui.dismissedError && (
+        {(ui.error ||
+          ui.saveState === "error" ||
+          ui.saveState === "auth" ||
+          ui.retrying ||
+          ui.retainedRetry) && (
           <div q:slot="overlay" class="editor-error-space">
-            <div class="editor-error" role="alert">
-              <p tabIndex={0}>{ui.error}</p>
-              <div class="editor-error-actions">
+            {ui.error && ui.error !== ui.dismissedError && (
+              <div class="editor-error" role="alert">
+                <p tabIndex={0}>{ui.error}</p>
+                <div class="editor-error-actions">
+                  <button
+                    type="button"
+                    onClick$={() => {
+                      ui.dismissedError = ui.error;
+                    }}
+                  >
+                    閉じる
+                  </button>
+                </div>
+              </div>
+            )}
+            <div class="editor-recovery-strip" role="group" aria-label="保存の操作">
+              {ui.saveState === "auth" && (
+                <a data-viewport-recovery="login" href="/auth/login" target="_blank" rel="noopener">
+                  ログイン
+                </a>
+              )}
+              {(ui.saveState === "error" ||
+                ui.saveState === "auth" ||
+                ui.retrying ||
+                ui.retainedRetry) && (
                 <button
                   type="button"
-                  onClick$={() => {
-                    ui.dismissedError = ui.error;
-                  }}
+                  data-viewport-recovery="retry"
+                  data-scroll-action="retry"
+                  aria-disabled={ui.retrying || ui.retainedRetry ? "true" : undefined}
+                  onClick$={(_, trigger) => retrySave$(trigger)}
                 >
-                  閉じる
+                  再試行
                 </button>
-              </div>
+              )}
             </div>
           </div>
         )}

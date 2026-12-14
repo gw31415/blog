@@ -118,7 +118,8 @@ const editorChromeStyles = css`
     block-size: max(
       0px,
       var(--visual-viewport-notice-top, 0px) + var(--visual-viewport-height, 100svh) -
-        var(--editor-error-top) - var(--virtual-keyboard-bottom-height, 0px) - 6px
+        var(--editor-error-top) - var(--virtual-keyboard-bottom-height, 0px) -
+        var(--editor-recovery-strip-size, 0px) - 6px
     );
     display: flex;
     align-items: flex-start;
@@ -127,6 +128,43 @@ const editorChromeStyles = css`
     font: var(--small-size) / 1.5 var(--sans);
     pointer-events: none;
   }
+  & :is([data-retry-offscreen], [data-login-offscreen]) .editor-error-space {
+    --editor-recovery-strip-size: 50px;
+  }
+  & [data-retry-offscreen] [data-scroll-actions] [data-scroll-action="retry"],
+  & [data-login-offscreen] [data-scroll-actions] [data-scroll-action="login"] {
+    visibility: hidden;
+  }
+  & .editor-recovery-strip {
+    display: none;
+    position: absolute;
+    inset-inline-end: 0;
+    top: calc(
+      var(--visual-viewport-notice-top, 0px) +
+        max(
+          0px,
+          var(--visual-viewport-height, 100svh) - var(--virtual-keyboard-bottom-height, 0px) -
+            var(--editor-recovery-strip-size, 0px)
+        ) -
+        var(--editor-error-top)
+    );
+    background: var(--paper-bright);
+    border: 1px solid var(--link);
+    color: var(--ink);
+    font: 600 12px / 1.5 var(--sans);
+    pointer-events: auto;
+  }
+  & :is([data-retry-offscreen], [data-login-offscreen]) .editor-recovery-strip {
+    display: flex;
+  }
+  & .editor-recovery-strip > [data-viewport-recovery] {
+    display: none;
+  }
+  & [data-retry-offscreen] .editor-recovery-strip > [data-viewport-recovery="retry"],
+  & [data-login-offscreen] .editor-recovery-strip > [data-viewport-recovery="login"] {
+    display: inline-flex;
+  }
+
   & .editor-error {
     display: flex;
     flex-direction: column;
@@ -165,6 +203,9 @@ const editorChromeStyles = css`
   }
 
   /* 閉じれば本文を覆わない（WCAG 2.2 2.4.11）。状態は見出しの「保存失敗」等に残る。 */
+  & .editor-error-actions > button {
+    display: inline-flex;
+  }
   & .editor-error-actions {
     display: flex;
     flex: none;
@@ -173,9 +214,7 @@ const editorChromeStyles = css`
     margin-top: 4px;
   }
 
-  & .editor-error-actions > a,
-  & .editor-error-actions > button {
-    display: inline-flex;
+  & :is(.editor-error-actions, .editor-recovery-strip) > :is(a, button) {
     align-items: center;
     min-height: var(--chrome-control);
     margin: 0;
@@ -191,7 +230,17 @@ const editorChromeStyles = css`
     touch-action: manipulation;
   }
 
-  & .editor-error-actions > :focus-visible {
+  & .editor-recovery-strip > [data-viewport-recovery] {
+    justify-content: center;
+    min-inline-size: 44px;
+    padding-inline: 2px;
+  }
+  & .editor-recovery-strip > [aria-disabled="true"] {
+    cursor: wait;
+    opacity: 0.58;
+  }
+
+  & :is(.editor-error-actions, .editor-recovery-strip) > :focus-visible {
     outline: 2px solid var(--red);
     outline-offset: -2px;
   }
