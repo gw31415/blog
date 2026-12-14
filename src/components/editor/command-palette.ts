@@ -562,10 +562,18 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       const gap = 8;
       const top = (visual?.offsetTop ?? 0) + gap;
       const bottom = top + (visual?.height ?? window.innerHeight) - gap * 2;
+      const left = (visual?.offsetLeft ?? 0) + gap;
+      const right = left + (visual?.width ?? window.innerWidth) - gap * 2;
       const dockTop = dock?.getBoundingClientRect().top ?? bottom;
       uploadNotice.style.bottom = "auto";
+      uploadNotice.style.transform = "none";
       uploadNotice.style.maxHeight = `${Math.max(0, bottom - top)}px`;
-      const height = uploadNotice.getBoundingClientRect().height;
+      uploadNotice.style.setProperty("--upload-visible-width", `${Math.max(0, right - left)}px`);
+      const { height, width } = uploadNotice.getBoundingClientRect();
+      const preferredLeft = window.matchMedia("(max-width: 600px)").matches
+        ? gap
+        : (document.documentElement.clientWidth - width) / 2;
+      uploadNotice.style.left = `${Math.max(left, Math.min(right - width, preferredLeft))}px`;
       uploadNotice.style.top = `${Math.max(top, Math.min(bottom, dockTop - gap) - height)}px`;
     };
     let frame = 0;

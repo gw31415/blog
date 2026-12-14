@@ -657,7 +657,7 @@ const editorChromeStyles = css`
     transform: translateX(-50%);
     box-sizing: border-box;
     inline-size: max-content;
-    max-inline-size: calc(100vw - 2rem);
+    max-inline-size: min(calc(100vw - 2rem), var(--upload-visible-width, 100vw));
     margin: 0;
     padding: 8px 12px;
     overflow-y: auto;
@@ -674,7 +674,10 @@ const editorChromeStyles = css`
     & .document-upload-status {
       left: 8px;
       transform: none;
-      max-inline-size: calc(100vw - var(--compact-insert-menu-size) - 3.5rem);
+      max-inline-size: min(
+        calc(100vw - var(--compact-insert-menu-size) - 3.5rem),
+        var(--upload-visible-width, 100vw)
+      );
       max-block-size: calc(100svh - 80px);
       overflow-y: auto;
       overflow-wrap: anywhere;

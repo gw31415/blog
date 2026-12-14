@@ -112,6 +112,8 @@ for (const width of [1280, 390]) {
         Object.defineProperties(visual, {
           height: { value: 325, configurable: true },
           offsetTop: { value: 90, configurable: true },
+          width: { value: 220, configurable: true },
+          offsetLeft: { value: 120, configurable: true },
         });
         visual.dispatchEvent(new Event("resize"));
       });
@@ -124,10 +126,15 @@ for (const width of [1280, 390]) {
         })
         .toBe(true);
       await expect(retry).toBeVisible();
+      const pannedChooser = page.waitForEvent("filechooser");
+      await retry.click();
+      await (await pannedChooser).setFiles([]);
       await page.evaluate(() => {
         const visual = window.visualViewport!;
         Reflect.deleteProperty(visual, "height");
         Reflect.deleteProperty(visual, "offsetTop");
+        Reflect.deleteProperty(visual, "width");
+        Reflect.deleteProperty(visual, "offsetLeft");
         visual.dispatchEvent(new Event("scroll"));
       });
       await expect.poll(async () => (await notice.boundingBox())!.y).toBe(originalNotice.y);
