@@ -200,6 +200,7 @@ const editorChromeStyles = css`
   /* 閉じれば本文を覆わない（WCAG 2.2 2.4.11）。状態は見出しの「保存失敗」等に残る。 */
   & .editor-error-actions > button {
     display: inline-flex;
+    padding: 0 10px;
   }
   & .editor-error-actions {
     display: flex;
@@ -213,7 +214,6 @@ const editorChromeStyles = css`
     align-items: center;
     min-height: var(--chrome-control);
     margin: 0;
-    padding: 0 10px;
     color: var(--link);
     -webkit-text-fill-color: currentcolor;
     border: 0;
@@ -227,8 +227,10 @@ const editorChromeStyles = css`
 
   & .editor-recovery-strip > [data-viewport-recovery] {
     justify-content: center;
-    min-inline-size: 44px;
-    padding-inline: 2px;
+    min-inline-size: var(--article-topbar-touch-size, 44px);
+    min-block-size: var(--article-topbar-touch-size, 44px);
+    padding: 0 2px;
+    white-space: nowrap;
   }
   & .editor-recovery-strip > [aria-disabled="true"] {
     cursor: wait;

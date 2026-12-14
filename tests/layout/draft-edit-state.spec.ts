@@ -575,18 +575,30 @@ for (const width of [1280, 390, 320]) {
         await expect(page.getByRole("button", { name: "再試行" })).toHaveCount(1);
         for (const action of [visibleLogin, visibleRetry]) {
           const rect = (await action.boundingBox())!;
+          expect(rect.width).toBeGreaterThanOrEqual(44);
+          expect(rect.height).toBeGreaterThanOrEqual(44);
           expect(rect.x).toBeGreaterThanOrEqual(0);
           expect(rect.x + rect.width).toBeLessThanOrEqual(128);
           expect(rect.y).toBeGreaterThanOrEqual(100);
           expect(rect.y + rect.height).toBeLessThanOrEqual(250);
-          expect(
-            await action.evaluate((el) => {
-              const r = el.getBoundingClientRect();
-              return el.contains(
-                el.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
-              );
-            }),
-          ).toBe(true);
+          const sample = await action.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const x = r.x + r.width / 2;
+            const y = r.y + r.height / 2;
+            const range = el.ownerDocument.createRange();
+            range.selectNodeContents(el);
+            return {
+              oneLine:
+                range.getBoundingClientRect().height <=
+                1.7 * Number.parseFloat(getComputedStyle(el).fontSize),
+              reachable: [-21, 0, 21].every(
+                (d) =>
+                  el.contains(el.ownerDocument.elementFromPoint(x + d, y)) &&
+                  el.contains(el.ownerDocument.elementFromPoint(x, y + d)),
+              ),
+            };
+          });
+          expect(sample).toEqual({ oneLine: true, reachable: true });
         }
         await page.screenshot({ path: ".cache/draft-narrow-panned-recovery.png" });
         failureStatus = 500;
