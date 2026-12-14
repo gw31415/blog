@@ -31,6 +31,29 @@ const driftPose = (t: number, travel: number, lift: number) => {
   return `translate(${x} ${y})`;
 };
 
+const stagTorso = "M-74-74C-82-69-90-72-91-76L-81-78-75-83C-61-98-43-94-26-90-11-87 6-88 19-94 ";
+const stagHead = "30-102 36-113 46-123 39-125 32-129 28-138 37-137 47-134 54-127 61-132 68-131 75-128 79-125 82-122 87-121L97-118 99-114 94-109 86-108 76-110C70-110 65-108 61-103 57-97";
+const stagChinToHooves = " 55-85 51-78 48-71 47-64 46-57C48-49 48-38 48-27L48-12Q48-7 51-5L55-3V0H46Q43-1 43-6L43-25Q42-39 38-49L35-58C22-54 5-52-9-54-25-55-35-58-45-57L-58-46Q-66-36-73-30L-70-13Q-69-8-64-6L-59-4-58 0H-70Q-72-1-73-6L-81-28Q-83-32-80-36L-72-54C-77-63-79-69-74-74Z";
+const stagLiftPivot = [47, -105] as const;
+
+// Bend the upper neck into the rigid skull, keeping one closed body contour.
+const stagLiftContour = (angle: number) => {
+  if (angle === 0) return stagTorso + stagHead + stagChinToHooves;
+  const [px, py] = stagLiftPivot;
+  const tilt = (angle * Math.PI) / 180;
+  const head = stagHead.replace(/(\d+)(-\d+)/g, (_, rawX: string, rawY: string) => {
+    const x = Number(rawX);
+    const y = Number(rawY);
+    const a = tilt * easeThrough(phase(-y, 97, 108));
+    const dx = x - px;
+    const dy = y - py;
+    return `${(px + dx * Math.cos(a) - dy * Math.sin(a)).toFixed(3)} ${(
+      py + dx * Math.sin(a) + dy * Math.cos(a)
+    ).toFixed(3)}`;
+  });
+  return stagTorso + head + stagChinToHooves;
+};
+
 /** Scroll scrubs the SVG; no timers or reactive renders run while the page rests. */
 export const MusicRanma = component$(() => {
   const scene = useSignal<HTMLDivElement>();
@@ -47,6 +70,9 @@ export const MusicRanma = component$(() => {
       const bird = element.querySelector(".ranma-flight-origin");
       const farCloud = element.querySelector(".ranma-cloud-far");
       const nearCloud = element.querySelector(".ranma-cloud-near");
+      const stagBody = element.querySelector(".ranma-stag-lift-body");
+      const stagAntlers = element.querySelector(".ranma-stag-lift-antlers");
+      let previousLift = 0;
       const neck = element.querySelector(".ranma-peck-neck");
       const head = element.querySelector(".ranma-peck-head");
       const paint = () => {
@@ -63,6 +89,16 @@ export const MusicRanma = component$(() => {
           "transform",
           driftPose(easeThrough(phase(progress, 0, 0.86)), 55, -8),
         );
+        // The stag listens before the other gestures reach their peak.
+        const stagLift = -8 * easeThrough(phase(progress, 0.075, 0.19)) *
+          (1 - easeThrough(phase(progress, 0.225, 0.425)));
+        if (stagLift !== previousLift) {
+          previousLift = stagLift;
+          stagBody?.setAttribute("d", stagLiftContour(stagLift));
+          if (stagLift === 0) stagAntlers?.removeAttribute("transform");
+          else stagAntlers?.setAttribute("transform",
+            `rotate(${stagLift} ${stagLiftPivot.join(" ")})`);
+        }
         // Start feeding; only a small neck and bill movement accompanies the scroll.
         const feeding = phase(progress, 0.19, 0.51);
         const dip = 0.91 + 0.09 * Math.sin(Math.PI * feeding) ** 2;
@@ -374,9 +410,11 @@ export const MusicRanma = component$(() => {
             <g id="ranma-stag" fill="currentColor" transform="scale(.73)">
               <path d="M-67-77C-57-75-50-68-43-59C-43-50-49-39-54-32C-55-27-48-16-44-10Q-42-6-38-4L-35-2V0H-44Q-48-2-50-7L-64-30Q-66-34-63-47L-64-55Z" />
               <path d="M25-83C34-80 39-72 38-61C35-54 34-45 32-39L29-15Q28-9 29-6L33-3V0H25Q22-1 22-6L23-19 24-39Q23-50 21-57L14-67Z" />
-              <path d="M-74-74C-82-69-90-72-91-76L-81-78-75-83C-61-98-43-94-26-90-11-87 6-88 19-94 30-102 36-113 46-123 39-125 32-129 28-138 37-137 47-134 54-127 61-132 68-131 75-128 79-125 82-122 87-121L97-118 99-114 94-109 86-108 76-110C70-110 65-108 61-103 57-97 55-85 51-78 48-71 47-64 46-57C48-49 48-38 48-27L48-12Q48-7 51-5L55-3V0H46Q43-1 43-6L43-25Q42-39 38-49L35-58C22-54 5-52-9-54-25-55-35-58-45-57L-58-46Q-66-36-73-30L-70-13Q-69-8-64-6L-59-4-58 0H-70Q-72-1-73-6L-81-28Q-83-32-80-36L-72-54C-77-63-79-69-74-74Z" />
-              <path d="M62-127 58-133 52-137 45-140 36-141 29-147 25-154 33-149 39-146 50-144 47-150 40-154 35-163 42-160 45-156 52-153 55-144 62-138 68-133 70-127Z" />
-              <path d="M67-127 68-137 65-147 59-156 55-167 57-175 60-178 60-168 63-160 70-153 74-146 81-149 87-155 90-165 92-160 91-152 84-145 75-141 76-134 74-127Z M70-153 71-163 76-170 80-173 78-166 75-161 75-148Z" />
+              <path class="ranma-stag-lift-body" d={stagLiftContour(0)} />
+              <g class="ranma-stag-lift-antlers">
+                <path d="M62-127 58-133 52-137 45-140 36-141 29-147 25-154 33-149 39-146 50-144 47-150 40-154 35-163 42-160 45-156 52-153 55-144 62-138 68-133 70-127Z" />
+                <path d="M67-127 68-137 65-147 59-156 55-167 57-175 60-178 60-168 63-160 70-153 74-146 81-149 87-155 90-165 92-160 91-152 84-145 75-141 76-134 74-127Z M70-153 71-163 76-170 80-173 78-166 75-161 75-148Z" />
+              </g>
             </g>
           </g>
           <g class="ranma-animal-ground" transform="translate(805 173)">
