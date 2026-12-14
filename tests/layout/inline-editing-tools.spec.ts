@@ -309,3 +309,62 @@ test("updating only the URL from inside a mixed-format link preserves its text a
   await reopenSavedFixture(page);
   await expectUpdatedLink();
 });
+
+test("a stale unlink keeps the prior link and unapplied form values", async ({ page, baseURL }) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL, {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "Original link",
+            marks: [{ type: "link", attrs: { href: "/original" } }],
+          },
+        ],
+      },
+    ],
+  });
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const original = body.locator('a[href="/original"]');
+  await original.evaluate((anchor) => {
+    const text = anchor.firstChild!;
+    anchor.closest<HTMLElement>(".ProseMirror")!.focus({ preventScroll: true });
+    window.getSelection()!.setBaseAndExtent(text, 3, text, 3);
+  });
+  await expect
+    .poll(() =>
+      original.evaluate((anchor) => {
+        const selection = window.getSelection();
+        return selection?.isCollapsed && anchor.contains(selection.anchorNode)
+          ? selection.anchorOffset
+          : -1;
+      }),
+    )
+    .toBe(3);
+  await page.keyboard.press("ControlOrMeta+k");
+  const form = page.getByRole("dialog", { name: "リンクを編集" });
+  const url = form.getByLabel("URL");
+  await url.fill("/pending");
+  // Simulate a second document transaction such as a background upload finishing.
+  await body.evaluate((element) => {
+    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    const { state } = editor;
+    editor.view.dispatch(
+      state.tr.insert(
+        state.doc.content.size,
+        state.schema.nodes.paragraph.create(null, state.schema.text("Second transaction")),
+      ),
+    );
+  });
+  await form.getByRole("button", { name: "リンクを解除" }).click();
+  await expect(form).toBeVisible();
+  await expect(url).toHaveValue("/pending");
+  await expect(form.getByRole("alert")).toContainText("本文が変わりました");
+  await expect(original).toHaveText("Original link");
+  await expect(body.getByText("Second transaction")).toBeVisible();
+});

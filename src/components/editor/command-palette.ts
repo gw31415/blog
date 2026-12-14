@@ -1189,7 +1189,6 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       if (saved.empty && linkRange) saved = TextSelection.create(doc, linkRange.from, linkRange.to);
       const isExisting = linkRange?.from === saved.from && linkRange?.to === saved.to;
       const originalText = doc.textBetween(saved.from, saved.to, " ");
-      const originalDoc = doc;
       return fields(
         isExisting ? "リンクを編集" : "リンクを挿入",
         [
@@ -1211,17 +1210,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         },
         {
           submitLabel: isExisting ? "更新" : "作成",
-          removeLink: isExisting
-            ? () => {
-                // A popover opened on an older document must not unlink at stale positions.
-                if (editor.state.doc !== originalDoc) {
-                  close();
-                  editor.view.focus();
-                  return;
-                }
-                commit(() => editor.commands.unsetLink());
-              }
-            : undefined,
+          removeLink: isExisting ? () => commit(() => editor.commands.unsetLink()) : undefined,
         },
       );
     }
