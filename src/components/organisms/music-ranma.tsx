@@ -327,7 +327,7 @@ export const MusicRanma = component$(() => {
               </g>
             </g>
           </g>
-          <g transform="translate(612 62) scale(.57)">
+          <g class="ranma-flight-origin" transform="translate(612 62) scale(.57)">
             <g class="ranma-motion ranma-bird-flight">
               <g id="ranma-flying-bird" fill="currentColor">
                 <g class="ranma-motion ranma-far-wing">
@@ -547,6 +547,31 @@ const ranmaStyles = css`
       transform: rotate(18deg) scaleY(0.86);
     }
   }
+  @keyframes ranma-narrow-wing {
+    0% {
+      transform: rotate(0) scaleY(1);
+    }
+    14% {
+      transform: rotate(-87deg) scaleY(0.83);
+    }
+    25%,
+    100% {
+      transform: rotate(-54deg) scaleY(0.9);
+    }
+  }
+  @keyframes ranma-narrow-far-wing {
+    0%,
+    2% {
+      transform: rotate(0) scaleY(1);
+    }
+    16% {
+      transform: rotate(68deg) scaleY(0.76);
+    }
+    26%,
+    100% {
+      transform: rotate(54deg) scaleY(0.86);
+    }
+  }
   @keyframes ranma-flight-tail {
     0%,
     13% {
@@ -660,6 +685,24 @@ const ranmaStyles = css`
     }
     to {
       transform: translate(12px, 17px) rotate(28deg);
+    }
+  }
+  @media (max-width: 600px) {
+    & .ranma-flight-origin {
+      translate: 0 6px;
+    }
+  }
+  @media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
+    /* With less sky below the header, settle into a low glide instead of raising the wings again. */
+    & .ranma-motion.ranma-wing {
+      animation-name: ranma-narrow-wing;
+    }
+    & .ranma-motion.ranma-far-wing {
+      animation-name: ranma-narrow-far-wing;
+    }
+    & .ranma-motion.ranma-deer-head,
+    & .ranma-motion.ranma-deer-ear {
+      animation-name: none;
     }
   }
   @media (prefers-reduced-motion: reduce) {
