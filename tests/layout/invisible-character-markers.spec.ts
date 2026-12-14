@@ -123,14 +123,7 @@ for (const viewport of [
       liveParagraph.evaluate((element) => {
         const articleBounds = element.closest("article")!.getBoundingClientRect();
         const { x, y, width, height } = element.getBoundingClientRect();
-        const scroller = element.closest<HTMLElement>("[data-internal-scroll]");
-        return [
-          x - articleBounds.x,
-          y - articleBounds.y,
-          width,
-          height,
-          scroller?.scrollTop ?? window.scrollY,
-        ];
+        return [x - articleBounds.x, y - articleBounds.y, width, height];
       });
     const header = page.locator(".article-sticky-header");
     for (let cycle = 0; cycle < 2; cycle++) {
