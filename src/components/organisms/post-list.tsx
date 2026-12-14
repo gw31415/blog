@@ -224,6 +224,22 @@ const postListStyles = css`
         .post-day[data-single-letter] {
         timeline-scope: --envelope-view;
       }
+      /* Yield before the next singleton's date reaches the same calendar track. */
+      &
+        .post-desk[data-layout="list"]
+        .post-month:not([data-single-letter]):has(+ .post-month[data-single-letter])
+        > .month-marker,
+      &
+        .post-desk[data-layout="list"]
+        .post-day:not([data-single-letter]):has(+ .post-day[data-single-letter])
+        > .letter-day,
+      &
+        .post-desk[data-layout="list"]
+        .post-month:has(+ .post-month > .month-days > .post-day:first-child[data-single-letter])
+        .post-day:not([data-single-letter]):last-child
+        > .letter-day {
+        margin-block-end: calc(4px - var(--envelope-lift));
+      }
     }
   }
   @keyframes envelope-position {
