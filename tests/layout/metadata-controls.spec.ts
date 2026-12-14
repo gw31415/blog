@@ -1,9 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { openEditorFixture } from "./editor-fixture";
 
-test("mobile metadata stays single-line and native controls remain usable", async ({ page }) => {
+test("mobile metadata stays single-line and native controls remain usable", async ({
+  page,
+  baseURL,
+}) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/blog/document-showcase");
-  await page.locator(".article-header-edit").click();
+  await openEditorFixture(page, baseURL);
   const title = page.locator("[data-article-field=title]");
   await expect(title).toHaveAttribute("contenteditable", "true", { timeout: 30000 });
   for (const field of ["title", "subtitle", "tags"]) {
@@ -58,16 +61,18 @@ test("mobile metadata stays single-line and native controls remain usable", asyn
   const checkbox = page.getByRole("checkbox", { name: "先頭行を見出しにする" });
   await expect(checkbox).toBeVisible();
   expect(await checkbox.evaluate((el) => getComputedStyle(el).appearance)).toBe("none");
-  for (const [kind, symbol] of [
-    ["note", "i"],
-    ["warning", "!"],
-  ]) {
-    expect(
-      await page
-        .locator(`.aside[data-kind="${kind}"] .aside-label`)
-        .first()
-        .evaluate((el) => getComputedStyle(el, "::before").content),
-    ).toMatch(new RegExp(`^"${symbol}"(?: / "")?$`));
+  const iconMasks: string[] = [];
+  for (const kind of ["note", "warning"]) {
+    const icon = await page
+      .locator(`.aside[data-kind="${kind}"] .aside-label`)
+      .first()
+      .evaluate((el) => {
+        const style = getComputedStyle(el, "::before");
+        return { content: style.content, mask: style.maskImage };
+      });
+    expect(icon.content).toBe('""');
+    expect(icon.mask).toContain("data:image/svg+xml");
+    iconMasks.push(icon.mask);
   }
-  // Leave the fixture unsaved.
+  expect(iconMasks[0]).not.toBe(iconMasks[1]);
 });
