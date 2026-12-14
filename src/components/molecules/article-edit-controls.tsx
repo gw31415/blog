@@ -92,11 +92,13 @@ const styles = css`
   align-items: center;
   justify-content: flex-end;
   height: 100%;
+  min-block-size: var(--article-topbar-second-row, 0px);
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
   & > .article-draft-action {
+    min-inline-size: var(--article-topbar-second-row, 0px);
     position: relative;
     border: 0;
     background: transparent;
@@ -162,10 +164,10 @@ const styles = css`
   /* タッチでは間隔を広げ、広げた当たり判定どうしを重ねない。 */
   @media (pointer: fine), (pointer: none) {
     --edit-control-hit: 32px;
-    gap: 0.7em;
+    gap: var(--article-topbar-action-gap, 0.7em);
   }
   @media (pointer: coarse) {
     --edit-control-hit: 44px;
-    gap: 1.1em;
+    gap: var(--article-topbar-action-gap, 1.1em);
   }
 `;

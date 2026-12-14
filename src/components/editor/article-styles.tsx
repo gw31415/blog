@@ -107,6 +107,25 @@ const articleShellStyles = css`
     line-height: 1.5;
   }
 
+  /* Extra controls get a second row only when the site name no longer fits
+     alongside them. The sticky bar still occupies zero document height. */
+  @media (max-width: 350px) {
+    &:has([data-save-state="error"], [data-save-state="auth"]) {
+      --article-topbar-wrap: wrap;
+      --article-topbar-brand-basis: 100%;
+      --article-topbar-second-row: 44px;
+      --article-topbar-action-gap: 0.35em;
+    }
+  }
+  @media (max-width: 420px) {
+    &:has([data-restore-backup] ~ [data-save-status]) {
+      --article-topbar-wrap: wrap;
+      --article-topbar-brand-basis: 100%;
+      --article-topbar-second-row: 44px;
+      --article-topbar-action-gap: 0.35em;
+    }
+  }
+
   & [data-layout-key="header"] {
     margin-bottom: var(--article-header-tail, 2lh);
   }

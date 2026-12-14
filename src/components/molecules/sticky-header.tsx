@@ -26,7 +26,10 @@ export const StickyHeader = component$<{
 ));
 
 const stickyHeaderStyles = css`
-  --sticky-header-height: var(--site-header-height, calc(52px + env(safe-area-inset-top)));
+  --sticky-header-height: calc(
+    var(--site-header-height, 52px + env(safe-area-inset-top)) +
+      var(--article-topbar-second-row, 0px)
+  );
   position: sticky;
   z-index: 4;
   box-sizing: border-box;

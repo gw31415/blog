@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test as playwrightTest, type Page } from "@playwright/test";
 import type { RegisteredTool } from "../../src/webmcp/browser";
 import { isRecord } from "../../src/content/record";
 
@@ -48,7 +48,7 @@ function sameLayout(before: Awaited<ReturnType<typeof layout>>, after: typeof be
   );
 }
 
-async function expectTopbarTextAligned(page: Page, sticky: boolean) {
+async function expectTopbarTextAligned(page: Page, sticky: boolean, compareSite = true) {
   const topbar = page.locator(sticky ? "[data-site-header] .site-topbar" : ".article-topbar");
   const positions = await topbar.evaluate((bar) => {
     const center = (element: Element) => {
@@ -65,12 +65,50 @@ async function expectTopbarTextAligned(page: Page, sticky: boolean) {
     };
   });
   const edit = positions.controls.at(-1)![1];
-  expect(Math.abs(edit - positions.site), "site name to edit label center").toBeLessThanOrEqual(1);
+  if (compareSite)
+    expect(Math.abs(edit - positions.site), "site name to edit label center").toBeLessThanOrEqual(
+      1,
+    );
   for (const [label, y] of positions.controls)
     expect(Math.abs(y - edit), `${label} to edit label center`).toBeLessThan(1);
 }
 
-for (const width of [1280, 390]) {
+async function expectClearSaveError(page: Page, sticky: boolean, stacked: boolean) {
+  const bar = page.locator(sticky ? "[data-site-header] .site-topbar" : ".article-topbar");
+  const geometry = await bar.evaluate((row) => {
+    const brand = row.querySelector(".site-link")!.getBoundingClientRect();
+    const status = row.querySelector("[data-save-status]")!.getBoundingClientRect();
+    const targets = [...row.querySelectorAll(".article-edit-controls > button")].map((button) => {
+      const rect = button.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const reachable = [0, 21, -21].every(
+        (delta) =>
+          button.contains(row.ownerDocument.elementFromPoint(x + delta, y)) &&
+          button.contains(row.ownerDocument.elementFromPoint(x, y + delta)),
+      );
+      return { x, reachable };
+    });
+    return {
+      brand: { right: brand.right, bottom: brand.bottom },
+      status: { left: status.left, top: status.top },
+      targets,
+    };
+  });
+  if (stacked) {
+    expect(geometry.status.top).toBeGreaterThanOrEqual(geometry.brand.bottom);
+    expect(geometry.targets.every((target) => target.reachable)).toBe(true);
+    for (let i = 1; i < geometry.targets.length; i++)
+      expect(geometry.targets[i].x - geometry.targets[i - 1].x).toBeGreaterThanOrEqual(44);
+  } else {
+    expect(geometry.status.left).toBeGreaterThanOrEqual(geometry.brand.right);
+  }
+}
+
+const touchTest = playwrightTest.extend({ hasTouch: true });
+
+for (const width of [1280, 390, 320]) {
+  const test = width <= 390 ? touchTest : playwrightTest;
   test(`fresh editor keeps saved state and original control geometry at ${width}px`, async ({
     page,
     baseURL,
@@ -120,7 +158,11 @@ for (const width of [1280, 390]) {
         body: {
           type: "doc",
           content: [
-            { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "保存状態" }] },
+            {
+              type: "heading",
+              attrs: { level: 2 },
+              content: [{ type: "text", text: "保存状態" }],
+            },
             {
               type: "paragraph",
               content: [
@@ -247,22 +289,52 @@ for (const width of [1280, 390]) {
         "contenteditable",
         "true",
       );
-      await page.route(`**/api/posts/${id}`, (route) =>
-        route.fulfill({
+      let failedSaves = 0;
+      await page.route(`**/api/posts/${id}`, (route) => {
+        failedSaves++;
+        return route.fulfill({
           status: 500,
           contentType: "application/json",
           body: JSON.stringify({ message: "test retry" }),
-        }),
-      );
+        });
+      });
       await page.locator('[data-article-field="title"]').fill("実際の変更");
       await expect.poll(async () => (await editorState(page)).dirty).toBe(true);
       // 自動保存は入力の約2秒後に送る。
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("保存失敗", {
         timeout: 15_000,
       });
-      await expectTopbarTextAligned(page, false);
+      await expectTopbarTextAligned(page, false, width !== 320);
+      await expectClearSaveError(page, false, width === 320);
+      if (width === 320) {
+        const notice = page.locator(".editor-error");
+        await expect(notice).toBeVisible();
+        await page.screenshot({ path: ".cache/draft-narrow-save-error-inline.png" });
+        const scroller = page.locator("[data-virtual-keyboard-viewport][data-internal-scroll]");
+        await scroller.evaluate((element) => {
+          element.scrollTop = 400;
+        });
+        const sticky = page.locator("[data-site-header]");
+        await expect(sticky).toHaveCSS("opacity", "1");
+        await expectTopbarTextAligned(page, true, false);
+        await expectClearSaveError(page, true, true);
+        await expect(notice).toBeVisible();
+        await page.screenshot({ path: ".cache/draft-narrow-save-error-sticky.png" });
+        const retry = sticky.getByRole("button", { name: "再試行" });
+        const box = (await retry.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        await expect.poll(() => failedSaves).toBe(2);
+        await expect(sticky.locator("[data-save-status]")).toHaveText("保存失敗");
+        await scroller.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        await expect(sticky).toHaveCSS("opacity", "0");
+        await expectClearSaveError(page, false, true);
+      }
       await page.unroute(`**/api/posts/${id}`);
-      await page.locator(".article-topbar").getByRole("button", { name: "再試行" }).click();
+      const retry = page.locator(".article-topbar").getByRole("button", { name: "再試行" });
+      if (width === 320) await retry.tap();
+      else await retry.click();
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");
       expect((await editorState(page)).dirty).toBe(false);
       expect((await remote("get_post", { identifier: id })).title).toBe("実際の変更");

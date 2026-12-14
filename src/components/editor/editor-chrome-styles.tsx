@@ -98,7 +98,14 @@ const editorChromeStyles = css`
   & .editor-error {
     position: fixed;
     z-index: 45;
-    top: calc(var(--site-header-height) + 6px);
+    top: calc(
+      max(
+          var(--site-header-height) + var(--article-topbar-second-row, 0px),
+          env(safe-area-inset-top) + var(--paper-inset, 0px) + 2 *
+            var(--article-topbar-second-row, 0px)
+        ) +
+        6px
+    );
     right: max(14px, env(safe-area-inset-right));
     max-width: min(360px, calc(100vw - 28px));
     margin: 0;

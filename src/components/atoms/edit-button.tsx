@@ -54,13 +54,13 @@ const editButtonStyles = css`
   }
   &.article-header-edit {
     justify-content: flex-end;
-    min-width: 2.5em;
+    min-width: max(2.5em, var(--article-topbar-second-row, 0px));
     min-height: 2em;
     margin: 0;
     padding: 0;
   }
   &.article-sticky-edit {
-    min-width: 3em;
+    min-width: max(3em, var(--article-topbar-second-row, 0px));
     min-height: 1lh;
     margin-inline-start: auto;
     padding: 0;

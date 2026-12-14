@@ -50,6 +50,7 @@ const blogTopbarStyles = css`
   --topbar-action-border: 1px;
   display: flex;
   align-items: stretch;
+  flex-wrap: var(--article-topbar-wrap, nowrap);
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -66,7 +67,7 @@ const blogTopbarStyles = css`
   & .site-breadcrumbs {
     display: flex;
     align-items: center;
-    flex: 1 1 0;
+    flex: 1 1 var(--article-topbar-brand-basis, 0px);
     min-width: 0;
     padding-inline: var(--topbar-inset);
   }
@@ -89,6 +90,7 @@ const blogTopbarStyles = css`
     color: var(--ink);
     -webkit-text-fill-color: var(--ink);
     font-size: var(--topbar-site-size);
+    min-block-size: var(--article-topbar-second-row, 0px);
     letter-spacing: 0.02em;
     text-decoration: none;
   }
@@ -121,6 +123,7 @@ const blogTopbarStyles = css`
   }
   & .site-topbar-actions {
     display: flex;
+    margin-inline-start: auto;
     flex: none;
     align-items: center;
   }
