@@ -131,18 +131,20 @@ const articleShellStyles = css`
 
   /* Extra controls get a second row only when the site name no longer fits
      alongside them. The sticky bar still occupies zero document height. */
-  &:has([data-save-state="error"], [data-save-state="auth"]) {
+  &:has(.article-save-retry) {
     --article-topbar-inactive-actions: hidden;
     --article-topbar-active-actions: visible;
   }
   @media (max-width: 420px) {
+    &:has(.article-edit-controls) {
+      --article-topbar-inactive-actions: hidden;
+      --article-topbar-active-actions: visible;
+    }
     &:has([data-restore-backup] ~ .article-save-state) {
       --article-topbar-wrap: wrap;
       --article-topbar-brand-basis: 100%;
       --article-topbar-second-row: 44px;
       --article-topbar-action-gap: 0.35em;
-      --article-topbar-inactive-actions: hidden;
-      --article-topbar-active-actions: visible;
     }
   }
 

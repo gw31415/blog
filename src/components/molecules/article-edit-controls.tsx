@@ -12,17 +12,18 @@ export const ArticleEditControls = component$(
     published: boolean;
     hasDraft: boolean;
     saveState: AutosaveState;
+    retrying: boolean;
     /** 端末に未保存の写しがあり、復元か破棄を選べる。 */
     restorable?: boolean;
     onEditIntent$: QRL<() => void>;
     onEditRequest$: QRL<() => void>;
     onDoneRequest$: QRL<() => void>;
     onPublish$: QRL<(trigger: HTMLButtonElement) => void>;
-    onRetry$: QRL<() => void>;
+    onRetry$: QRL<(trigger: HTMLButtonElement) => void>;
     /** 写しの復元・破棄を選ぶダイアログを開く。 */
     onRestore$?: QRL<() => void>;
   }) => {
-    const retry = props.saveState === "error" || props.saveState === "auth";
+    const retry = props.retrying || props.saveState === "error" || props.saveState === "auth";
     return (
       <div
         css={styles}
@@ -71,7 +72,8 @@ export const ArticleEditControls = component$(
                   data-scroll-action="retry"
                   aria-label="再試行"
                   title="再試行"
-                  onClick$={props.onRetry$}
+                  aria-disabled={props.retrying ? "true" : undefined}
+                  onClick$={(_, trigger) => props.onRetry$(trigger)}
                 >
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16">
                     <path
@@ -143,11 +145,11 @@ const styles = css`
     inset-inline: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
   }
   /* 押下中はツールバーと同じく色を付ける。型セレクターでhoverの指定より優先する。 */
-  & button.article-draft-action:not(:disabled):active {
+  & button.article-draft-action:not(:disabled, [aria-disabled="true"]):active {
     color: var(--link-hover);
     background: var(--highlight);
   }
-  & .article-draft-action:disabled {
+  & .article-draft-action:is(:disabled, [aria-disabled="true"]) {
     opacity: 0.58;
     cursor: wait;
   }
@@ -192,7 +194,7 @@ const styles = css`
     font-weight: 600;
   }
   @media (hover: hover) {
-    & .article-draft-action:not(:disabled):hover {
+    & .article-draft-action:not(:disabled, [aria-disabled="true"]):hover {
       color: var(--link-hover);
       text-decoration: underline;
       text-underline-offset: 0.2em;

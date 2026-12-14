@@ -87,6 +87,7 @@ interface EditorUiState {
   saving: boolean;
   publishing: boolean;
   saveState: AutosaveState;
+  retrying: boolean;
   hasDraft: boolean;
   error: string;
   publishedAt: string;
@@ -560,6 +561,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     saving: false,
     publishing: false,
     saveState: "saved",
+    retrying: false,
     hasDraft: props.hasDraft ?? false,
     error: "",
     publishedAt: article.publishedAt,
@@ -643,6 +645,30 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     } catch (error) {
       ui.error = error instanceof Error ? error.message : "保存できませんでした。";
       if (beforeCapture) throw error;
+    }
+  });
+  const retrySave$ = $(async (trigger: HTMLButtonElement) => {
+    if (ui.retrying || (ui.saveState !== "error" && ui.saveState !== "auth")) return;
+    const viewport = trigger.closest("[data-virtual-keyboard-viewport]");
+    ui.retrying = true;
+    try {
+      await saveDraft$();
+    } finally {
+      // The control disappears only when recovery is no longer needed. If it
+      // still owns focus, continue in that bar; never pull focus back from editing.
+      const active = trigger.ownerDocument.activeElement;
+      if (
+        ui.saveState !== "error" &&
+        ui.saveState !== "auth" &&
+        active?.matches('[data-scroll-action="retry"]') &&
+        viewport?.contains(active)
+      ) {
+        const next = active
+          .closest("[data-scroll-actions]")
+          ?.querySelector<HTMLButtonElement>('[data-scroll-action="edit"]:not(:disabled)');
+        next?.focus({ preventScroll: true });
+      }
+      ui.retrying = false;
     }
   });
   const openPublish$ = $(async (trigger: HTMLButtonElement) => {
@@ -798,9 +824,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               published={ui.status === "published"}
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
+              retrying={ui.retrying}
               restorable={ui.restorable}
               onPublish$={openPublish$}
-              onRetry$={$(() => saveDraft$())}
+              onRetry$={retrySave$}
               onRestore$={openRestore$}
               onEditIntent$={preloadEditor$}
               onEditRequest$={enterEdit$}
@@ -826,9 +853,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 published={ui.status === "published"}
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
+                retrying={ui.retrying}
                 restorable={ui.restorable}
                 onPublish$={openPublish$}
-                onRetry$={$(() => saveDraft$())}
+                onRetry$={retrySave$}
                 onRestore$={openRestore$}
                 onEditIntent$={preloadEditor$}
                 onEditRequest$={enterEdit$}
