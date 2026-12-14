@@ -145,9 +145,23 @@ for (const width of [1280, 390]) {
         });
         expect(hit).toBe(true);
       }
+      await retry.evaluate((button) => {
+        for (const type of ["pointerdown", "pointerup", "click"]) {
+          button.addEventListener(
+            type,
+            () => {
+              button.dataset.testPointerPath = [button.dataset.testPointerPath, type]
+                .filter(Boolean)
+                .join(" ");
+            },
+            { once: true },
+          );
+        }
+      });
       const retryPicker = page.waitForEvent("filechooser");
       await retry.click();
       await (await retryPicker).setFiles([]);
+      await expect(retry).toHaveAttribute("data-test-pointer-path", "pointerdown pointerup click");
       await expect(menu).toBeHidden();
       await expect(close).toBeVisible();
 
