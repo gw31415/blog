@@ -1,7 +1,11 @@
-import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "./editor-events";
+import {
+  EDITOR_BODY_TOOL_STATUS,
+  EDITOR_PALETTE_OPEN,
+  EDITOR_UPLOAD_POSITION,
+} from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
-import { TOOLBAR_COMMANDS } from "./mobile-editor-tools";
+import { BODY_TOOL_CONTEXT_REASON, TOOLBAR_COMMANDS } from "./mobile-editor-tools";
 import { formatCommands } from "./inline-format-contract";
 import { createRenderSourceDialog } from "./render-source-dialog";
 import { closeHistory } from "@tiptap/pm/history";
@@ -1592,7 +1596,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     return true;
   };
   // These change text marks, not the insertion parent's schema or structure.
+  const editingMetadata = () =>
+    !!editingViewport?.querySelector(".editor-dock[data-metadata-focus]");
   const toolbarUnavailable = (command: PaletteCommand) =>
+    (editingMetadata() ? BODY_TOOL_CONTEXT_REASON : "") ||
     reason(editor, command) ||
     (uploading && !canFormatDuringUpload(command.id) ? "画像を処理中です。完了後に使えます" : "");
   const updateToolbar = () => {
@@ -1626,7 +1633,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         visibleReason.hidden = true;
       }
       if (command.id === "bold")
-        control.setAttribute("aria-pressed", marked && unmarked ? "mixed" : String(marked));
+        control.setAttribute(
+          "aria-pressed",
+          !unavailable && marked && unmarked ? "mixed" : String(!unavailable && marked),
+        );
     }
   };
   const toolbarInsert = (event: Event) => {
@@ -1640,6 +1650,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     open(undefined, command.id);
   };
   editingViewport?.addEventListener("click", toolbarInsert);
+  editingViewport?.addEventListener(EDITOR_BODY_TOOL_STATUS, updateToolbar);
   editor.on("transaction", updateToolbar);
   updateToolbar();
   return {
@@ -1651,6 +1662,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     },
     destroy() {
       editingViewport?.removeEventListener("click", toolbarInsert);
+      editingViewport?.removeEventListener(EDITOR_BODY_TOOL_STATUS, updateToolbar);
       editor.off("transaction", updateToolbar);
       close();
       clearUploadNotice();

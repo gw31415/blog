@@ -9,9 +9,17 @@ import {
 import { css } from "@qstyle/qwik";
 import { EditorIcon } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
-import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "../editor/editor-events";
+import {
+  EDITOR_BODY_TOOL_STATUS,
+  EDITOR_PALETTE_OPEN,
+  EDITOR_UPLOAD_POSITION,
+} from "../editor/editor-events";
 
-import { MOBILE_FORMAT_TOOLS, MOBILE_INSERT_TOOLS } from "../editor/mobile-editor-tools";
+import {
+  BODY_TOOL_CONTEXT_REASON,
+  MOBILE_FORMAT_TOOLS,
+  MOBILE_INSERT_TOOLS,
+} from "../editor/mobile-editor-tools";
 
 const HISTORY_TOOLS = [
   { icon: "undo", label: "元に戻す", unavailable: "元に戻せる変更はありません" },
@@ -74,6 +82,8 @@ export const EditorDock = component$(
     const insertRef = useSignal<HTMLElement>();
     const formatRef = useSignal<HTMLElement>();
     const formatToggleRef = useSignal<HTMLButtonElement>();
+    const contextStatus = useSignal<HTMLElement>();
+    const metadataActive = useSignal(false);
 
     // The dock exists only while editing; use native listeners so a pointer action does
     // not move editor focus between the disclosure click and the editor's insert handler.
@@ -182,6 +192,7 @@ export const EditorDock = component$(
           toggle.setAttribute("aria-expanded", "false");
         };
         const open = (focusFirst: boolean) => {
+          viewport?.dispatchEvent(new Event(EDITOR_BODY_TOOL_STATUS));
           insert.hidden = false;
           toggle.setAttribute("aria-expanded", "true");
           if (fitMenu() && focusFirst) focusItem(items()[0]);
@@ -242,8 +253,32 @@ export const EditorDock = component$(
         };
         let focusedDockButton: HTMLButtonElement | undefined;
         const visible = (button: HTMLElement) => button.getClientRects().length > 0;
+        const trackWritingContext = (target: EventTarget | null) => {
+          if (!(target instanceof Element) || !viewport?.contains(target)) return;
+          const isMetadata = !!target.closest(
+            '[data-article-field][contenteditable="true"], .article-date-input',
+          );
+          if (!isMetadata && !target.closest('.ProseMirror[contenteditable="true"]')) return;
+          if (isMetadata === metadataActive.value) return;
+          metadataActive.value = isMetadata;
+          dock.toggleAttribute("data-metadata-focus", isMetadata);
+          if (contextStatus.value) contextStatus.value.textContent = "";
+          close();
+          viewport.dispatchEvent(new Event(EDITOR_BODY_TOOL_STATUS));
+        };
+        const blockMetadataAction = (event: Event) => {
+          if (!metadataActive.value || !(event.target instanceof Element)) return;
+          const control = event.target.closest("button");
+          if (!control?.closest(".editor-formatting, .editor-insert-menu")) return;
+          if (contextStatus.value) contextStatus.value.textContent = BODY_TOOL_CONTEXT_REASON;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
         const focusEntered = (event: FocusEvent) => {
           const target = event.target;
+          // Tab can move through the toolbar from either editor. Only another writing
+          // field changes the owner; a toolbar button is not a new body selection.
+          trackWritingContext(target);
           if (target instanceof HTMLButtonElement && dock.contains(target))
             focusedDockButton = target;
           else if (target !== document.body || !focusedDockButton || visible(focusedDockButton))
@@ -260,8 +295,10 @@ export const EditorDock = component$(
           pointerActivation =
             event.target instanceof Node &&
             (insertToggle.contains(event.target) || formatToggle.contains(event.target));
-          if (!(event.target instanceof Node) || !dock.contains(event.target))
+          if (!(event.target instanceof Node) || !dock.contains(event.target)) {
             focusedDockButton = undefined;
+            if (contextStatus.value) contextStatus.value.textContent = "";
+          }
           if (!inside(event.target)) close();
         };
         const keydown = (event: KeyboardEvent) => {
@@ -326,10 +363,13 @@ export const EditorDock = component$(
           element.addEventListener("mousedown", preserveSelection);
         document.addEventListener("pointerdown", dismissOutside);
         document.addEventListener("focusin", focusEntered);
+        dock.addEventListener("click", blockMetadataAction, true);
+        trackWritingContext(document.activeElement);
         dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
         const recoveryMoved = () => {
+          if (metadataActive.value) return;
           if (insert.hidden) {
             insertToggle.removeAttribute("aria-description");
             formatToggle.removeAttribute("aria-description");
@@ -360,6 +400,7 @@ export const EditorDock = component$(
             element.removeEventListener("mousedown", preserveSelection);
           document.removeEventListener("pointerdown", dismissOutside);
           document.removeEventListener("focusin", focusEntered);
+          dock.removeEventListener("click", blockMetadataAction, true);
           dock.removeEventListener("focusout", focusLeft);
           document.removeEventListener("keydown", keydown, true);
           narrow.removeEventListener("change", changeWidth);
@@ -371,6 +412,7 @@ export const EditorDock = component$(
 
     return (
       <aside ref={dockRef} css={editorDockStyles} class="editor-dock" aria-label="記事編集ツール">
+        <p ref={contextStatus} class="editor-dock-context-status" role="status" />
         <div
           ref={props.toolbarRef}
           class="editor-formatting"
@@ -392,11 +434,18 @@ export const EditorDock = component$(
               data-unavailable-reason={
                 !props.history.value[tool.icon] ? tool.unavailable : undefined
               }
-              aria-description={!props.history.value[tool.icon] ? tool.unavailable : undefined}
-              aria-disabled={!props.history.value[tool.icon]}
+              aria-description={
+                metadataActive.value
+                  ? BODY_TOOL_CONTEXT_REASON
+                  : !props.history.value[tool.icon]
+                    ? tool.unavailable
+                    : undefined
+              }
+              aria-disabled={metadataActive.value || !props.history.value[tool.icon]}
               tabIndex={index === 0 ? 0 : -1}
               onClick$={() => {
-                if (props.history.value[tool.icon]) return props.onCommand$({ type: tool.icon });
+                if (!metadataActive.value && props.history.value[tool.icon])
+                  return props.onCommand$({ type: tool.icon });
               }}
             >
               <EditorIcon name={tool.icon} />
@@ -431,6 +480,8 @@ export const EditorDock = component$(
             class="editor-insert-toggle editor-format-toggle"
             aria-expanded="false"
             aria-controls="editor-format-actions"
+            aria-disabled={metadataActive.value}
+            aria-description={metadataActive.value ? BODY_TOOL_CONTEXT_REASON : undefined}
             tabIndex={-1}
           >
             書式
@@ -441,6 +492,8 @@ export const EditorDock = component$(
             class="editor-insert-toggle"
             aria-expanded="false"
             aria-controls="editor-insert-actions"
+            aria-disabled={metadataActive.value}
+            aria-description={metadataActive.value ? BODY_TOOL_CONTEXT_REASON : undefined}
             data-toolbar-insert-anchor
             tabIndex={-1}
           >
@@ -505,7 +558,31 @@ const editorDockStyles = css`
   font-family: var(--sans);
   text-align: start;
 
-  &:has(.editor-formatting > button[data-unavailable-reason]:focus-visible)::before {
+  & .editor-dock-context-status:empty {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+
+  & .editor-dock-context-status:not(:empty) {
+    position: absolute;
+    inset-block-end: calc(100% + 8px);
+    inset-inline-start: var(--paper-inset);
+    z-index: 3;
+    margin: 0;
+    padding: 4px 8px;
+    color: var(--ink);
+    border: 1px solid var(--line-soft);
+    background: var(--paper);
+    font: var(--small-size) / 1.4 var(--sans);
+    pointer-events: none;
+  }
+
+  &:not([data-metadata-focus]):has(
+      .editor-formatting > button[data-unavailable-reason]:focus-visible
+    )::before {
     position: absolute;
     inset-block-end: calc(100% + 8px);
     inset-inline-start: var(--paper-inset);
@@ -518,11 +595,15 @@ const editorDockStyles = css`
     pointer-events: none;
   }
 
-  &:has(.editor-formatting > button:first-child[aria-disabled="true"]:focus-visible)::before {
+  &:not([data-metadata-focus]):has(
+      .editor-formatting > button:first-child[aria-disabled="true"]:focus-visible
+    )::before {
     content: "元に戻せる変更はありません";
   }
 
-  &:has(.editor-formatting > button:nth-child(2)[aria-disabled="true"]:focus-visible)::before {
+  &:not([data-metadata-focus]):has(
+      .editor-formatting > button:nth-child(2)[aria-disabled="true"]:focus-visible
+    )::before {
     content: "やり直せる変更はありません";
     inset-inline-start: clamp(8px, calc(25% - 42px), calc(100% - 12rem));
   }
@@ -698,14 +779,18 @@ const editorDockStyles = css`
     position: relative;
   }
 
-  & .editor-mobile-format[aria-pressed="mixed"]::after {
+  & .editor-mobile-format:is([aria-pressed="true"], [aria-pressed="mixed"])::after {
     content: "";
     position: absolute;
-    inset-block-end: 6px;
-    inset-inline-start: calc(50% - 5px);
-    inline-size: 10px;
-    border-block-end: 1px solid currentColor;
+    inset-block-end: 5px;
+    inset-inline-start: calc(50% - 8px);
+    inline-size: 16px;
+    border-block-end: 2px var(--editor-mark-indicator-style, solid) currentColor;
     pointer-events: none;
+  }
+
+  & .editor-mobile-format[aria-pressed="mixed"] {
+    --editor-mark-indicator-style: dashed;
   }
 
   & .editor-mobile-format[aria-pressed="true"],

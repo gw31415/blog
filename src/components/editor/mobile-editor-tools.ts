@@ -23,3 +23,5 @@ export const TOOLBAR_COMMANDS = new Set<string>([
   ...MOBILE_FORMAT_TOOLS.map(({ command }) => command),
   ...MOBILE_INSERT_TOOLS.map(({ command }) => command),
 ]);
+
+export const BODY_TOOL_CONTEXT_REASON = "本文をタップしてから使えます";
