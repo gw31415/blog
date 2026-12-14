@@ -1,9 +1,14 @@
 import { history, redo, undo } from "@tiptap/pm/history";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
-import { expect, test } from "vite-plus/test";
+import type { EditorView } from "@tiptap/pm/view";
+import { expect, test, vi } from "vite-plus/test";
 
-import { compositionBoldIntent, reconcileCommittedBold } from "./native-bold-composition";
+import {
+  compositionBoldIntent,
+  nativeBoldComposition,
+  reconcileCommittedBold,
+} from "./native-bold-composition";
 
 const schema = new Schema({
   nodes: { doc: { content: "paragraph+" }, paragraph: { content: "text*" }, text: {} },
@@ -124,4 +129,106 @@ test("groups the native insertion and mark repair as one undo and redo", () => {
   expect(current.doc.eq(baseline.doc)).toBe(true);
   expect(redo(current, dispatch)).toBe(true);
   expect(current.doc.firstChild!.child(1).marks).toEqual([b]);
+});
+
+// Replay the established core/browser event ordering, not an emulated Safari IME.
+// oxlint-disable typescript/no-unsafe-type-assertion -- intentional minimal view and native event stand-ins, limited to this harness.
+function postCompositionHarness() {
+  const plugin = nativeBoldComposition();
+  const initial = setUp();
+  let state = initial.apply(initial.tr.setStoredMarks([b]));
+  let onEnd: ((event: CompositionEvent) => void) | undefined;
+  const stub = {
+    get state() {
+      return state;
+    },
+    composing: true,
+    isDestroyed: false,
+    hasFocus: () => true,
+    dispatch(tr: Transaction) {
+      state = state.apply(tr);
+    },
+    dom: {
+      addEventListener(_name: string, listener: typeof onEnd) {
+        onEnd = listener;
+      },
+      removeEventListener(_name: string, _listener: typeof onEnd) {
+        onEnd = undefined;
+      },
+    },
+  };
+  const view = stub as unknown as EditorView;
+  const pluginView = plugin.spec.view!(view);
+  const handlers = plugin.props.handleDOMEvents!;
+  class NativeCommit extends Event {
+    readonly inputType = "insertFromComposition";
+    readonly data = "あ";
+    override get isTrusted() {
+      return true;
+    }
+  }
+  const trusted = { isTrusted: true };
+  return {
+    start() {
+      stub.composing = true;
+      handlers.compositionstart!.call(plugin, view, trusted as CompositionEvent);
+      vi.stubGlobal("InputEvent", NativeCommit);
+      try {
+        handlers.beforeinput!.call(
+          plugin,
+          view,
+          new NativeCommit("beforeinput") as unknown as InputEvent,
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+    nativeInsert() {
+      const tr = state.tr.setStoredMarks([]).insertText("あ").setMeta("composition", 1);
+      plugin.spec.filterTransaction!.call(plugin, tr, state);
+      stub.dispatch(tr);
+    },
+    end(data = "あ") {
+      stub.composing = false;
+      onEnd!({ ...trusted, data } as CompositionEvent);
+    },
+    blur() {
+      handlers.blur!.call(plugin, view, new Event("blur") as FocusEvent);
+    },
+    currentMarks: () => state.doc.firstChild!.child(1).marks,
+    destroy: () => pluginView.destroy!(),
+  };
+}
+
+// oxlint-enable typescript/no-unsafe-type-assertion
+
+test("settles a confirmed insertion before synchronous blur or the next snapshot", () => {
+  const h = postCompositionHarness();
+  h.start();
+  h.nativeInsert();
+  expect(h.currentMarks()).toEqual([]);
+  h.end();
+  h.blur();
+  expect(h.currentMarks()).toEqual([b]);
+  h.destroy();
+});
+
+test("allows the core's queued observer flush before clearing the confirmed insertion", async () => {
+  const h = postCompositionHarness();
+  h.start();
+  queueMicrotask(() => h.nativeInsert());
+  h.end();
+  await Promise.resolve();
+  expect(h.currentMarks()).toEqual([b]);
+  h.destroy();
+});
+
+test("does not repair an empty native cancellation even when matching text was parsed", async () => {
+  const h = postCompositionHarness();
+  h.start();
+  h.nativeInsert();
+  h.end("");
+  await Promise.resolve();
+  expect(h.currentMarks()).toEqual([]);
+  h.destroy();
 });
