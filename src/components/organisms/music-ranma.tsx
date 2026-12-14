@@ -1,13 +1,9 @@
 import { component$, useSignal, useVisibleTask$ } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
 
-import { deerLegPath } from "./ranma-deer-leg";
-import deerMotion from "./ranma-deer-motion.json";
-
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const phase = (progress: number, from: number, to: number) =>
   clamp((progress - from) / (to - from));
-const ease = (value: number) => value * value * (3 - 2 * value);
 
 /** Scroll scrubs the SVG; no timers or reactive renders run while the page rests. */
 export const MusicRanma = component$(() => {
@@ -22,9 +18,6 @@ export const MusicRanma = component$(() => {
       let start = 0;
       let distance = 1;
       let painted = -1;
-      const stags = element.querySelectorAll(".ranma-walking-stag");
-      const torsos = element.querySelectorAll(".ranma-deer-torso");
-      const legs = Array.from(element.querySelectorAll<SVGPathElement>(".ranma-walking-leg"));
       const neck = element.querySelector(".ranma-peck-neck");
       const head = element.querySelector(".ranma-peck-head");
       const paint = () => {
@@ -34,19 +27,6 @@ export const MusicRanma = component$(() => {
         if (progress === painted) return;
         painted = progress;
         element.style.setProperty("--ranma-progress", String(progress));
-        // Finish the stride before the narrow carving slips behind the sticky header.
-        const stride = ease(phase(progress, 0.03, 0.34));
-        const travel = stride * deerMotion.travel;
-        stags.forEach((stag) => stag.setAttribute("transform", `translate(${165 + travel} 173)`));
-        torsos.forEach((torso) =>
-          torso.setAttribute(
-            "transform",
-            `translate(0 ${-deerMotion.bob * Math.sin(stride * Math.PI * 2) ** 2}) rotate(${Math.sin(stride * Math.PI * 2) * deerMotion.rock} 0 -68)`,
-          ),
-        );
-        legs.forEach((leg, index) => {
-          leg.setAttribute("d", deerLegPath(stride, index));
-        });
         // Start feeding; only a small neck and bill movement accompanies the scroll.
         const feeding = phase(progress, 0.19, 0.51);
         const dip = 0.91 + 0.09 * Math.sin(Math.PI * feeding) ** 2;
@@ -154,7 +134,7 @@ export const MusicRanma = component$(() => {
             height="248"
           >
             <path d="M0 0H960V248H0Z" fill="white" />
-            <g class="ranma-walking-stag" transform="translate(165 173)" style="color: black">
+            <g transform="translate(165 173)" style="color: black">
               <use href="#ranma-stag" stroke="black" stroke-width="14" stroke-linejoin="round" />
             </g>
             <use
@@ -343,34 +323,13 @@ export const MusicRanma = component$(() => {
               </g>
             </g>
           </g>
-          <g class="ranma-animal-ground ranma-walking-stag" transform="translate(165 173)">
-            <g id="ranma-stag" fill="currentColor">
-              {[0, 1, 2, 3].map((leg) => (
-                <path key={leg} class="ranma-walking-leg" d={deerLegPath(0, leg)} />
-              ))}
-              <g class="ranma-deer-torso">
-                <path d="M-76-68C-81-88-57-101-35-94C-15-90 0-88 25-90C44-94 55-82 56-67C53-52 25-47 1-53C-20-45-47-49-63-51Z" />
-                <g class="ranma-motion ranma-deer-tail">
-                  <path d="M-73-81C-83-81-87-75-88-69L-83-72-84-63Q-75-66-70-75Z" />
-                </g>
-                <g class="ranma-motion ranma-deer-head">
-                  <path
-                    fill-rule="evenodd"
-                    d="M30-81C45-100 46-112 58-126C63-139 77-134 80-128L91-122 112-114Q119-108 112-104L88-106C80-100 73-86 65-72Q54-59 36-48L29-55Q47-69 44-81Z"
-                  />
-                  <path d="M70-128Q76-142 86-141Q88-134 76-126Z" />
-                  <g class="ranma-motion ranma-deer-ear">
-                    <path d="M61-126Q42-127 42-140Q57-141 65-128Z" />
-                  </g>
-                  <path
-                    d="M65-132Q49-141 49-153M54-143 38-148 34-155M50-150 57-157M70-132Q78-143 72-156M77-145 89-153 92-160M75-151 65-158"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="3"
-                    stroke-linecap="round"
-                  />
-                </g>
-              </g>
+          <g class="ranma-animal-ground" transform="translate(165 173)">
+            <g id="ranma-stag" fill="currentColor" transform="scale(.73)">
+              <path d="M-67-77C-57-75-50-68-43-59C-43-50-49-39-54-32C-55-27-48-16-44-10Q-42-6-38-4L-35-2V0H-44Q-48-2-50-7L-64-30Q-66-34-63-47L-64-55Z" />
+              <path d="M25-83C34-80 39-72 38-61C35-54 34-45 32-39L29-15Q28-9 29-6L33-3V0H25Q22-1 22-6L23-19 24-39Q23-50 21-57L14-67Z" />
+              <path d="M-74-74C-82-69-90-72-91-76L-81-78-75-83C-61-98-43-94-26-90-11-87 6-88 19-94 30-102 36-113 46-123 39-125 32-129 28-138 37-137 47-134 54-127 61-132 68-131 75-128 79-125 82-122 87-121L97-118 99-114 94-109 86-108 76-110C70-110 65-108 61-103 57-97 55-85 51-78 48-71 47-64 46-57C48-49 48-38 48-27L48-12Q48-7 51-5L55-3V0H46Q43-1 43-6L43-25Q42-39 38-49L35-58C22-54 5-52-9-54-25-55-35-58-45-57L-58-46Q-66-36-73-30L-70-13Q-69-8-64-6L-59-4-58 0H-70Q-72-1-73-6L-81-28Q-83-32-80-36L-72-54C-77-63-79-69-74-74Z" />
+              <path d="M62-127 58-133 52-137 45-140 36-141 29-147 25-154 33-149 39-146 50-144 47-150 40-154 35-163 42-160 45-156 52-153 55-144 62-138 68-133 70-127Z" />
+              <path d="M67-127 68-137 65-147 59-156 55-167 57-175 60-178 60-168 63-160 70-153 74-146 81-149 87-155 90-165 92-160 91-152 84-145 75-141 76-134 74-127Z M70-153 71-163 76-170 80-173 78-166 75-161 75-148Z" />
             </g>
           </g>
           <g class="ranma-animal-ground" transform="translate(805 173)">
@@ -475,18 +434,6 @@ const ranmaStyles = css`
   & .ranma-bird-flight {
     animation-name: ranma-bird-flight;
   }
-  & .ranma-deer-head {
-    transform-origin: 43px -74px;
-    animation-name: ranma-deer-head;
-  }
-  & .ranma-deer-tail {
-    transform-origin: -73px -76px;
-    animation-name: ranma-deer-tail;
-  }
-  & .ranma-deer-ear {
-    transform-origin: 61px -127px;
-    animation-name: ranma-deer-ear;
-  }
   & .ranma-cloud-drift {
     animation-name: ranma-cloud-drift;
   }
@@ -509,10 +456,7 @@ const ranmaStyles = css`
   & .ranma-motion.ranma-flight-tail,
   & .ranma-motion.ranma-perched-head,
   & .ranma-motion.ranma-perched-tail,
-  & .ranma-motion.ranma-reed,
-  & .ranma-motion.ranma-deer-head,
-  & .ranma-motion.ranma-deer-ear,
-  & .ranma-motion.ranma-deer-tail {
+  & .ranma-motion.ranma-reed {
     animation-timing-function: ease-in-out;
   }
   @keyframes ranma-current {
@@ -637,44 +581,6 @@ const ranmaStyles = css`
       transform: translate(25px, -3px);
     }
   }
-  @keyframes ranma-deer-head {
-    0%,
-    7% {
-      transform: rotate(0);
-    }
-    18% {
-      transform: rotate(2deg);
-    }
-    27% {
-      transform: rotate(-2deg);
-    }
-    38%,
-    100% {
-      transform: rotate(0);
-    }
-  }
-  @keyframes ranma-deer-ear {
-    0%,
-    22%,
-    43%,
-    100% {
-      transform: rotate(0);
-    }
-    33% {
-      transform: rotate(-9deg);
-    }
-  }
-  @keyframes ranma-deer-tail {
-    0%,
-    11%,
-    37%,
-    100% {
-      transform: rotate(0);
-    }
-    24% {
-      transform: rotate(5deg);
-    }
-  }
   @keyframes ranma-cloud-drift {
     from {
       transform: translateX(0);
@@ -711,10 +617,6 @@ const ranmaStyles = css`
     }
     & .ranma-motion.ranma-far-wing {
       animation-name: ranma-narrow-far-wing;
-    }
-    & .ranma-motion.ranma-deer-head,
-    & .ranma-motion.ranma-deer-ear {
-      animation-name: none;
     }
   }
   @media (prefers-reduced-motion: reduce) {
