@@ -4,6 +4,11 @@ import { css } from "@qstyle/qwik";
 import { deerLegPath } from "./ranma-deer-leg";
 import deerMotion from "./ranma-deer-motion.json";
 
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const phase = (progress: number, from: number, to: number) =>
+  clamp((progress - from) / (to - from));
+const ease = (value: number) => value * value * (3 - 2 * value);
+
 /** Scroll scrubs the SVG; no timers or reactive renders run while the page rests. */
 export const MusicRanma = component$(() => {
   const scene = useSignal<HTMLDivElement>();
@@ -24,16 +29,13 @@ export const MusicRanma = component$(() => {
       const head = element.querySelector(".ranma-peck-head");
       const paint = () => {
         frame = 0;
-        const progress = reduced.matches
-          ? 0
-          : Math.min(1, Math.max(0, (window.scrollY - start) / distance));
+        const progress = reduced.matches ? 0 : clamp((window.scrollY - start) / distance);
         // Past the scenery, and with reduced motion, scrolling changes nothing here.
         if (progress === painted) return;
         painted = progress;
         element.style.setProperty("--ranma-progress", String(progress));
-        // One unhurried stride. During stance the hoof stays fixed in world space.
-        const walking = Math.min(1, progress / 0.56);
-        const stride = walking * walking * (3 - 2 * walking);
+        // Finish the stride before the narrow carving slips behind the sticky header.
+        const stride = ease(phase(progress, 0.03, 0.34));
         const travel = stride * deerMotion.travel;
         stags.forEach((stag) => stag.setAttribute("transform", `translate(${165 + travel} 173)`));
         torsos.forEach((torso) =>
@@ -46,7 +48,8 @@ export const MusicRanma = component$(() => {
           leg.setAttribute("d", deerLegPath(stride, index));
         });
         // Start feeding; only a small neck and bill movement accompanies the scroll.
-        const dip = 0.91 + 0.07 * Math.sin(Math.PI * progress) ** 2;
+        const feeding = phase(progress, 0.19, 0.51);
+        const dip = 0.91 + 0.09 * Math.sin(Math.PI * feeding) ** 2;
         const hx = -24 - dip * 43;
         const hy = -140 + dip * 105;
         neck?.setAttribute(
@@ -59,8 +62,11 @@ export const MusicRanma = component$(() => {
         if (!frame) frame = requestAnimationFrame(paint);
       };
       const measure = () => {
-        start = Math.max(0, element.getBoundingClientRect().top + window.scrollY - 48);
-        distance = Math.max(440, element.getBoundingClientRect().height * 2);
+        const bounds = element.getBoundingClientRect();
+        const top = bounds.top + window.scrollY;
+        start = Math.max(0, top - window.innerHeight * 0.55);
+        // The bird crosses the upper opening before that part of the carving scrolls out of sight.
+        distance = Math.max(1, top + bounds.height * 0.25 - start);
         schedule();
       };
       const resize = new ResizeObserver(measure);
@@ -228,7 +234,7 @@ export const MusicRanma = component$(() => {
 
         <g clip-path="url(#ranma-opening)">
           <g transform="translate(697 40)">
-            <g class="ranma-motion ranma-moon" fill="currentColor">
+            <g fill="currentColor">
               <path d="M9-22A24 24 0 1 0 22 9A24 24 0 0 1 9-22Z" />
             </g>
           </g>
@@ -265,7 +271,7 @@ export const MusicRanma = component$(() => {
               stroke-width="2.5"
             >
               <g transform="translate(190 46)">
-                <g class="ranma-motion ranma-note-turn">
+                <g>
                   <path d="M155 111V76L183 70V104" fill="none" />
                   <path d="M155 76 183 70V75L155 81Z" />
                   <ellipse cx="149" cy="112" rx="7" ry="4.5" transform="rotate(-22 149 112)" />
@@ -273,7 +279,7 @@ export const MusicRanma = component$(() => {
                 </g>
               </g>
               <g transform="translate(-135 10)">
-                <g class="ranma-motion ranma-note-turn">
+                <g>
                   <path d="M752 138V103" fill="none" />
                   <path
                     d="M752 103C755 112 773 111 764 125C769 115 758 117 752 111Z"
@@ -321,7 +327,7 @@ export const MusicRanma = component$(() => {
               </g>
             </g>
           </g>
-          <g transform="translate(612 38) scale(.57)">
+          <g class="ranma-motion ranma-flight-origin" transform="translate(612 38) scale(.57)">
             <g class="ranma-motion ranma-bird-flight">
               <g id="ranma-flying-bird" fill="currentColor">
                 <g class="ranma-motion ranma-far-wing">
@@ -406,7 +412,7 @@ export const MusicRanma = component$(() => {
             <g mask="url(#ranma-violin-cutouts)">
               <use href="#ranma-violin-solid" fill="currentColor" />
             </g>
-            <g class="ranma-motion ranma-bow" stroke="currentColor" stroke-linejoin="round">
+            <g stroke="currentColor" stroke-linejoin="round">
               <path d="M61 80Q74-9 65-108L73-114 73-100" stroke-width="3" />
               <path d="M68 77 73-104" stroke-width="1.8" />
               <path d="M60 67H69V80H60Z" fill="currentColor" stroke-width="1" />
@@ -440,24 +446,15 @@ const ranmaStyles = css`
     overflow: hidden;
   }
   --ranma-progress: 0;
-  & .ranma-bow {
-    transform-origin: 66px -10px;
-    animation-name: ranma-bow;
-  }
   & .ranma-current {
     animation-name: ranma-current;
   }
-  & .ranma-note-turn {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation-name: ranma-note-turn;
-  }
   & .ranma-wing {
-    transform-origin: 0px 5px;
+    transform-origin: -10px 5px;
     animation-name: ranma-wing;
   }
   & .ranma-far-wing {
-    transform-origin: 0px 3px;
+    transform-origin: -1px 4px;
     animation-name: ranma-far-wing;
   }
   & .ranma-flight-tail {
@@ -471,6 +468,9 @@ const ranmaStyles = css`
   & .ranma-perched-tail {
     transform-origin: -3px 7px;
     animation-name: ranma-perched-tail;
+  }
+  & .ranma-flight-origin {
+    animation-name: ranma-flight-swoop;
   }
   & .ranma-bird-flight {
     animation-name: ranma-bird-flight;
@@ -490,9 +490,6 @@ const ranmaStyles = css`
   & .ranma-cloud-drift {
     animation-name: ranma-cloud-drift;
   }
-  & .ranma-moon {
-    animation-name: ranma-moon;
-  }
   & .ranma-reed {
     transform-origin: 0px 0px;
     animation-name: ranma-reed;
@@ -507,192 +504,217 @@ const ranmaStyles = css`
     animation-play-state: paused;
     animation-delay: calc(var(--ranma-progress) * -1s);
   }
+  & .ranma-motion.ranma-wing,
+  & .ranma-motion.ranma-far-wing,
+  & .ranma-motion.ranma-flight-tail,
+  & .ranma-motion.ranma-perched-head,
+  & .ranma-motion.ranma-perched-tail,
+  & .ranma-motion.ranma-reed,
   & .ranma-motion.ranma-deer-head,
   & .ranma-motion.ranma-deer-ear,
   & .ranma-motion.ranma-deer-tail {
     animation-timing-function: ease-in-out;
   }
   @keyframes ranma-current {
-    0% {
-      transform: translate(-26px, 5px);
+    from {
+      transform: translateX(0);
     }
-    50% {
-      transform: translate(0, -6px);
-    }
-    100% {
-      transform: translate(32px, 2px);
+    to {
+      transform: translateX(12px);
     }
   }
-  @keyframes ranma-note-turn {
-    0% {
-      transform: rotate(-9deg);
-    }
-    50% {
-      transform: rotate(8deg);
-    }
-    100% {
-      transform: rotate(-5deg);
-    }
-  }
-  @keyframes ranma-bow {
-    0%,
-    50%,
-    100% {
-      transform: translate(-5px, -6px) rotate(-4deg);
-    }
-    25%,
-    75% {
-      transform: translate(5px, -2px) rotate(3deg);
-    }
-  }
+  /* Fold at the shoulder; a negative scale made both wings vanish edge-on at once. */
   @keyframes ranma-wing {
     0%,
-    48%,
-    100% {
-      transform: rotate(-12deg) scaleY(0.9);
+    9% {
+      transform: rotate(0) scaleY(1);
     }
-    22%,
-    74% {
-      transform: rotate(18deg) scaleY(-0.72);
+    19% {
+      transform: rotate(-87deg) scaleY(0.83);
+    }
+    34%,
+    100% {
+      transform: rotate(-18deg) scaleY(0.9);
     }
   }
   @keyframes ranma-far-wing {
     0%,
-    48%,
-    100% {
-      transform: rotate(8deg) scaleY(0.65);
+    12% {
+      transform: rotate(0) scaleY(1);
     }
-    22%,
-    74% {
-      transform: rotate(-14deg) scaleY(-0.9);
+    21% {
+      transform: rotate(68deg) scaleY(0.76);
+    }
+    37%,
+    100% {
+      transform: rotate(18deg) scaleY(0.86);
+    }
+  }
+  @keyframes ranma-narrow-wing {
+    0% {
+      transform: rotate(0) scaleY(1);
+    }
+    14% {
+      transform: rotate(-93deg) scaleY(0.83);
+    }
+    25%,
+    100% {
+      transform: rotate(-61deg) scaleY(0.9);
+    }
+  }
+  @keyframes ranma-narrow-far-wing {
+    0%,
+    2% {
+      transform: rotate(0) scaleY(1);
+    }
+    16% {
+      transform: rotate(42deg) scaleY(0.76);
+    }
+    26%,
+    100% {
+      transform: rotate(60deg) scaleY(0.86);
     }
   }
   @keyframes ranma-flight-tail {
     0%,
-    48%,
-    100% {
-      transform: rotate(-7deg);
+    13% {
+      transform: rotate(0);
     }
-    22%,
-    74% {
-      transform: rotate(9deg);
+    28% {
+      transform: rotate(-6deg);
+    }
+    52%,
+    100% {
+      transform: rotate(0);
     }
   }
   @keyframes ranma-perched-head {
     0%,
-    20%,
+    34%,
+    80%,
     100% {
       transform: rotate(0);
     }
-    48%,
-    65% {
-      transform: rotate(12deg);
+    51%,
+    63% {
+      transform: rotate(8deg);
     }
   }
   @keyframes ranma-perched-tail {
     0%,
-    20%,
+    43%,
+    88%,
     100% {
       transform: rotate(0);
     }
-    48%,
-    65% {
-      transform: rotate(-7deg);
+    61%,
+    69% {
+      transform: rotate(-4deg);
+    }
+  }
+  /* Descend into the visible opening without changing the carved resting pose. */
+  @keyframes ranma-flight-swoop {
+    0% {
+      translate: 0 0;
+      animation-timing-function: ease-in-out;
+    }
+    13%,
+    100% {
+      translate: 0 var(--ranma-flight-depth, 24px);
     }
   }
   @keyframes ranma-bird-flight {
     0% {
-      transform: translate(-6px, 3px) rotate(-4deg);
+      transform: translate(0, 0);
     }
-    22% {
-      transform: translate(-2px, -3px) rotate(3deg);
+    23% {
+      transform: translate(7px, 1px);
     }
     48% {
-      transform: translate(2px, 2px) rotate(-3deg);
-    }
-    74% {
-      transform: translate(6px, -4px) rotate(4deg);
+      transform: translate(15px, -1px);
     }
     100% {
-      transform: translate(10px, 1px) rotate(-2deg);
+      transform: translate(25px, -3px);
     }
   }
   @keyframes ranma-deer-head {
     0%,
-    18% {
+    7% {
       transform: rotate(0);
     }
-    38% {
-      transform: rotate(3deg);
+    18% {
+      transform: rotate(2deg);
     }
-    56% {
-      transform: rotate(1deg);
+    27% {
+      transform: rotate(-2deg);
     }
-    78% {
-      transform: rotate(-5deg);
-    }
+    38%,
     100% {
-      transform: rotate(-3deg);
+      transform: rotate(0);
     }
   }
   @keyframes ranma-deer-ear {
     0%,
-    56% {
+    22%,
+    43%,
+    100% {
       transform: rotate(0);
     }
-    72% {
-      transform: rotate(-14deg);
-    }
-    86% {
-      transform: rotate(-5deg);
-    }
-    100% {
-      transform: rotate(-10deg);
+    33% {
+      transform: rotate(-9deg);
     }
   }
   @keyframes ranma-deer-tail {
     0%,
-    56% {
-      transform: rotate(-3deg);
-    }
-    72% {
-      transform: rotate(7deg);
-    }
+    11%,
+    37%,
     100% {
-      transform: rotate(-3deg);
+      transform: rotate(0);
+    }
+    24% {
+      transform: rotate(5deg);
     }
   }
   @keyframes ranma-cloud-drift {
     from {
-      transform: translateX(-20px);
+      transform: translateX(0);
     }
     to {
-      transform: translateX(24px);
-    }
-  }
-  @keyframes ranma-moon {
-    from {
-      transform: translateY(10px) rotate(-12deg);
-    }
-    to {
-      transform: translateY(-2px) rotate(3deg);
+      transform: translateX(15px);
     }
   }
   @keyframes ranma-reed {
     0%,
+    48%,
     100% {
-      transform: rotate(-5deg);
+      transform: rotate(0);
     }
-    50% {
-      transform: rotate(9deg);
+    73% {
+      transform: rotate(5deg);
     }
   }
   @keyframes ranma-petal {
     from {
-      transform: translate(-9px, -10px) rotate(-30deg);
+      transform: translate(0, 0) rotate(0);
     }
     to {
-      transform: translate(19px, 26px) rotate(100deg);
+      transform: translate(12px, 17px) rotate(28deg);
+    }
+  }
+  @media (max-width: 600px) {
+    --ranma-flight-depth: 30px;
+  }
+  @media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
+    /* With less sky below the header, settle into a low glide instead of raising the wings again. */
+    & .ranma-motion.ranma-wing {
+      animation-name: ranma-narrow-wing;
+    }
+    & .ranma-motion.ranma-far-wing {
+      animation-name: ranma-narrow-far-wing;
+    }
+    & .ranma-motion.ranma-deer-head,
+    & .ranma-motion.ranma-deer-ear {
+      animation-name: none;
     }
   }
   @media (prefers-reduced-motion: reduce) {
