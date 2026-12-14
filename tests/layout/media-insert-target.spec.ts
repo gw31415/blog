@@ -24,6 +24,8 @@ test("explicit image and figure commands preserve the surrounding authored callo
     }),
   );
 
+  const editor = page.locator('article .ProseMirror[contenteditable="true"]');
+  await expect(editor).toBeVisible({ timeout: 45_000 });
   const callout = page.locator('article [data-article-node="callout"]');
   const paragraph = callout.getByText("補足本文の目印", { exact: true });
   await expect(paragraph).toBeVisible();
@@ -31,8 +33,14 @@ test("explicit image and figure commands preserve the surrounding authored callo
     ["linked-image", "URLから画像"],
     ["figure", "図"],
   ]) {
-    await paragraph.click();
-    await page.keyboard.press("End");
+    await paragraph.evaluate((element) => {
+      element.closest<HTMLElement>(".ProseMirror")!.focus();
+      const text = element.firstChild!;
+      window
+        .getSelection()!
+        .setBaseAndExtent(text, text.textContent!.length, text, text.textContent!.length);
+    });
+    await expect(editor).toBeFocused();
     await page.keyboard.press("ControlOrMeta+/");
     await page.getByRole("textbox", { name: "コマンド検索" }).fill(query);
     await page.getByRole("option").getByText(label, { exact: true }).click();
