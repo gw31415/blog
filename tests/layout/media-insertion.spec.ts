@@ -246,6 +246,8 @@ test("a pending image upload does not take over a later command or keyboard focu
   await openEditorFixture(page, baseURL);
   const body = page.locator("article .ProseMirror[contenteditable=true]");
   await expect(body).toBeVisible({ timeout: 45_000 });
+  await body.fill("Pending upload anchor");
+  await expect(body.locator("p")).toHaveText("Pending upload anchor");
   const imageBase64 = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 4;
@@ -279,7 +281,8 @@ test("a pending image upload does not take over a later command or keyboard focu
     await page.keyboard.press("Enter");
     const pendingDirectives = ["```mermaid", "$$", ":::{dropdown}", ":::{figure}"];
     for (const [index, directive] of pendingDirectives.entries()) {
-      await page.keyboard.type(directive);
+      await page.keyboard.insertText(directive);
+      await expect(body.locator("p").last()).toHaveText(directive);
       await page.keyboard.press("Enter");
       const next = `Separate paragraph ${index + 1}`;
       await page.keyboard.type(next);
