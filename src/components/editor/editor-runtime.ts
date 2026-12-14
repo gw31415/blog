@@ -297,7 +297,7 @@ export async function mountArticleEditor(
     pending = undefined;
     palette?.resume(state);
   };
-  const invisibleCharacters = createInvisibleCharacterMarkers(editor);
+  const invisibleCharacters = createInvisibleCharacterMarkers(editor, options.element);
   options.element.dataset.editorReady = "";
 
   return {

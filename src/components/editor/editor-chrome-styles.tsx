@@ -640,10 +640,9 @@ const editorChromeStyles = css`
        ───────────────────────────── */
 
   & .editor-invisible-characters {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 1;
-    overflow: hidden;
     pointer-events: none;
     user-select: none;
   }
@@ -656,6 +655,10 @@ const editorChromeStyles = css`
     opacity: 0.6;
     font: 9px/1 var(--sans);
     white-space: nowrap;
+  }
+
+  & .editor-invisible-characters span::before {
+    content: attr(data-glyph);
   }
 
   & .document-upload-status {
