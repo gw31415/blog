@@ -707,6 +707,8 @@ Markdownの全文を書けば表現できる、というだけでは「Markdown�
 | INFO / WARN | 種類・題名の編集、明示された題名と本文を残した解除。未指定時の既定ラベルは段落化しない |
 | トグル | 題名の編集、題名・本文を残した解除 |
 
+「URLから画像」「図」は既存要素の設定変更ではなく新規挿入とする。既存の画像・図の設定変更は「選択要素を編集」で行う。
+
 対象のないときには、これらを空の常設ボタンとして並べない。マークの適用・解除はModキー操作と選択保持パレットで行う。図の幅、表のセル結合、文字色等、保存仕様にない属性は表示しない。
 
 TiptapのTableが持つ操作の範囲と、ブログがUIへ公開する操作の範囲は異なる。またImage本体にはアップロード処理は含まれない。[Tiptap：Table](https://tiptap.dev/docs/editor/extensions/nodes/table)、[Image](https://tiptap.dev/docs/editor/extensions/nodes/image)
