@@ -35,6 +35,13 @@ test("compact insert actions keep the selected text and the touch file picker", 
   expect(bounds.y + bounds.height).toBeLessThan(trigger.y);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
   for (const control of [toggle, table, link, image]) {
+    const hit = await control.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      return button.contains(
+        document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+      );
+    });
+    expect(hit).toBe(true);
     const size = (await control.boundingBox())!;
     expect(size.height).toBeGreaterThanOrEqual(44);
     expect(size.width).toBeGreaterThanOrEqual(44);
@@ -75,9 +82,34 @@ test("compact insert actions keep the selected text and the touch file picker", 
   await expect(toggle).toBeVisible();
   await toggle.tap();
   await expect(group).toBeVisible();
+  const alignedMenu = (await group.boundingBox())!;
+  const alignedToggle = (await toggle.boundingBox())!;
+  expect(
+    Math.abs(alignedMenu.x + alignedMenu.width - alignedToggle.x - alignedToggle.width),
+  ).toBeLessThan(2);
+  await table.tap();
+  const tableForm = page.getByRole("dialog", { name: "表を挿入" });
+  const columns = tableForm.getByLabel("列数", { exact: true });
+  await expect(columns).toBeFocused();
+
   await page.setViewportSize({ width: 601, height: 800 });
   await expect(toggle).toBeHidden();
   await expect(group).toBeHidden();
   await expect(toolbar.getByRole("button")).toHaveCount(5);
   await expect(toolbar.getByRole("button", { name: "画像をアップロード" })).toBeVisible();
+  const desktopTable = toolbar.getByRole("button", { name: "表を挿入" });
+  const positionGap = async (anchor: typeof toggle) => {
+    const form = (await tableForm.boundingBox())!;
+    const button = (await anchor.boundingBox())!;
+    return Math.abs(form.y + form.height + 8 - button.y);
+  };
+  await expect.poll(() => positionGap(desktopTable)).toBeLessThan(2);
+  await expect(columns).toBeFocused();
+
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(toggle).toBeVisible();
+  await expect.poll(() => positionGap(toggle)).toBeLessThan(2);
+  await expect(columns).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tableForm).toBeHidden();
 });

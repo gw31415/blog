@@ -448,13 +448,15 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         }
       }
       const popup = dialog;
-      const anchor = [
-        ...dialogHost.querySelectorAll<HTMLElement>(
-          `.editor-formatting [data-toolbar-insert="${currentCommand}"], [data-toolbar-insert-anchor]`,
-        ),
-      ].find((control) => control.getClientRects().length);
+      const visibleAnchor = () =>
+        [
+          ...dialogHost.querySelectorAll<HTMLElement>(
+            `.editor-formatting [data-toolbar-insert="${currentCommand}"], [data-toolbar-insert-anchor]`,
+          ),
+        ].find((control) => control.getClientRects().length);
       const position = () => {
-        const rect = anchor?.getBoundingClientRect() ?? editor.view.dom.getBoundingClientRect();
+        const rect =
+          visibleAnchor()?.getBoundingClientRect() ?? editor.view.dom.getBoundingClientRect();
         popup.style.left = `${Math.max(8, Math.min(window.innerWidth - popup.offsetWidth - 8, rect.left + rect.width / 2 - popup.offsetWidth / 2))}px`;
         popup.style.top = `${Math.max(8, rect.top - popup.offsetHeight - 8)}px`;
       };
@@ -462,7 +464,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         if (
           event.target instanceof Node &&
           !popup.contains(event.target) &&
-          !anchor?.contains(event.target)
+          !visibleAnchor()?.contains(event.target)
         )
           close();
       };
