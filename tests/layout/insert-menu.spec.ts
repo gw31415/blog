@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { openEditorFixture } from "./editor-fixture";
 
+type InsertFocusEvent = { type: string; focused: boolean; prevented: boolean };
+
+declare global {
+  interface Window {
+    recordInsertFocusEvent: (event: InsertFocusEvent) => void;
+  }
+}
+
 test.use({ hasTouch: true });
 
 test("compact insert actions keep the selected text and the touch file picker", async ({
@@ -27,22 +35,14 @@ test("compact insert actions keep the selected text and the touch file picker", 
   const text = await selection();
   expect(text).toBeTruthy();
   await expect(body).toBeFocused();
-  const events: { type: string; focused: boolean; prevented: boolean }[] = [];
+  const events: InsertFocusEvent[] = [];
   await page.exposeFunction("recordInsertFocusEvent", (event: (typeof events)[number]) => {
     events.push(event);
   });
   await toggle.evaluate((button) => {
     const editor = document.activeElement!;
     const record = (event: Event) =>
-      (
-        window as unknown as {
-          recordInsertFocusEvent: (event: {
-            type: string;
-            focused: boolean;
-            prevented: boolean;
-          }) => void;
-        }
-      ).recordInsertFocusEvent({
+      window.recordInsertFocusEvent({
         type: event.type,
         focused: document.activeElement === editor,
         prevented: event.defaultPrevented,
@@ -68,9 +68,9 @@ test("compact insert actions keep the selected text and the touch file picker", 
   const canceled = await toggle.evaluate((button) => {
     button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
     const mousedown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 0 });
-    const canceled = !button.dispatchEvent(mousedown);
+    const defaultSuppressed = !button.dispatchEvent(mousedown);
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
-    return canceled;
+    return defaultSuppressed;
   });
   expect(canceled).toBe(true);
   await expect(group).toBeVisible();
