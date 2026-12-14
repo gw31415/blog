@@ -499,7 +499,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           close();
       };
       const escape = (event: KeyboardEvent) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !event.isComposing) {
           close();
           editor.view.focus();
         }

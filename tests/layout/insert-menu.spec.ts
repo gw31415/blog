@@ -306,6 +306,10 @@ test("open link form follows a smaller shifted visual viewport without losing ed
   await expect(url).toHaveValue("https://example.com/not-applied");
   const scrollUnchanged = await viewport.evaluate((root) => root.scrollTop);
   expect(scrollUnchanged).toBe(initialScroll);
+  await url.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true });
+  await expect(form).toBeVisible();
+  await expect(url).toBeFocused();
+  await expect(url).toHaveValue("https://example.com/not-applied");
   await page.keyboard.press("Escape");
   await expect(form).toBeHidden();
   await expect(body.locator('a[href="https://example.com/not-applied"]')).toHaveCount(0);
