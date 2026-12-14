@@ -1,6 +1,7 @@
 import { Extension, Mark, markInputRule } from "@tiptap/core";
 
 import { inlineTags } from "./inline-format-contract";
+import { nativeBoldComposition } from "./native-bold-composition";
 export { inlineTags, formatCommands } from "./inline-format-contract";
 
 export const semanticMarks = Object.entries(inlineTags).map(([name, tag]) =>
@@ -56,6 +57,9 @@ export const semanticMarks = Object.entries(inlineTags).map(([name, tag]) =>
 
 export const InlineFormatting = Extension.create({
   name: "inlineFormatting",
+  addProseMirrorPlugins() {
+    return [nativeBoldComposition()];
+  },
   addInputRules() {
     const rules: [string, RegExp][] = [
       ["bold", /(?:^|\s|(?<=\P{ASCII}))(\*\*([^*\n]+)\*\*)$/u],
