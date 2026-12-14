@@ -289,3 +289,55 @@ test("file selection cannot insert into a different draft revision", async ({ pa
   await expect(body.locator('img[src="/test-fresh.png"]')).toHaveCount(1);
   expect(requests).toBe(1);
 });
+
+test("late image insertion preserves the editor's active bold typing", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 4;
+    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const pending = deferred();
+  const respond = deferred();
+  await page.route("**/api/images", async (route) => {
+    pending.resolve();
+    await respond.promise;
+    await route.fulfill({ json: { url: "/test-bold.png" } });
+  });
+  await page.route("**/test-bold.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }),
+  );
+  await body.locator("p").first().click();
+  const chooser = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "bold-timing.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  try {
+    await pending.promise;
+    const paragraph = body.locator("p").nth(1);
+    await paragraph.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ControlOrMeta+b");
+    respond.resolve();
+    await expect(body.locator('img[src="/test-bold.png"]')).toHaveCount(1);
+    await expect(body).toBeFocused();
+    await page.keyboard.type("Bold after upload");
+    await expect(body.locator("b").filter({ hasText: "Bold after upload" })).toHaveCount(1);
+  } finally {
+    respond.resolve();
+  }
+});
