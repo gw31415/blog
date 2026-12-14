@@ -596,6 +596,9 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   uploadNotice.appendChild(uploadStatus);
   const uploadActions = document.createElement("div");
   uploadActions.className = "document-command-actions";
+  // As with the editor dock, keep pointer presses from moving focus and the layout
+  // between pointerdown and the trusted click that opens the native file picker.
+  uploadActions.addEventListener("mousedown", (event) => event.preventDefault());
   uploadNotice.appendChild(uploadActions);
   const retryUpload = document.createElement("button");
   retryUpload.type = "button";
