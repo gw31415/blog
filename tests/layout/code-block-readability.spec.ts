@@ -9,6 +9,11 @@ const fixture = {
   content: [
     paragraph("Some text before the sample"),
     { type: "codeBlock", attrs: { language: "vim" }, content: [{ type: "text", text: source }] },
+    {
+      type: "codeBlock",
+      attrs: { language: "javascript" },
+      content: [{ type: "text", text: 'const ink = "paper";' }],
+    },
     ...Array.from({ length: 20 }, (_, index) => paragraph(`Paragraph ${index + 1} after the code`)),
   ],
 };
@@ -62,8 +67,22 @@ for (const width of [320, 1280]) {
     await expect(select).toBeVisible();
     await expect(select).toHaveValue("vim");
     await expect(code.locator(".hljs-string").first()).toContainText("墨");
+    const javascript = page.locator('article .ProseMirror pre[data-code-language="javascript"]');
+    const knownKeyword = javascript.locator(".hljs-keyword");
+    await expect(knownKeyword).toHaveText("const");
+    const editorKeywordColor = await knownKeyword.evaluate(
+      (e) => getComputedStyle(e).webkitTextFillColor,
+    );
+    const javascriptInk = await javascript
+      .locator("code")
+      .evaluate((e) => getComputedStyle(e).webkitTextFillColor);
+    expect(editorKeywordColor).not.toBe(javascriptInk);
     await toggle.click({ position: { x: 8, y: 10 } });
     await expect(toggle).toHaveText("編集");
+    await expect(knownKeyword).toHaveText("const");
+    expect(await knownKeyword.evaluate((e) => getComputedStyle(e).webkitTextFillColor)).toBe(
+      editorKeywordColor,
+    );
 
     for (const offset of [0, 250]) {
       await page.evaluate((y) => window.scrollTo(0, y), offset);
