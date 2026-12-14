@@ -5,6 +5,8 @@ import { deerLegPath } from "./ranma-deer-leg";
 import deerMotion from "./ranma-deer-motion.json";
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const phase = (progress: number, from: number, to: number) =>
+  clamp((progress - from) / (to - from));
 const ease = (value: number) => value * value * (3 - 2 * value);
 
 /** Scroll scrubs the SVG; no timers or reactive renders run while the page rests. */
@@ -32,8 +34,8 @@ export const MusicRanma = component$(() => {
         if (progress === painted) return;
         painted = progress;
         element.style.setProperty("--ranma-progress", String(progress));
-        // One unhurried stride. During stance the hoof stays fixed in world space.
-        const stride = ease(clamp((progress - 0.18) / 0.7));
+        // Finish the stride before the narrow carving slips behind the sticky header.
+        const stride = ease(phase(progress, 0.03, 0.34));
         const travel = stride * deerMotion.travel;
         stags.forEach((stag) => stag.setAttribute("transform", `translate(${165 + travel} 173)`));
         torsos.forEach((torso) =>
@@ -46,7 +48,7 @@ export const MusicRanma = component$(() => {
           leg.setAttribute("d", deerLegPath(stride, index));
         });
         // Start feeding; only a small neck and bill movement accompanies the scroll.
-        const feeding = clamp((progress - 0.55) / 0.45);
+        const feeding = phase(progress, 0.19, 0.51);
         const dip = 0.91 + 0.09 * Math.sin(Math.PI * feeding) ** 2;
         const hx = -24 - dip * 43;
         const hy = -140 + dip * 105;
@@ -598,39 +600,39 @@ const ranmaStyles = css`
   }
   @keyframes ranma-deer-head {
     0%,
-    18% {
+    7% {
       transform: rotate(0);
     }
-    37% {
+    18% {
       transform: rotate(2deg);
     }
-    59% {
+    27% {
       transform: rotate(-2deg);
     }
-    83%,
+    38%,
     100% {
       transform: rotate(0);
     }
   }
   @keyframes ranma-deer-ear {
     0%,
-    67%,
-    94%,
+    22%,
+    43%,
     100% {
       transform: rotate(0);
     }
-    79% {
+    33% {
       transform: rotate(-9deg);
     }
   }
   @keyframes ranma-deer-tail {
     0%,
-    35%,
-    74%,
+    11%,
+    37%,
     100% {
       transform: rotate(0);
     }
-    52% {
+    24% {
       transform: rotate(5deg);
     }
   }
