@@ -18,20 +18,27 @@ export const HttpErrorPage = component$<{ kind: HttpErrorKind }>((props) => {
   return (
     <ArchiveLayout title={copy.title} skipLabel="本文へ移動">
       <ArchiveColumn>
-        <section css={httpErrorStyles} aria-labelledby="error-title">
-          <JournalHeading title={copy.title} headingId="error-title">
+        <section
+          css={httpErrorStyles}
+          aria-labelledby="error-title"
+          data-return-letter={copy.stamp ? "" : undefined}
+        >
+          <JournalHeading title={copy.title} headingId="error-title" showRanma={!copy.stamp}>
             <div class="message">
               <p class="lead type-body">{copy.lead}</p>
               {copy.detail && <p class="detail">{copy.detail}</p>}
-              {copy.stamp && (
-                <InkStamp class="postmark" aria-hidden="true">
-                  あて所に尋ねあたりません
-                </InkStamp>
-              )}
-              <p class="status">{copy.statusLine}</p>
+              {!copy.stamp && <p class="status">{copy.statusLine}</p>}
               <div class="actions">
                 <a href="/">記事一覧へ</a>
               </div>
+              {copy.stamp && (
+                <div class="return-note">
+                  <InkStamp class="postmark" aria-hidden="true">
+                    あて所に尋ねあたりません
+                  </InkStamp>
+                  <p class="status">{copy.statusLine}</p>
+                </div>
+              )}
             </div>
           </JournalHeading>
         </section>
@@ -59,20 +66,6 @@ const httpErrorStyles = css`
     margin: 8px 0 0;
     font-size: var(--small-size);
   }
-  & .postmark {
-    --stamp-gap: var(--desk);
-    --stamp-size: clamp(16px, 5.6vw, 24px);
-    /* The double rule grows with the letters, so a large stamp does not look spindly. */
-    --stamp-rule: max(2px, calc(var(--stamp-size) * 0.1));
-    --stamp-rule-gap: max(2px, calc(var(--stamp-size) * 0.08));
-    --stamp-rule-inner: max(1px, calc(var(--stamp-size) * 0.05));
-    max-width: 100%;
-    box-sizing: border-box;
-    margin: calc(var(--body-leading) * 1.5) 0 0;
-    transform: rotate(-4deg);
-    transform-origin: left center;
-  }
-  /* The status line is a caption to whatever it follows (the lead, or the stamp). */
   & .status {
     margin: 12px 0 0;
     font-size: var(--small-size);
@@ -98,15 +91,57 @@ const httpErrorStyles = css`
     outline: 2px solid var(--red);
     outline-offset: 4px;
   }
-  /* Wide screens have room for a larger stamp, but it stays below the heading's weight. */
   @media (min-width: 601px) {
-    & .postmark {
-      --stamp-size: 26px;
-      margin-top: calc(var(--body-leading) * 2);
-    }
     & .actions {
       margin-top: var(--body-leading);
     }
+  }
+  /* A returned letter is one sheet, rather than the archive's illustrated opening. */
+  &[data-return-letter] #journal {
+    --journal-inset: clamp(20px, 5vw, 44px);
+    --journal-heading-gap: 12px;
+    box-sizing: border-box;
+    max-inline-size: 38rem;
+    margin-block: clamp(28px, 8vw, 80px);
+    margin-inline: max(12px, 6%);
+    padding-block: clamp(23px, 5vw, 42px);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-block-start: 2px solid var(--ink);
+    box-shadow: 3px 3px 0 var(--line);
+    scroll-margin-block-start: calc(var(--site-header-height) + 12px);
+  }
+  &[data-return-letter] .lead {
+    max-inline-size: 32em;
+    text-align: start;
+  }
+  &[data-return-letter] .actions {
+    margin-top: 4px;
+  }
+  &[data-return-letter] .actions a {
+    font-weight: 700;
+    text-decoration-thickness: from-font;
+  }
+  & .return-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px clamp(8px, 2vw, 16px);
+    margin-block-start: 12px;
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--line);
+  }
+  & .return-note .postmark {
+    --stamp-gap: var(--paper);
+    --stamp-size: var(--small-size);
+    --stamp-rule: 1px;
+    box-sizing: border-box;
+    max-inline-size: 100%;
+  }
+  & .return-note .status {
+    margin: 0;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 `;
 

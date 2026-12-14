@@ -1,5 +1,6 @@
 import { isRecord } from "./record";
-import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
+import { DOMParser, ParseError, XMLSerializer } from "@xmldom/xmldom";
+import { ValidationError } from "./validation-error";
 import type { RenderKind } from "./render-contract";
 export interface ArtifactLayout {
   widthEm?: number;
@@ -24,7 +25,12 @@ export function parseArtifactLayout(json: string): ArtifactLayout {
   }
   if (value.mathml !== undefined) {
     if (typeof value.mathml !== "string") throw new Error("MathMLが不正です");
-    layout.mathml = new XMLSerializer().serializeToString(parseSafe(value.mathml, true));
+    try {
+      layout.mathml = new XMLSerializer().serializeToString(parseSafe(value.mathml, true));
+    } catch (error) {
+      if (!(error instanceof ValidationError)) throw error;
+      throw new Error("Invalid persisted artifact MathML", { cause: error });
+    }
   }
   return layout;
 }
@@ -53,14 +59,23 @@ const mathTags = new Set(
   ),
 );
 function parseSafe(text: string, math = false) {
-  if (/<!DOCTYPE|<!ENTITY|<\?/i.test(text)) throw new Error("SVG/MathMLの宣言は使用できません");
-  const doc = new DOMParser({
-    onError: () => {
-      throw new Error("SVG/MathMLの構造が不正です");
-    },
-  }).parseFromString(text, "text/xml");
+  if (/<!DOCTYPE|<!ENTITY|<\?/i.test(text))
+    throw new ValidationError("SVG/MathMLの宣言は使用できません");
+  let doc: ReturnType<DOMParser["parseFromString"]>;
+  try {
+    doc = new DOMParser({
+      onError: () => {
+        throw new ValidationError("SVG/MathMLの構造が不正です");
+      },
+    }).parseFromString(text, "text/xml");
+  } catch (error) {
+    if (error instanceof ParseError && !error.cause)
+      throw new ValidationError("SVG/MathMLの構造が不正です");
+    throw error;
+  }
   const root = doc.documentElement;
-  if (!root || root.localName !== (math ? "math" : "svg")) throw new Error("不正な描画形式です");
+  if (!root || root.localName !== (math ? "math" : "svg"))
+    throw new ValidationError("不正な描画形式です");
   for (const el of Array.from(doc.getElementsByTagName("*"))) {
     const ns = el.namespaceURI;
     if (
@@ -70,7 +85,7 @@ function parseSafe(text: string, math = false) {
           ? htmlTags.has(el.localName ?? "")
           : svgTags.has(el.localName ?? ""))
     )
-      throw new Error("許可されていない描画要素です: " + el.localName);
+      throw new ValidationError("許可されていない描画要素です: " + el.localName);
     for (const a of Array.from(el.attributes)) {
       const name = a.name.toLowerCase();
       const value = a.value;
@@ -80,21 +95,21 @@ function parseSafe(text: string, math = false) {
         ["src", "srcdoc", "action", "formaction"].includes(name) ||
         ((name === "href" || name === "xlink:href") && !value.startsWith("#"))
       )
-        throw new Error("外部参照は使用できません");
+        throw new ValidationError("外部参照は使用できません");
       if (name === "style" && /\\|@import|expression\s*\(|url\s*\(\s*["']?[^#\s]/i.test(value))
-        throw new Error("不正な描画スタイルです");
+        throw new ValidationError("不正な描画スタイルです");
       if (
         /url\s*\(/i.test(value) &&
         !/^url\(\s*["']?#[\w:.-]+["']?\s*\)$/i.test(value) &&
         name !== "style"
       )
-        throw new Error("外部参照は使用できません");
+        throw new ValidationError("外部参照は使用できません");
     }
     if (
       el.localName === "style" &&
       /\\|@import|expression\s*\(|url\s*\(\s*["']?[^#\s]/i.test(el.textContent ?? "")
     )
-      throw new Error("外部スタイルは使用できません");
+      throw new ValidationError("外部スタイルは使用できません");
   }
   return root;
 }
@@ -110,13 +125,13 @@ export function parseSvgArtifact(
   metrics?: ArtifactLayout,
 ): SvgArtifact {
   if (new TextEncoder().encode(svg).length > 1_000_000)
-    throw new Error("SVGは1MB以内にしてください");
+    throw new ValidationError("SVGは1MB以内にしてください");
   const root = parseSafe(svg);
   const box = root.getAttribute("viewBox")?.trim().split(/[ ,]+/).map(Number);
   const width = box?.[2] ?? 0,
     height = box?.[3] ?? 0;
   if (![width, height].every((n) => Number.isFinite(n) && n > 0))
-    throw new Error("SVG寸法が不正です");
+    throw new ValidationError("SVG寸法が不正です");
   const layout: ArtifactLayout = {};
   if (kind !== "mermaid") {
     layout.widthEm = metrics?.widthEm ?? em(root.getAttribute("width"));
@@ -128,7 +143,7 @@ export function parseSvgArtifact(
       ![layout.widthEm, layout.heightEm].every((n) => Number.isFinite(n) && n > 0) ||
       !Number.isFinite(layout.verticalAlignEm)
     )
-      throw new Error("数式寸法が不正です");
+      throw new ValidationError("数式寸法が不正です");
     root.setAttribute("style", (root.getAttribute("style") ?? "") + ";color:#45392f");
     layout.mathml = new XMLSerializer().serializeToString(parseSafe(mathml, true));
   }

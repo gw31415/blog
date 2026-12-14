@@ -19,10 +19,20 @@ export interface MathEditRequest {
   position: number;
 }
 
+export type InsertValidatedImage = (
+  image: Extract<EditorCommand, { type: "image" }>,
+  validate: (body: JSONContent) => boolean,
+) => boolean;
+
 export interface EditorHandle {
+  insertValidatedImage?: InsertValidatedImage;
   setEditable(editable: boolean): void;
   run(command: EditorCommand): boolean;
   getWorkingState?(): Record<string, unknown>;
+  /** 未確定のフォームか画像処理がある。 */
+  isBusy?(): boolean;
+  /** IMEの変換中。 */
+  isComposing?(): boolean;
   replaceDocument?(content: JSONContent): boolean;
   getJSON(): JSONContent;
   getMarkdown(): string;
@@ -37,6 +47,7 @@ export interface MountArticleEditorOptions<
   content: JSONContent;
   workingState?: Record<string, unknown> | null;
   onUpdate(): void;
+  onHistoryChange?(state: { undo: boolean; redo: boolean }): void;
   onMathEdit(request: MathEditRequest): void;
 }
 
@@ -55,7 +66,10 @@ export interface EditorController<Element extends Pick<HTMLElement, "innerHTML">
     options?: Omit<MountArticleEditorOptions<Element>, "element">,
   ): Promise<EditorHandle>;
   enterView(): void;
+  insertValidatedImage: InsertValidatedImage;
   getWorkingState(): Record<string, unknown> | undefined;
+  isBusy(): boolean;
+  isComposing(): boolean;
   replaceDocument(content: JSONContent): boolean;
   getJSON(): JSONContent | undefined;
   getMarkdown(): string | undefined;
@@ -92,6 +106,7 @@ export function createEditorController<
           postId: options?.postId,
           workingState: options?.workingState,
           onUpdate: options?.onUpdate ?? NOOP,
+          onHistoryChange: options?.onHistoryChange,
           onMathEdit: options?.onMathEdit ?? NOOP,
         });
         handle.setEditable(true);
@@ -108,6 +123,18 @@ export function createEditorController<
 
     getWorkingState() {
       return handle?.getWorkingState?.();
+    },
+    insertValidatedImage(image, validate) {
+      return handle?.insertValidatedImage?.(image, validate) ?? false;
+    },
+    isBusy() {
+      if (!handle) return false;
+      if (handle.isBusy) return handle.isBusy();
+      const working = handle.getWorkingState?.();
+      return !!working?.pending || !!working?.uploading;
+    },
+    isComposing() {
+      return handle?.isComposing?.() ?? false;
     },
     replaceDocument(content) {
       return handle?.replaceDocument?.(content) ?? false;

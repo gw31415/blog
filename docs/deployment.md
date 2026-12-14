@@ -1,5 +1,7 @@
 # 認証・デプロイ
 
+保存の再送を識別する版を公開する前に、D1に `0010_post_save_token.sql` を適用します。既存の本文や版は書き換えません。公開版の保存識別子は記事と版に結び付けた別表に置くため、旧Workerの出力には加わらず、旧Workerが記事の版を更新した後も古い識別子を再利用しません。
+
 ## Cloudflare構成
 
 リポジトリ側の設定の正本は [cloudflare.config.ts](../cloudflare.config.ts) です。ここでは設定と運用手順を記し、Cloudflare側の現在のデプロイ・データ・ポリシーの状態を保証するものではありません。
@@ -54,7 +56,7 @@ Cloudflareのダッシュボードで次を設定します。リポジトリ側�
 3. アプリの Application Audience (AUD) Tag を [cloudflare.config.ts](../cloudflare.config.ts) の `MCP_ACCESS_AUD` に設定します。
 4. サービストークンは Zero Trust → Access controls → Service credentials → Service Tokens で相手ごとに発行します。Client Secret は作成時に一度だけ表示されます。クライアントは `CF-Access-Client-Id` / `CF-Access-Client-Secret` ヘッダーを付けて `POST https://amas.dev/mcp` へ送ります。
 
-Workerは注入されたJWTの署名、issuer、audience、有効期限を検証し、利用者は `email`、サービストークンは `common_name`（Client ID）で識別します。ヘッダーがある場合はCookieにフォールバックしません。`/auth/login` のAUDのトークンは `email` を持つ利用者だけを認め、`common_name` だけのトークンは `/mcp` 用アプリのものとしてだけ扱います。`CF-Access-Client-Id` を送ったのに検証済みのJWTが無いツール呼び出し（`tools/call`、期限切れ・取り消し・誤った秘密）は、公開ツールでも401で返し、匿名の読み取りにはしません。ブラウザーからの要求は `Sec-Fetch-Site` が `same-origin` か `none` のときだけ受け付けます。`MCP_ACCESS_AUD` が空・未設定ならサービストークン経路は無効で、公開読み取りと `/auth/login` のセッションだけが動きます。
+Workerは注入されたJWTの署名、issuer、audience、有効期限を検証し、利用者は `email`、サービストークンは `common_name`（Client ID）で識別します。ヘッダーがある場合はCookieにフォールバックしません。`MCP_ACCESS_AUD` が空・未設定ならサービストークン経路は無効で、公開読み取りと `/auth/login` のセッションだけが動きます。
 
 ### スコープ
 
@@ -62,18 +64,102 @@ Workerは注入されたJWTの署名、issuer、audience、有効期限を検証
 
 ```json
 [
-  { "identity": "owner@example.com", "scopes": ["publish"] },
-  { "identity": "サービストークンのClient ID", "scopes": ["draft-write"] }
+  { "identity": "サービストークンのClient ID", "scopes": ["draft-write"] },
+  { "identity": "/mcp 用アプリで認証した利用者の email", "scopes": ["draft-read"] }
 ]
 ```
 
-スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` で、上の段階は下の段階を含みます。取り消せない・外に見える操作（catalog の `consequentialHint` が真のツール。`publish_saved_post`・`delete_post`・`cleanup_unused_images`）は `publish` を要求します。ポータルのサービストークンは `draft-write` までにし、公開と削除はブラウザーの `/auth/login` のセッションから行います。対応付けのないアイデンティティは、`/auth/login` のセッションなら全スコープ、サービストークンなら読み取りだけを許します。未設定や解析できないJSONは対応付けなしとして扱われ、この既定に戻ります。形式が不正な要素と未知のスコープは無視します。
+スコープは弱い順に `read` < `draft-read` < `draft-write` < `publish` < `admin` で、上の段階は下の段階を含みます。ツールごとの段階は `src/server/mcp-auth.ts` の `toolScopes` に明示し、catalog の注釈からは導きません。
+
+| 段階          | ツール                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------- |
+| `read`        | `search_posts`・`list_posts`・`list_tags`・`get_post`・`get_post_outline`・`export_post` |
+| `draft-read`  | `list_images`・`export_original_image`・`list_drafts`・`get_draft`                       |
+| `draft-write` | `save_draft`・`create_draft`                                                             |
+| `publish`     | `publish_saved_post`                                                                     |
+| `admin`       | `delete_post`・`cleanup_unused_images`                                                   |
+
+消すと戻せない `delete_post`・`cleanup_unused_images` には `admin` が必要です。ブラウザーでは削除の前に確認を挟みますが、MCP には確認がないため、エージェントのトークンには `admin` を渡さないでおきます。ポータルのサービストークンは `draft-write` までにし、公開と削除はブラウザーの `/auth/login` のセッションから行います。
+
+対応付けは `/mcp` 用アプリのトークン（サービストークンの Client ID、または利用者の email）にだけ当てます。検証した email は小文字にそろえて照合・記録し、Client ID は大文字小文字を含めそのまま照合・記録します。対応付けのない `/mcp` 用トークン、未設定や解析できないJSONは読み取りだけになります。形式が不正な要素と未知のスコープは無視します。
+
+明示的な資格情報はヘッダーで検証し、Cookie では代用しません。両方のアプリの AUD を持つ場合、ヘッダーは `mcp`、Cookie は `login` を優先します。ヘッダーの資格情報を検証できない要求は、公開ツールでも401で返し、匿名の読み取りにはしません。`Cf-Access-Jwt-Assertion` ヘッダーの署名・期限・AUDを確かめられないときと、`CF-Access-Client-Id` を送ったのに検証済みのJWTが無いとき（期限切れ・取り消し・誤った秘密でAccessが受け付けなかった）が当たります。どのメソッドかを知るには本文が要るため、この判定は本文を読む前に行い、`initialize` や `tools/list` も含めて401（JSON-RPC のエラー、`id` は `null`）で返します。大きな本文でも413より先に401を返します。検証できない `CF_Authorization` Cookie はブラウザーが自動で送るものなので、匿名として扱います。
+
+`/auth/login` のセッションは、サイトの管理画面と同じく email を持つ利用者だけを管理者として扱い、常に全スコープ（`admin` まで）を許します。同じCookieで管理画面を使えるため、MCPだけを狭める対応付けは置きません。`/auth/login` のアプリに Service Auth を加えても、サービストークンは管理者になりません。
 
 Workerは対応付けを要求ごとに読むため、値を差し替えればWorkerの再デプロイなしで反映されます。ただし deploy の正本は `cloudflare.config.ts` なので、恒久的な対応付けは設定ファイルに書きます。ダッシュボードだけで変えた値は次の `pnpm deploy` で設定ファイルの値に戻ります。
 
-認証のない書き込みには401、スコープが足りない呼び出しには403を返します。認証済みでも対応付けのないサービストークンの書き込みは403です。
+資格情報が無い・検証できない呼び出しは HTTP 401 と JSON-RPC のエラー（`code: -32001`）で返します。資格情報は検証できたのに段階が足りない呼び出し（対応付けのないサービストークンの書き込みなど）は、MCP クライアントがツールのエラーとして表示できるよう、HTTP 200 の結果 `{"isError": true}` と本文 `FORBIDDEN: 権限が不足しています` で返します。
 
-Originヘッダーがある要求は同一生成元だけを受け付けます。ブラウザー外のMCPクライアントはOriginを送らず、`Content-Type: application/json` で送ります。`Content-Type` がフォーム系または無い要求は、ルートの前のCSRF検査が拒否します。
+`tools/list` は呼び出し元の段階で使えるツールだけを返します。匿名と対応付けのないトークンは `read` のツール、対応付けたトークンはその段階まで、`/auth/login` の利用者はすべてです。
+
+`/mcp` は `Content-Type: application/json` の要求だけを受け付けます。Originヘッダーがある要求は同一生成元だけを受け付け、ブラウザーからの要求は `Sec-Fetch-Site` が `same-origin` か `none` のときだけ受け付けます。`/auth/login` のCookieで認証する要求は、同一生成元のOriginを必須にします。ブラウザー外のMCPクライアントはヘッダー（Service Auth）で認証するため、Originを送らなくてかまいません。CORS には応じないため、別のサイトのページから動くMCPクライアントは公開ツールも使えません。本文は署名を検証できた資格情報（Access のヘッダーか Cookie。dev サーバーでは管理者 Cookie）があれば3,400,000バイトまで、なければ公開ツールに足りる16,384バイトまでで、`Content-Length` が超えていれば読まずに断ります。入力の実際の上限は catalog の `validateInput`（JSONにした入力が550,000 UTF-16単位まで、本文は `parsePostInput` で500,000単位まで）で、バイトの上限はそれを先に断らない大きさにしています。1単位は UTF-8 で最大3バイト、`\uXXXX` のエスケープ（Python の `json.dumps` の既定など）では6バイトなので、550,000 × 6 に外枠の余裕を足した値です。`POST /api/webmcp` も同じ2段階の上限で、大きな本文はサイトの管理者（`/auth/login` のセッション、dev では管理者 Cookie）にだけ許します。匿名でも `search_posts` は公開記事の本文全体を走査するため、Cloudflare の WAF で `POST /mcp` と `POST /api/webmcp` にレート制限を設定します（コードでは持ちません）。
+
+ツールが内部の理由（D1 や R2 の失敗など）で失敗したとき、その文言は `/auth/login` の利用者にだけ返し、サービストークンと匿名の呼び出しには `FAILED: 処理できませんでした` を返します。`/api/webmcp` も同じく、管理者以外には `FAILED`（処理できませんでした）だけを返します。保存・公開の検証で断ったもの（`ValidationError`）は理由ごと `REJECTED`、版の競合は `CONFLICT` で、どの呼び出し元にも返します。
+
+### サービストークンの取り消し
+
+サービストークンを取り消しても、Access が取り消し前に発行したJWT（`Cf-Access-Jwt-Assertion`）は有効期限まで署名の検証を通ります。WorkerはAccessの取り消し状態を照会しないため、そのJWTを控えた相手は期限までヘッダーに付けて再生できます。`CF-Access-Client-Id` による401は、クライアントがそのヘッダーを送り続けたときにしか効きません。
+
+- すぐに止めるには、`MCP_ACCESS_SCOPES` からそのアイデンティティを外します。Workerは要求ごとに読むため、外した時点で対応付けのない読み取りだけになります（ダッシュボードだけで変えた値は次の deploy で戻るため、設定ファイルからも外します）。
+- 再生できる期間の上限は、`/mcp` 用Accessアプリのセッション期間（JWTの有効期限）です。Cloudflare側の設定なので、短くしておきます。
+
+Workerでは発行時刻（`iat`）からの経過で断る検査をしていません。Accessが要求ごとに新しいJWTを発行するとは確かめられないためです。
+
+### 操作の記録（mcp_audit）
+
+`/mcp` の `draft-write` 以上のツール（`create_draft`・`save_draft`・`publish_saved_post`・`delete_post`・`cleanup_unused_images`）は、実行の前に D1 の `mcp_audit` に行を足し、実行の後にその結果を書きます（`0009_mcp_audit.sql`）。Workers Logs を切っているため、ログではなくこの表が記録の正本です。
+
+| 列                                | 内容                                                                                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operation_id`                    | 1回の操作で共通の識別子（分割した行の取得・保持に使用）                                                                                                     |
+| `at`                              | 行を足した時刻（実行の前）                                                                                                                                  |
+| `caller`                          | サービストークンの Client ID か email（資格情報を検証できた呼び出し元だけを記録する）                                                                       |
+| `origin`                          | 資格情報の出所。`mcp`（`/mcp` 用アプリ）、`login`（`/auth/login` のセッション）、`dev`（開発サーバーの管理者 Cookie）                                       |
+| `scope`                           | 呼び出し元に許した段階（`read`〜`admin`）                                                                                                                   |
+| `tool`・`post_id`                 | ツール名と記事ID（作成は実行の後に書く）                                                                                                                    |
+| `outcome`                         | `started`（結果未記録。実行中または結果不明）、`ok`、`failed`、`denied`                                                                                     |
+| `note`                            | 補足。失敗したツールのエラーコード、`warning`（削除後の画像整理の失敗）、`unchanged`（何も変えない保存）、`snapshot pruned`（合計の上限で前の状態を消した） |
+| `version`・`pinned`               | `version` は前の状態を記録した保存・公開が成功したときの新しい版。`pinned` は下書きの保存で消さない前の状態を示す印                                         |
+| `previous_json`・`previous_bytes` | 置き換える前の状態（JSON）とそのバイト数                                                                                                                    |
+
+- 入力を catalog で検証してから前の状態を読みます。入力が不正なら行を足しません。別名で指定された場合も、前の状態を読んだ記事の ID で実行します。
+- `save_draft` は作業下書きを重ねた内容（`get_draft` と同じ、`editing_state` を除く）を `editable` に残します。題・本文などが今の内容と同じ保存は前の状態を残さず `note` を `unchanged` にします。
+- `publish_saved_post` は公開で置き換わる記事本体（公開中の記事、未公開なら記事本体の下書き）を `base` に残します。
+- `delete_post` は `editable` と、作業下書きがあればその下の記事本体を `base` に残します。2つ合わせて1行（D1 の1行の上限に合わせて約1.8MB）に収まらなければ `base` と `editable` を別の行にします。2行は1行ずつ別の文にし、1つの batch（トランザクション）で足します。同じ `operation_id` の行は同時刻に記録し、容量・行数は各行の分を合算して操作単位で整理します。同じ優先度では操作内の最大の行IDが大きい順に残し、境界で片方だけ残すことはありません。
+- 置き換わる内容が1行に収まらない `save_draft`・`publish_saved_post`・`delete_post` は、何も変えずに `AUDIT_UNAVAILABLE` で断ります。保存入力の長さの上限（[文書仕様](tiptap-document-spec-v1.md) 第2章。ブラウザーの保存と MCP で共通）により、通常の記事は1行に収まります。上限ができる前に保存した長すぎる記事は、ブラウザーの編集画面でも上限内に縮めるまで保存できません。縮めてから操作します（公開・削除はブラウザーから行えば記録されません）。
+- 渡された `expectedVersion` が今の版と違うときや記事が無いときは、行を足さず、ツールも実行せずに `CONFLICT`・`NOT_FOUND` で断ります（前の状態を読んだ後に別の保存が版を合わせても、前の状態なしで実行されることはありません）。作業下書きがあるのに記事本体が見つからない場合も、公開・削除は `NOT_FOUND` で断ります。
+- 実行開始後に `CONFLICT`・`REJECTED`・`INVALID_INPUT`・`NOT_FOUND` で断った場合は、変更前の失敗と分かるため前の状態を消します。それ以外の失敗では途中まで進んだ可能性があるため残します。
+- `publish_saved_post`・`delete_post`・`cleanup_unused_images` と、内容を置き換える `save_draft`（前の状態を残す行があるもの）は、実行の前の行を足せなければ何も変えずに `AUDIT_UNAVAILABLE` で断ります。何も置き換えない `create_draft` と、`unchanged` の `save_draft` は行を足せなくても実行し、結果に `auditRecorded: false` を付けます（MCP だけの扱いで、ブラウザーの編集画面の保存は影響を受けません）。
+- 実行に成功しても結果の記録に失敗した場合、更新行数が実行前の行数と違う場合、必要な復旧用JSONが欠けている場合やバイト数が一致しない場合は、成功結果のまま `auditRecorded: false` と `warning` を返します。既存の警告も保持します。実行前の記録を確認し、書き込みは再実行しません。
+- 前の状態を読めない（D1 の読み取りや記事の解読に失敗した）ときは、記録の失敗（`AUDIT_UNAVAILABLE`）とは区別し、その失敗をそのまま返します（管理者本人以外には一般的な文言）。
+- 記事を消した後の配信用画像の整理に失敗しても、削除は成功として結果に `warning` を付けて返します（再試行させない）。残った配信用画像は毎時の定期処理が回収します。
+- 資格情報を検証できた呼び出し元が段階の不足（`FORBIDDEN`）で断られた書き込みの試みは、前の状態なしの `denied` 行として残します。呼び出し元ごとに直近1分に20行を超える拒否は残さず（上限の確認と挿入は1つの文で行い、同時の要求でも超えません）、拒否の行は呼び出し元ごとに新しい100行までにします。拒否の行は同じ呼び出し元の拒否の行だけを押し出し、書き込みや他の呼び出し元の記録を消しません。
+- 匿名の呼び出しと、資格情報を検証できない呼び出し（`UNAUTHORIZED`）は残しません。`/mcp` はだれでも届くため、資格情報なしで D1 への書き込みを起こせないようにしています。
+- `started` は結果の記録が未完了の操作です。処理停止と結果更新の失敗を区別できず、記事の変更が済んでいる可能性があります。経過時間から失敗を推定せず、再実行前に記事の現状と記録を照合します。実行終了を保証する短い期限はないため、結果が記録されるか通常の保持期限を過ぎるまで、操作の全行と復旧用JSONを容量・行数による整理から保護します。
+- 書き込みの記録前に古い操作を整理します。拒否の記録後にも保持期限と拒否の行数を確認します。定期削除は行わず、操作内の最新の `at` から30日を過ぎた操作は、未完了のものも含めて次の整理時にまとめて削除します。
+  - 復旧用JSONはUTF-8のバイト数に1行あたり1,000バイトを加え、全体で50,000,000バイトまでです。管理者本人・固定分・未完了分も数えます。整理に失敗した場合も、同一batch内の各INSERTで自分の操作ID以外の既存分と今回の全断片の合計を確認します。上限を超える場合は全断片を見送り、復旧用記録が必要な操作は `AUDIT_UNAVAILABLE` で断ります。
+  - 未完了分を確保し、完了分は公開・削除、固定した下書き、その他の順に優先し、同じ優先度では新しい操作を残します。整理した行は `note` に `snapshot pruned` を足します。下書きの作成・保存では公開・削除と固定分を保護し、公開・削除・画像整理の際は完了した固定分も整理の対象です。
+  - `save_draft` で管理者本人（`login`・`dev`）が置き換える前の状態は常に固定します。`mcp` では、同じ記事・呼び出し元・出所・段階で保存または公開に成功した記録の `version` が、置き換える版と一致する場合だけ固定しません。`create_draft` と `unchanged` の保存は、結果に版があっても記録の `version` は空です。
+  - `mcp` の固定分は呼び出し元ごとに20MB（1行ごとの加算分を含む）までです。段階が変わっても合算し、`login`・`dev` の分は含めません。固定分を追加すると上限を超える `save_draft` は、何も変えずに `AUDIT_UNAVAILABLE` で断ります（判定と挿入は1つの文）。
+  - 前の状態を持たない行（拒否以外）は未完了分を先に数え、残りは新しい順に計200行まで残します。未完了分だけで上限を超える間は、結果記録または期限切れ後の整理まで超過します。`publish_saved_post`・`delete_post`・`cleanup_unused_images` の行と、それ以外の行を別々に数えます。前の状態を持つ行はこの上限では消えません。そのため、`draft-write` のトークンが失敗する呼び出しや何も変えない保存を重ねても、手で戻すための前の状態と、公開・削除・掃除の記録は押し出されません。一方、前の状態を持たない下書きの行（`create_draft` の記録など）は、同じトークンの安い呼び出しで古いものから押し出されます。
+- 整理はツールの実行前なので、保存が後で失敗しても、整理で消えた前の状態は戻りません。トークンの漏えいが疑われるときは、`previous_json` が消える前に記録を取り出してから対応付けを外します。
+- 成功した書き込みは `{"event":"mcp.write",...}` の1行としてもログに出します（`wrangler tail` で受けるときのため）。
+- ブラウザーの編集画面からの保存（`/api/posts/[id]`）とブラウザーの WebMCP（`/api/webmcp`）は記録しません。
+
+本番の記録を読む例です。
+
+```sh
+cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --sql "SELECT id,operation_id,at,caller,origin,scope,tool,post_id,outcome,note,previous_bytes FROM mcp_audit ORDER BY id DESC LIMIT 20"
+```
+
+上書きや削除を手で戻すときは、対象行と同じ `operation_id` の全行から `previous_json` を取り出します。作業下書きのある記事の削除では、1行または2行に `base` と `editable` の両方があることを確認し、`editable` または `base` の題・本文（`body` は Tiptap JSON）などをブラウザーの編集画面か `save_draft` で書き戻します。
+
+```sh
+cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --sql "SELECT id,previous_json FROM mcp_audit WHERE operation_id=(SELECT operation_id FROM mcp_audit WHERE id=123) ORDER BY id"
+```
+
+本文が参照する配信用画像（`/images/variants/...`）は、記事を消したり別の本文で上書きしたりして参照がなくなると、猶予の後に定期処理が R2 と台帳から消します。元画像は消しません。そのため `previous_json` の本文を書き戻しても、画像のノードが既に消えた配信用画像を指していることがあります。書き戻す前に、本文の配信用画像が `list_images` の `variants` に残っているかを確かめます。消えていれば、該当する版の `editable.variantOriginals` または `base.variantOriginals` で配信用IDに対応する元画像IDを確認します。これは記録時の `media_variants` で `ready` の元画像IDを確認できた参照だけの対応表で、JSONの容量に含みます。旧記録で項目がない場合、空の対応表、対応のないIDはいずれも元画像不明です。記事履歴や順番から推定しません。対応が確認できた元画像を `/manage/images` から取り出し、ブラウザーの編集画面でその画像を挿入し直して配信用画像を作り直してから保存します（配信用画像への変換はブラウザーで行うため、`save_draft` だけでは作り直せません）。数式・Mermaid の描画も同じく編集画面で描画を保存し直します。
 
 旧 `MCP_CLIENTS` シークレットと `Authorization: Bearer` トークンは不要になりました。登録していれば削除してよい。
 
@@ -94,7 +180,7 @@ Workers Buildsを使う場合のコマンドは次の組み合わせです。Nod
 | ビルド   | `pnpm run build`        |
 | デプロイ | `pnpm run deploy:built` |
 
-マイグレーションは `0001`（初期スキーマ）、`0002`・`0003`（WebMCPリクエスト管理）、`0004`〜`0007`（メディア台帳統合・関連履歴・回収猶予・旧表削除）、`0008`（作業下書き・下書きメディア参照）です。既に適用したマイグレーションを変更しても適用済みDBは更新されません。以後のスキーマ変更は追加マイグレーションで行います。
+マイグレーションは `0001`（初期スキーマ）、`0002`・`0003`（WebMCPリクエスト管理）、`0004`〜`0007`（メディア台帳統合・関連履歴・回収猶予・旧表削除）、`0008`（作業下書き・下書きメディア参照）、`0009`（MCPの操作の記録）、`0010`（保存試行の識別）です。既に適用したマイグレーションを変更しても適用済みDBは更新されません。以後のスキーマ変更は追加マイグレーションで行います。
 
 WorkerのロールバックはDBを巻き戻しません。旧Workerと互換性を保つスキーマ変更を先に適用します。初期開発時の旧スキーマの破棄や `db:reset:local` を、本番の更新手順として使いません。seedの本番投入も公開コマンドには含みません。
 

@@ -1,3 +1,5 @@
+import { POST_LIMITS } from "../content/post-limits";
+
 /**
  * Tool contract shared by browser registration, server validation and maintenance.
  * Descriptions default to a shared common text and may be overridden per surface (webmcp / mcp).
@@ -22,7 +24,10 @@ const string = (description: string, maxLength = 500): Field => ({
 });
 const integer: Field = { type: "integer", minimum: 0, maximum: 10000 };
 const identifier = string("記事IDまたはURL別名", 200);
-const state = string("get_editor_stateが返したstateToken。入力競合を検出する", 64);
+const state = string(
+  "get_editor_stateが返したstateToken。記事ID・保存版・編集内容・選択範囲の競合を検出する",
+  64,
+);
 const savedVersion = string("get_postまたはget_draftのversion", 100);
 function tool<Name extends string>(
   name: Name,
@@ -73,7 +78,8 @@ export const catalog = [
       tag: string("完全一致タグ", 100),
       from: string("公開日の下限 YYYY-MM-DD", 10),
       to: string("公開日の上限 YYYY-MM-DD", 10),
-      cursor: string("前の検索結果のnext", 1000),
+      // next は最後の記事の日時・IDと、検索条件の短いハッシュだけを持つ（条件の長さや文字に依らない）。
+      cursor: string("前の検索結果のnext", 200),
     },
   ),
   tool("list_posts", "公開記事の一覧。cursorで続きを取得。", "public", "server", {
@@ -83,6 +89,7 @@ export const catalog = [
     "get_post",
     {
       common: "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。",
+      mcp: "記事と正規URL、版、Markdown、Tiptap JSONを取得。draft-read 以上では未公開の保存済み下書きを返す（公開中の本文と違うことがある）。",
       webmcp:
         "保存済み記事と正規URL、版、Markdown、Tiptap JSONを取得。編集中の内容はget_editor_stateを使う。",
     },
@@ -140,7 +147,10 @@ export const catalog = [
   ),
   tool(
     "export_original_image",
-    "元画像を取得できる同一サイトの認証付きダウンロードURLを返す。",
+    {
+      common: "元画像を取得できる同一サイトの認証付きダウンロードURLを返す。",
+      mcp: "元画像の同一サイトのダウンロードURLを返す。URLの取得には /auth/login のログインが必要で、サービストークンでは取得できない。",
+    },
     "manager",
     "server",
     { originalId: string("元画像ID", 100) },
@@ -163,16 +173,21 @@ export const catalog = [
   ),
   tool(
     "save_draft",
-    "記事の作業下書きを更新する（公開版は変更しない）。省略した項目は現在の内容を維持。expectedVersionはget_postまたはget_draftのversion。",
+    {
+      common:
+        "記事の作業下書きを更新する（公開版は変更しない）。省略した項目は現在の内容を維持。expectedVersionはget_postまたはget_draftのversion。",
+      webmcp:
+        "記事の作業下書きを更新する（公開版は変更しない）。省略項目は維持。expectedVersionはget_postまたはget_draftのversion。画面に開いている記事はupdate_draftとsave_postを使う。",
+    },
     "manager",
     "server",
     {
       identifier,
       expectedVersion: savedVersion,
-      title: string("タイトル", 200),
-      subtitle: string("副題", 5000),
-      description: string("説明", 5000),
-      tags: { type: "array", items: string("タグ", 100) },
+      title: string("タイトル", POST_LIMITS.title),
+      subtitle: string("副題", POST_LIMITS.subtitle),
+      description: string("説明", POST_LIMITS.description),
+      tags: { type: "array", items: string("タグ", POST_LIMITS.tag) },
       alias: string("URL別名", 200),
       publishedAt: string("公開日 YYYY-MM-DD", 10),
       body: { type: "object" },
@@ -186,7 +201,8 @@ export const catalog = [
       common:
         "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。",
       webmcp:
-        "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。expectedVersionはget_postまたはget_draftのversion。",
+        "保存済みの作業下書きを検証して公開／更新する。ブラウザでは対象の確認が必要。画面に開いている記事はpublish_postを使う。expectedVersionはget_postまたはget_draftのversion。",
+      mcp: "保存済みの作業下書きを検証して公開／更新する。expectedVersionはget_postまたはget_draftのversion。数式・Mermaid・新しい画像を含む本文は、ブラウザーの編集画面で描画を保存してからでないと公開できない（REJECTED）。",
     },
     "manager",
     "server",
@@ -237,10 +253,10 @@ export const catalog = [
     "browser",
     {
       expectedState: state,
-      title: string("タイトル", 200),
-      subtitle: string("副題", 5000),
-      description: string("説明", 5000),
-      tags: { type: "array", items: string("タグ", 100) },
+      title: string("タイトル", POST_LIMITS.title),
+      subtitle: string("副題", POST_LIMITS.subtitle),
+      description: string("説明", POST_LIMITS.description),
+      tags: { type: "array", items: string("タグ", POST_LIMITS.tag) },
       alias: string("URL別名", 200),
       publishedAt: string("公開日 YYYY-MM-DD", 10),
       body: { type: "object" },
@@ -294,7 +310,6 @@ export const catalog = [
       common: "既存の配信画像を使う。list_imagesのvariantIdを使用。",
       webmcp:
         "既存の配信画像を現在の記事の選択位置へ挿入（未保存）。list_imagesのvariantIdを使用。",
-      mcp: "既存の配信画像の配信URLを返す（記事への挿入はしない）。list_imagesのvariantIdを使用。expectedStateはサーバー実行では使われない。",
     },
     "editor",
     "browser",
@@ -317,6 +332,19 @@ export class ToolError extends Error {
     super(message);
   }
 }
+/** 入れ子の深さの上限。再帰で処理する変換やDBの JSON 関数がスタックを使い切らないようにする。 */
+const MAX_DEPTH = 100;
+/** 値の入れ子が上限以内か。再帰せずに数える。 */
+function withinDepth(value: unknown): boolean {
+  const stack: [unknown, number][] = [[value, 1]];
+  while (stack.length) {
+    const [current, depth] = stack.pop()!;
+    if (!current || typeof current !== "object") continue;
+    if (depth > MAX_DEPTH) return false;
+    for (const child of Object.values(current)) stack.push([child, depth + 1]);
+  }
+  return true;
+}
 function check(field: Field, item: unknown): boolean {
   if (field.type === "array")
     return (
@@ -324,7 +352,8 @@ function check(field: Field, item: unknown): boolean {
       item.length <= 1000 &&
       item.every((part) => !field.items || check(field.items, part))
     );
-  if (field.type === "object") return !!item && typeof item === "object" && !Array.isArray(item);
+  if (field.type === "object")
+    return !!item && typeof item === "object" && !Array.isArray(item) && withinDepth(item);
   if (field.type === "integer")
     return (
       Number.isInteger(item) &&
@@ -351,7 +380,7 @@ export function validateInput(name: string, value: unknown): Input {
     if (!field || !check(field, item))
       throw new ToolError("INVALID_INPUT", `${key}の形式が不正です`);
   }
-  if (JSON.stringify(input).length > 550_000)
+  if (JSON.stringify(input).length > POST_LIMITS.total)
     throw new ToolError("INVALID_INPUT", "入力が長すぎます");
   return input;
 }

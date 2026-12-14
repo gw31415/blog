@@ -116,6 +116,8 @@ export function registerTools(
 export interface EditorBridge {
   dirty(): boolean;
   editing(): boolean;
+  /** 編集画面で開いている記事のID。 */
+  postId(): string;
 }
 let editor: EditorBridge | undefined;
 export function setEditorBridge(value: EditorBridge) {
@@ -132,6 +134,30 @@ export function confirmAction(message: string, signal?: AbortSignal) {
 function canLeave() {
   if (editor?.dirty())
     throw new ToolError("UNSAVED_CHANGES", "未保存の変更があります。保存してから移動してください");
+}
+function currentArticleId() {
+  const mount = document.querySelector<HTMLElement>("[data-editor-mount]");
+  const mountedId = mount?.dataset.webmcpArticleId;
+  const bridgeId = editor?.postId();
+  if (
+    (mount && !mountedId) ||
+    (editor && !bridgeId) ||
+    (mountedId && bridgeId && mountedId !== bridgeId) ||
+    (!mountedId && !bridgeId && /^\/blog\/[^/]+\/?$/.test(window.location.pathname))
+  )
+    throw new ToolError("BUSY", "記事の読み込みが完了してから実行してください");
+  return mountedId ?? bridgeId;
+}
+// 取得・確認中に編集画面が切り替わることがある。保存済みの版を画面の外から進めない。
+function guardEditor(id: string, publishing: boolean) {
+  if (publishing) canLeave();
+  if (currentArticleId() === id)
+    throw new ToolError(
+      "BUSY",
+      publishing
+        ? "この記事は編集画面で開いています。編集画面のpublish_postで公開してください"
+        : "この記事は編集画面で開いています。編集画面のupdate_draftとsave_postで保存してください",
+    );
 }
 export function registerSiteTools(manager: boolean, navigate: (url: string) => Promise<unknown>) {
   return registerTools(
@@ -156,12 +182,21 @@ export function registerSiteTools(manager: boolean, navigate: (url: string) => P
         await navigate(responseText(result, "url"));
         return result;
       }
-      if (name === "publish_saved_post") {
+      if (name === "save_draft" || name === "publish_saved_post") {
+        const publishing = name === "publish_saved_post";
+        if (publishing) canLeave();
+        const currentId = currentArticleId();
+        if (!publishing && !currentId) return remote(name, input, signal);
         const post = await remote("get_draft", { identifier: input.identifier }, signal);
-        if (responseText(post, "version") !== input.expectedVersion)
-          throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
-        confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
-        return remote(name, input, signal);
+        const id = responseText(post, "id");
+        if (publishing) {
+          guardEditor(id, publishing);
+          if (responseText(post, "version") !== input.expectedVersion)
+            throw new ToolError("CONFLICT", "記事が変更されています。再取得してください");
+          confirmAction(`「${responseText(post, "title")}」を公開します。よろしいですか？`, signal);
+        }
+        guardEditor(id, publishing);
+        return remote(name, { ...input, identifier: id }, signal);
       }
       if (name === "delete_post") {
         canLeave();

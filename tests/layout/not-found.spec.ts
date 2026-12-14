@@ -35,7 +35,8 @@ async function expectErrorPage(page: Page, title: string, description?: string) 
 }
 
 const NOT_FOUND_LEAD = "URLが間違っているか、ページが移動・削除された可能性があります。";
-const ARTICLE_LEAD = "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。";
+const ARTICLE_LEAD =
+  "URLが間違っているか、記事のURLが変わった、または記事が削除・非公開になった可能性があります。";
 
 /** The stamp is decoration: the heading and the status line already say it. */
 async function expectStamp(page: Page, present: boolean) {
@@ -57,6 +58,22 @@ test.describe("unmatched URLs", () => {
     await expectErrorPage(page, "ページが見つかりません", NOT_FOUND_LEAD);
     await expectStamp(page, true);
     await expect(page.locator("#journal .postmark")).not.toContainText("404");
+  });
+
+  test("the narrow error page puts recovery before the postal annotation", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto(missingPage);
+
+    const recovery = page.getByRole("link", { name: "記事一覧へ" });
+    const stamp = page.locator("#journal .postmark");
+    const recoveryBox = await recovery.boundingBox();
+    const stampBox = await stamp.boundingBox();
+    expect(recoveryBox).not.toBeNull();
+    expect(stampBox).not.toBeNull();
+    if (!recoveryBox || !stampBox) return;
+    expect(recoveryBox.height).toBeGreaterThanOrEqual(44);
+    expect(recoveryBox.y + recoveryBox.height).toBeLessThanOrEqual(stampBox.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
   test("2: a trailing slash is a 404, not a redirect", async ({ page, request }) => {
@@ -399,8 +416,8 @@ test("keyboard: skip link, then the way on, with a visible focus ring", async ({
 });
 
 for (const [width, height, inset] of [
-  [390, 844, 20],
-  [1280, 800, 68],
+  [390, 844, 21],
+  [1280, 800, 45],
 ] as const) {
   test(`12: layout at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
@@ -416,7 +433,7 @@ for (const [width, height, inset] of [
         "#journal .status",
         ".page-footer",
       ].map((selector) => document.querySelector(selector)!.getBoundingClientRect().toJSON());
-      // --red and --link are scoped to the theme, not :root: resolve them inside it.
+      // --link is scoped to the theme, not :root.
       const probe = document.createElement("span");
       document.querySelector("#journal .actions")!.appendChild(probe);
       const resolve = (token: string) => {
@@ -446,7 +463,7 @@ for (const [width, height, inset] of [
           a.getBoundingClientRect().toJSON(),
         ),
         link,
-        action: { color: action.color, fontSize: action.fontSize, textAlign: action.textAlign },
+        action: { color: action.color, fontSize: action.fontSize },
         leadStyle: { fontSize: lead.fontSize, textWrap: lead.textWrap },
         statusSize: status.fontSize,
         stampStyle: {
@@ -468,38 +485,35 @@ for (const [width, height, inset] of [
     expect(m.footer.bottom).toBeLessThanOrEqual(m.innerHeight + 1);
     expect(m.footer.top).toBeGreaterThan(m.actions[m.actions.length - 1].bottom);
 
-    // Lead, status and links share the h1's inset (20px <= 600, 68px >= 601), defined once.
+    // The heading, explanation, recovery link, and stamp start on the letter's text edge.
     expect(Math.abs(m.h1Text - m.journal.left - inset)).toBeLessThanOrEqual(1);
     expect(Math.abs(m.lead.left - m.h1Text)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.status.left - m.h1Text)).toBeLessThanOrEqual(1);
     for (const action of m.actions) expect(Math.abs(action.left - m.h1Text)).toBeLessThanOrEqual(1);
-    // The stamp is left-aligned with them (rotation moves its box edge by a few px).
-    expect(Math.abs(m.stamp.left - m.h1Text)).toBeLessThanOrEqual(8);
+    expect(Math.abs(m.stamp.left - m.h1Text)).toBeLessThanOrEqual(1);
     expect(m.stamp.left).toBeGreaterThanOrEqual(0);
-    expect(m.stamp.right).toBeLessThanOrEqual(m.clientWidth);
-    // Order: lead, stamp, status line, then the links.
-    expect(m.stamp.top).toBeGreaterThan(m.lead.bottom - 1);
-    expect(m.status.top).toBeGreaterThan(m.stamp.bottom - 8);
-    expect(m.actions[0].top).toBeGreaterThan(m.status.bottom - 1);
+    expect(m.status.right).toBeLessThanOrEqual(m.clientWidth);
 
-    // The way on is the site's link colour at body size, left-aligned.
+    // Recovery comes before the technical annotation; the stamp and status share a row.
+    expect(m.actions[0].top).toBeGreaterThanOrEqual(m.lead.bottom);
+    expect(m.stamp.top).toBeGreaterThan(m.actions[m.actions.length - 1].bottom);
+    expect(m.status.left).toBeGreaterThan(m.stamp.right);
+    expect(
+      Math.abs((m.status.top + m.status.bottom - m.stamp.top - m.stamp.bottom) / 2),
+    ).toBeLessThanOrEqual(1);
+    expect(parseFloat(m.statusSize)).toBeLessThan(parseFloat(m.leadStyle.fontSize));
+
+    // The way on is the site's link colour at body size.
     expect(m.action.color).toBe(m.link);
     expect(m.action.fontSize).toBe(m.leadStyle.fontSize);
     expect(m.leadStyle.textWrap).toBe("pretty");
 
-    // Stamp: square corners, full-strength ink, about -4deg, no blend, no motion.
+    // Stamp: square corners, full-strength ink, no tilt, no blend, no motion.
     expect(m.stampStyle.radius).toBe("0px");
     expect(m.stampStyle.opacity).toBe("1");
     expect(m.stampStyle.blend).toBe("normal");
     expect(m.stampStyle.animationName).toBe("none");
     expect(m.stampStyle.transitionDuration).toBe("0s");
-    const [a, b] = m.stampStyle.transform
-      .replace(/matrix\(|\)/g, "")
-      .split(",")
-      .map(Number);
-    const degrees = (Math.atan2(b, a) * 180) / Math.PI;
-    expect(degrees).toBeGreaterThan(-5);
-    expect(degrees).toBeLessThan(-3);
+    expect(m.stampStyle.transform).toBe("none");
 
     // Tap targets are at least 44px tall on a phone.
     if (width <= 600)

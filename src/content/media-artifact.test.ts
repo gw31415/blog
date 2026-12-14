@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { parseArtifactLayout } from "./media-artifact";
+import { parseArtifactLayout, parseSvgArtifact } from "./media-artifact";
+import { ValidationError } from "./validation-error";
 
 it("reads finite math metrics and preserves negative baseline offsets", () => {
   expect(parseArtifactLayout('{"widthEm":2,"heightEm":1,"verticalAlignEm":-0.25}')).toEqual({
@@ -19,4 +20,18 @@ it.each([
   '{"mathml":12}',
 ])("rejects invalid saved layout %s", (json) => {
   expect(() => parseArtifactLayout(json)).toThrow();
+});
+
+it("classifies incomplete submitted rendering as correctable input", () => {
+  expect(() => parseSvgArtifact("<svg/>", "mermaid")).toThrow(ValidationError);
+  expect(() => parseSvgArtifact("<svg>", "mermaid")).toThrow(ValidationError);
+});
+
+it("treats invalid persisted MathML as a stored artifact failure", () => {
+  expect(() => parseArtifactLayout('{"mathml":"<math>"}')).toThrow(
+    expect.objectContaining({
+      constructor: Error,
+      cause: expect.any(ValidationError),
+    }),
+  );
 });

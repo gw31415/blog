@@ -12,6 +12,8 @@ const virtualKeyboardViewportStyles = css`
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: contain;
+    scroll-padding-block: var(--scroll-header-height, 0px)
+      var(--virtual-keyboard-bottom-height, 0px);
   }
 
   &[data-internal-scroll][data-virtual-keyboard-open] {

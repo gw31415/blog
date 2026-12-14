@@ -1,13 +1,15 @@
 import { withDraftRequest, REQUEST_SAFETY_TTL_MS } from "./webmcp-request";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { executeServerTool, searchPosts, outline, serverToolNames } from "./webmcp";
 import { savePostContent, findPost } from "./posts";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT } from "../content/document";
 import { catalog, ToolError } from "../webmcp/catalog";
 import { DEV_MANAGER_COOKIE, isDevServer } from "~/dev/manager";
 import { isRecord } from "../content/record";
+import { onPost } from "../routes/api/webmcp/index";
+import { ANONYMOUS_BODY_BYTES, MAX_BODY_BYTES } from "./request-body";
 vi.mock("~/dev/manager", () => ({
   DEV_MANAGER_COOKIE: "blog_dev_manager",
   isDevServer: vi.fn(() => false),
@@ -29,6 +31,7 @@ function setup() {
     "0006_media_lease_grace.sql",
     "0007_retire_legacy_media.sql",
     "0008_post_drafts.sql",
+    "0010_post_save_token.sql",
   ])
     sql.exec(readFileSync("migrations/" + file, "utf8"));
   class Statement {
@@ -411,7 +414,78 @@ it("saves working drafts without touching the published revision and publishes o
   expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(target)?.n).toBe(0);
 });
 
-it("reports version and alias conflicts as CONFLICT and passes other validation errors through", async () => {
+it("reports canonical URLs for the revision each save and publication committed", async () => {
+  const { db, sql, insert } = setup();
+  const id = postId("64");
+  insert(id, "published", "公開する題名");
+  sql.prepare("UPDATE posts SET canonical_alias=? WHERE id=?").run("published-url", id);
+  const event = toolEvent(db);
+  const original = record(await executeServerTool(event, "get_draft", { identifier: id }, manager));
+  const first = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      {
+        identifier: id,
+        expectedVersion: text(original.version),
+        alias: "next-url",
+      },
+      manager,
+    ),
+  );
+  const second = record(
+    await executeServerTool(
+      event,
+      "save_draft",
+      {
+        identifier: id,
+        expectedVersion: text(first.version),
+        title: "次の題名",
+      },
+      manager,
+    ),
+  );
+  expect(first.url).toBe("/blog/published-url");
+  expect(second.url).toBe("/blog/published-url");
+
+  const batch = db.batch.bind(db);
+  const spy = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+    const result = await batch(statements);
+    const published = await findPost(db, id, false);
+    if (!published) throw new Error("expected published revision");
+    await savePostContent(db, id, {
+      formatVersion: 2,
+      contentSchemaVersion: CONTENT_SCHEMA_VERSION,
+      bodyFormat: "tiptap-json",
+      expectedVersion: published.updated_at,
+      intent: "save",
+      title: published.title,
+      body: published.body,
+      alias: "future-draft-url",
+    });
+    return result;
+  });
+  try {
+    const published = record(
+      await executeServerTool(
+        event,
+        "publish_saved_post",
+        {
+          identifier: id,
+          expectedVersion: text(second.version),
+        },
+        manager,
+      ),
+    );
+    expect(published.url).toBe("/blog/next-url");
+    expect((await findPost(db, id, false))?.updated_at).toBe(published.version);
+    expect((await findPost(db, id, true))?.canonical_alias).toBe("future-draft-url");
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("keeps version conflicts, alias input errors, and validation rejections distinct", async () => {
   const { db, sql } = setup(),
     event = toolEvent(db);
   const missing = postId("FFF");
@@ -441,18 +515,147 @@ it("reports version and alias conflicts as CONFLICT and passes other validation 
       { identifier: b, expectedVersion: await version(b), alias: "same-name" },
       manager,
     ),
-  ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("エイリアス") });
+  ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("URL別名") });
   expect(sql.prepare("SELECT canonical_alias FROM post_drafts WHERE id=?").get(b)).toBeUndefined();
-  // 公開前の検証は保存・公開のメッセージのまま伝える。競合ではないため ToolError にしない。
+  // 公開前の検証は保存・公開のメッセージのまま、競合とは別の REJECTED で伝える。
   const emptyTitle = { identifier: a, expectedVersion: await version(a) };
   const failure = await executeServerTool(event, "publish_saved_post", emptyTitle, manager).catch(
     (error: unknown) => error,
   );
-  expect(failure).toBeInstanceOf(Error);
-  expect(failure).not.toBeInstanceOf(ToolError);
-  expect(failure).toMatchObject({ message: "公開時はタイトルが必要です（200文字以内）" });
+  expect(failure).toBeInstanceOf(ToolError);
+  expect(failure).toMatchObject({
+    code: "REJECTED",
+    message: "公開時はタイトルが必要です（200文字以内）",
+  });
   expect(sql.prepare("SELECT status FROM posts WHERE id=?").get(a)).toEqual({ status: "draft" });
   expect(sql.prepare("SELECT count(*) AS n FROM post_drafts WHERE id=?").get(a)?.n).toBe(1);
+  // 検証の失敗（ValidationError）だけを REJECTED にする。別名や公開日の形式も同じ。
+  for (const [values, message] of [
+    [{ alias: "Not An Alias" }, /^エイリアスは/],
+    [{ publishedAt: "2026-02-30" }, /^公開日を確認してください$/],
+  ] as const)
+    await expect(
+      executeServerTool(
+        event,
+        "save_draft",
+        { identifier: a, expectedVersion: await version(a), ...values },
+        manager,
+      ),
+    ).rejects.toMatchObject({ code: "REJECTED", message: expect.stringMatching(message) });
+});
+
+it("keeps failures that are not validation out of REJECTED", async () => {
+  const { db } = setup(),
+    event = toolEvent(db);
+  const id = text(
+    record(await executeServerTool(event, "create_draft", { requestId: "internal" }, manager)).id,
+  );
+  const expectedVersion = text(
+    record(await executeServerTool(event, "get_draft", { identifier: id }, manager)).version,
+  );
+  // D1 の失敗や不具合の文言（D1_ などの印を持たないものも）を、利用者向けの検証の拒否として返さない。
+  vi.spyOn(db, "batch").mockRejectedValueOnce(new Error("internal detail"));
+  const failure = await executeServerTool(
+    event,
+    "save_draft",
+    { identifier: id, expectedVersion, title: "保存" },
+    manager,
+  ).catch((error: unknown) => error);
+  expect(failure).not.toBeInstanceOf(ToolError);
+  expect(failure).toMatchObject({ message: "internal detail" });
+});
+
+/** /api/webmcp の疑似 event。dev の管理者 Cookie で管理者を表す。 */
+function route(db: D1Database, body: string, options: { manager?: boolean } = {}) {
+  const sent: { status: number; body: unknown }[] = [];
+  const event = {
+    platform: { env: { DB: db } },
+    env: { get: () => undefined },
+    url: new URL("https://blog.example/api/webmcp"),
+    request: new Request("https://blog.example/api/webmcp", {
+      method: "POST",
+      headers: { Origin: "https://blog.example", "Content-Type": "application/json" },
+      body,
+    }),
+    sharedMap: new Map(),
+    headers: new Headers(),
+    cookie: {
+      get: (name: string) =>
+        options.manager && name === DEV_MANAGER_COOKIE ? { value: "1" } : null,
+    },
+    json: (status: number, value: unknown) => sent.push({ status, body: value }),
+    error: (status: number, message: string) => Object.assign(new Error(message), { status }),
+  };
+  // eslint-disable-next-line typescript/no-unsafe-type-assertion
+  return { event: event as unknown as Parameters<typeof onPost>[0], sent };
+}
+const call = (name: string, input: unknown) => JSON.stringify({ name, input });
+
+describe("WebMCP route", () => {
+  it("bounds the body before reading it, by whether the caller is the manager", async () => {
+    vi.mocked(isDevServer).mockReturnValue(true);
+    const { db } = setup();
+    const padded = call("search_posts", {}).padEnd(ANONYMOUS_BODY_BYTES + 1);
+    const anonymous = route(db, padded);
+    await onPost(anonymous.event);
+    expect(anonymous.sent).toEqual([
+      {
+        status: 413,
+        body: { ok: false, error: { code: "INVALID_INPUT", message: "入力が長すぎます" } },
+      },
+    ]);
+    const small = route(db, call("search_posts", {}).padEnd(ANONYMOUS_BODY_BYTES));
+    await onPost(small.event);
+    expect(small.sent).toEqual([
+      { status: 200, body: { ok: true, data: { items: [], next: null } } },
+    ]);
+    // 管理者は catalog が受け付ける大きさ（3バイトの文字で埋めた入力）まで送れる。
+    const large = route(db, call("search_posts", {}).padEnd(1_000_000), { manager: true });
+    await onPost(large.event);
+    expect(large.sent).toMatchObject([{ status: 200, body: { ok: true } }]);
+    const tooLarge = route(db, call("search_posts", {}).padEnd(MAX_BODY_BYTES + 1), {
+      manager: true,
+    });
+    await onPost(tooLarge.event);
+    expect(tooLarge.sent).toMatchObject([{ status: 413 }]);
+  });
+
+  it("returns internal failure text only to the manager", async () => {
+    vi.mocked(isDevServer).mockReturnValue(true);
+    const { db } = setup();
+    // D1 の失敗の代わり。内部の文言を持つ ToolError 以外の失敗。
+    const prepare = vi.spyOn(db, "prepare").mockImplementation(() => {
+      throw new Error("internal detail");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const anonymous = route(db, call("search_posts", {}));
+    await onPost(anonymous.event);
+    expect(anonymous.sent).toEqual([
+      {
+        status: 400,
+        body: { ok: false, error: { code: "FAILED", message: "処理できませんでした" } },
+      },
+    ]);
+    const owner = route(db, call("search_posts", {}), { manager: true });
+    await onPost(owner.event);
+    expect(owner.sent).toEqual([
+      { status: 400, body: { ok: false, error: { code: "FAILED", message: "internal detail" } } },
+    ]);
+    error.mockRestore();
+    prepare.mockRestore();
+    // ToolError は利用者向けの文言なので、だれにでも返す。
+    const invalid = route(db, call("search_posts", { from: "x" }));
+    await onPost(invalid.event);
+    expect(invalid.sent).toEqual([
+      {
+        status: 400,
+        body: {
+          ok: false,
+          error: { code: "INVALID_INPUT", message: "fromは YYYY-MM-DD の日付です" },
+        },
+      },
+    ]);
+  });
 });
 
 it("keeps the Access check for the browser route and replaces it when access is supplied", async () => {

@@ -116,12 +116,25 @@ function directive(name: "callout" | "details" | "figure") {
           dom.dataset.articleNode = "figure";
           const field = createFigureField(document);
           const image = document.createElement("img");
-
+          // The saved render already receives upload dimensions. On a fresh
+          // insertion the NodeView must replace the generic pending box too.
+          image.addEventListener("load", () => {
+            if (!image.naturalWidth || !image.naturalHeight) return;
+            const width = image.naturalWidth;
+            const height = image.naturalHeight;
+            const ratio = width + " / " + height;
+            image.dataset.editorIntrinsicSize = "";
+            image.setAttribute("width", String(width));
+            image.setAttribute("height", String(height));
+            image.style.aspectRatio = ratio;
+            image.style.setProperty("--article-image-ratio", ratio);
+          });
           field.appendChild(image);
           const contentDOM = document.createElement("figcaption");
           const render = () => {
             const src = String(currentNode.attrs.src ?? "");
             if (image.getAttribute("src") !== src) {
+              delete image.dataset.editorIntrinsicSize;
               for (const [key, value] of Object.entries(
                 articleImageAttributes(src, currentNode.attrs.alt),
               ))

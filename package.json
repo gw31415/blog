@@ -18,7 +18,7 @@
     "lint": "vp lint --max-warnings=0",
     "preview": "pnpm run build && pnpm run preview:built",
     "test": "vp test run",
-    "db:seed:local": "tsx scripts/seed-document.mjs && cf d1 raw 74e71308-26ca-42d5-b319-6100b7823b4f --local --persist-to \"${BLOG_LOCAL_STATE:-.cache/webmcp-test}\" --sql @scripts/seed-document.sql",
+    "db:seed:local": "tsx scripts/seed-document.mjs --apply",
     "db:reset:local": "node scripts/reset-local-db.mjs --discard-test-data",
     "db:migrate:remote": "cf d1 migrations apply 74e71308-26ca-42d5-b319-6100b7823b4f --dir migrations",
     "deploy:built": "pnpm run db:migrate:remote && cf deploy --prebuilt",

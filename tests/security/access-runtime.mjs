@@ -31,6 +31,13 @@ const serviceToken = (clientId) =>
     .sign(privateKey);
 const writerJwt = await serviceToken(writer),
   unmappedJwt = await serviceToken("runtime-test-unmapped");
+/** The text of an MCP tool error, which comes back with HTTP 200. */
+const toolError = async (response) => {
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.equal(result.isError, true);
+  return result.content[0].text;
+};
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     modules: ["index.js", ...(await readdir(`${bundle}/assets`)).map((file) => `assets/${file}`)]
@@ -175,6 +182,15 @@ try {
   );
   assert.equal((await tool("get_post", { identifier: draft }, {})).status, 400);
   assert.equal((await tool("create_draft", { requestId: "denied" }, {})).status, 403);
+  // Anonymous WebMCP bodies are bounded before they are read; the manager may send large inputs.
+  const bounded = (headers) =>
+    mf.dispatchFetch("https://blog.example/api/webmcp", {
+      method: "POST",
+      headers: { ...headers, Origin: "https://blog.example", "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "search_posts", input: {} }).padEnd(20_000),
+    });
+  assert.equal((await bounded({})).status, 413);
+  assert.equal((await bounded(auth)).status, 200);
   assert.equal((await tool("list_images", {}, {})).status, 403);
   assert.equal(
     (
@@ -308,34 +324,98 @@ try {
     (await mcp(4, "list_drafts", {}, { ...auth, "Cf-Access-Jwt-Assertion": "forged" })).status,
     401,
   );
-  // An authenticated service token without a mapping may read only, which is 403 rather than 401.
+  // A header token that does not verify is a 401 even for public tools, decided before the body is read.
   assert.equal(
-    (await mcp(5, "list_drafts", {}, { "Cf-Access-Jwt-Assertion": unmappedJwt })).status,
-    403,
+    (await mcp(4, "search_posts", {}, { "Cf-Access-Jwt-Assertion": "forged" })).status,
+    401,
   );
+  const oversized = await mf.dispatchFetch("https://blog.example/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": "forged" },
+    body: " ".repeat(4_000_000),
+  });
+  assert.equal(oversized.status, 401);
+  // An authenticated service token without a mapping may read only. The shortfall is a tool error, not 401.
+  assert.equal(
+    await toolError(await mcp(5, "list_drafts", {}, { "Cf-Access-Jwt-Assertion": unmappedJwt })),
+    "FORBIDDEN: 権限が不足しています",
+  );
+  // tools/list shows only what the caller's level allows.
+  const listed = async (headers = {}) => {
+    const response = await mf.dispatchFetch("https://blog.example/mcp", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "list", method: "tools/list" }),
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).result.tools.map((entry) => entry.name);
+  };
+  const anonymousTools = await listed();
+  assert(anonymousTools.includes("search_posts"));
+  for (const name of ["list_drafts", "save_draft", "publish_saved_post", "delete_post"])
+    assert(!anonymousTools.includes(name), `anonymous tools/list shows ${name}`);
+  const writerTools = await listed({ "Cf-Access-Jwt-Assertion": writerJwt });
+  assert(writerTools.includes("save_draft"));
+  assert(!writerTools.includes("publish_saved_post"));
+  assert((await listed({ ...auth, Origin: "https://blog.example" })).includes("delete_post"));
   const created = await mcp(6, "create_draft", { requestId: "mcp-runtime" }, service);
   assert.equal(created.status, 200);
   const mcpDraft = (await created.json()).result.structuredContent.id;
   const mcpVersion = (await (await tool("get_post", { identifier: mcpDraft })).json()).data.version;
   assert.equal(
-    (
+    await toolError(
       await mcp(
         7,
         "publish_saved_post",
         { identifier: mcpDraft, expectedVersion: mcpVersion },
         service,
-      )
-    ).status,
-    403,
+      ),
+    ),
+    "FORBIDDEN: 権限が不足しています",
   );
+  // The login cookie is sent by browsers on their own, so /mcp needs the same-origin Origin for it.
+  assert.equal((await mcp(8, "list_drafts", {}, auth)).status, 403);
+  const formShaped = await mf.dispatchFetch("https://blog.example/mcp", {
+    method: "POST",
+    headers: { ...auth, Origin: "https://blog.example", "Content-Type": "text/plain" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "list_drafts", arguments: {} },
+    }),
+  });
+  assert.equal(formShaped.status, 415);
   // The login session is a manager on /mcp as well and removes the draft again.
-  assert.equal((await mcp(8, "list_drafts", {}, auth)).status, 200);
+  const sameOrigin = { ...auth, Origin: "https://blog.example" };
+  assert.equal((await mcp(8, "list_drafts", {}, sameOrigin)).status, 200);
   assert.equal(
-    (await mcp(9, "delete_post", { identifier: mcpDraft, expectedVersion: mcpVersion }, auth))
+    (await mcp(9, "delete_post", { identifier: mcpDraft, expectedVersion: mcpVersion }, sameOrigin))
       .status,
     200,
   );
   assert.equal((await db.prepare("SELECT count(*) AS n FROM posts").first()).n, 2);
+  // Writes are audited in D1 before they run; a delete keeps the state it removed, and a write the
+  // caller may not make is a denied row without a snapshot.
+  const audit = (
+    await db
+      .prepare(
+        "SELECT caller,origin,scope,tool,post_id,outcome,note,previous_json FROM mcp_audit ORDER BY id",
+      )
+      .all()
+  ).results;
+  assert.deepEqual(
+    audit.map((row) => [row.caller, row.origin, row.scope, row.tool, row.post_id, row.outcome]),
+    [
+      [writer, "mcp", "draft-write", "create_draft", mcpDraft, "ok"],
+      [writer, "mcp", "draft-write", "publish_saved_post", null, "denied"],
+      ["editor@example.test", "login", "admin", "delete_post", mcpDraft, "ok"],
+    ],
+  );
+  assert.equal(audit[0].previous_json, null);
+  assert.equal(audit[1].note, "FORBIDDEN");
+  assert.equal(audit[1].previous_json, null);
+  assert.equal(JSON.parse(audit[2].previous_json).editable.id, mcpDraft);
   const create = await mf.dispatchFetch(new URL(actions[0], "https://blog.example/"), {
     method: "POST",
     redirect: "manual",
@@ -349,7 +429,7 @@ try {
   assert.equal(create.status, 303);
   assert.equal((await db.prepare("SELECT count(*) AS n FROM posts").first()).n, 3);
   console.log(
-    "Access runtime checks passed: SSR, private reads, forged tokens, CSRF, image API, Qwik mutations, draft isolation, explicit publication and MCP Access authorization",
+    "Access runtime checks passed: SSR, private reads, forged tokens, CSRF, image API, Qwik mutations, draft isolation, explicit publication, MCP Access authorization and MCP audit",
   );
 } finally {
   await mf.dispose();

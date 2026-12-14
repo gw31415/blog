@@ -25,8 +25,8 @@ export const BlogDocumentHead = component$(() => {
       <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
       <meta name="application-name" content={BLOG_NAME} />
       <meta name="apple-mobile-web-app-title" content={BLOG_NAME} />
-      {/* Match the rendered dot-grid paper after its grain layer is composited. */}
-      <meta name="theme-color" content="#e7e5de" />
+      {/* ページの地の色（theme.tsx の --surface-ground）。 */}
+      <meta name="theme-color" content="#e5e0d4" />
       <DocumentHeadTags {...resolvePageHead(head, url)} />
     </>
   );

@@ -12,17 +12,39 @@ export const ArticleEditControls = component$(
     published: boolean;
     hasDraft: boolean;
     saveState: AutosaveState;
+    /** 端末に未保存の写しがあり、復元か破棄を選べる。 */
+    restorable?: boolean;
     onEditIntent$: QRL<() => void>;
     onEditRequest$: QRL<() => void>;
     onDoneRequest$: QRL<() => void>;
     onPublish$: QRL<() => void>;
     onRetry$: QRL<() => void>;
+    /** 写しの復元・破棄を選ぶダイアログを開く。 */
+    onRestore$?: QRL<() => void>;
   }) => {
     return (
       <div css={styles} class="article-edit-controls">
+        {props.restorable && (
+          // 復元・破棄は確認ダイアログで選ぶ。狭い画面でもヘッダーの行に収まるよう1つにまとめる。
+          <button
+            type="button"
+            class="article-draft-action"
+            data-restore-backup
+            aria-haspopup="dialog"
+            title="この端末に残っている未保存の編集を復元または破棄する"
+            onClick$={props.onRestore$}
+          >
+            端末の写し
+          </button>
+        )}
         {(props.editable || props.hasDraft || props.publishing) && (
           <>
-            <span role="status" aria-live="polite" data-save-status>
+            <span
+              role="status"
+              aria-live="polite"
+              data-save-status
+              data-save-state={props.saveState}
+            >
               {props.saveState === "saving"
                 ? "保存中…"
                 : props.saveState === "pending"
@@ -31,9 +53,11 @@ export const ArticleEditControls = component$(
                     ? "入力確定待ち"
                     : props.saveState === "error"
                       ? "保存失敗"
-                      : "下書き保存済み"}
+                      : props.saveState === "auth"
+                        ? "要ログイン"
+                        : "下書き保存済み"}
             </span>
-            {props.saveState === "error" && (
+            {(props.saveState === "error" || props.saveState === "auth") && (
               <button type="button" class="article-draft-action" onClick$={props.onRetry$}>
                 再試行
               </button>
@@ -65,18 +89,32 @@ const styles = css`
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.7em;
   height: 100%;
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 12px;
   & > .article-draft-action {
+    position: relative;
     border: 0;
     background: transparent;
     color: var(--link);
     font: inherit;
     cursor: pointer;
     padding: 0.2em;
+    text-decoration: none;
+    touch-action: manipulation;
+  }
+  /* 文字ボタンではなく当たり判定を広げ、隣の要素を動かさない。 */
+  & > .article-draft-action::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - var(--edit-control-hit)) / 2));
+    inset-inline: min(0px, calc((100% - var(--edit-control-hit)) / 2));
+  }
+  /* 押下中はツールバーと同じく色を付ける。型セレクターでhoverの指定より優先する。 */
+  & > button.article-draft-action:not(:disabled):active {
+    color: var(--link-hover);
+    background: var(--highlight);
   }
   & > .article-draft-action:disabled {
     opacity: 0.58;
@@ -85,7 +123,43 @@ const styles = css`
   & > .article-draft-action:focus-visible {
     outline: 1px solid var(--red);
   }
-  & > span {
+  & > [data-save-status] {
+    position: relative;
     white-space: nowrap;
+  }
+
+  & > [data-save-status]::after {
+    content: "";
+    position: absolute;
+    inset-block: 0.2em;
+    inset-inline-end: -0.4em;
+    border-inline-end: 1px solid var(--line);
+    pointer-events: none;
+  }
+
+  &
+    > [data-save-status]:is(
+      [data-save-state="pending"],
+      [data-save-state="error"],
+      [data-save-state="auth"]
+    ) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  @media (hover: hover) {
+    & > .article-draft-action:not(:disabled):hover {
+      color: var(--link-hover);
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+    }
+  }
+  /* タッチでは間隔を広げ、広げた当たり判定どうしを重ねない。 */
+  @media (pointer: fine), (pointer: none) {
+    --edit-control-hit: 32px;
+    gap: 0.7em;
+  }
+  @media (pointer: coarse) {
+    --edit-control-hit: 44px;
+    gap: 1.1em;
   }
 `;

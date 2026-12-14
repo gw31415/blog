@@ -21,27 +21,38 @@ export interface AccessTokenIdentity {
   commonName?: string;
 }
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
-/**
- * Access のアプリケーショントークンを検証し、持ち主を返す。検証に失敗したか持ち主を特定できないときは null。
- * サービストークンと利用者を区別しないため、管理者権限には利用者だけを返す verifyAccess を使う。
- */
-export async function verifyAccessIdentity(
+/** 要求が持つ Access のトークン。ヘッダーを優先し、ヘッダーがなければ単一の Cookie を使う。 */
+export function accessToken(
   request: Request,
-  config: AccessConfig,
-  getKey?: JWTVerifyGetKey,
-): Promise<AccessTokenIdentity | null> {
+): { token: string; source: "header" | "cookie" } | null {
   // Access injects the header on protected paths only. Public paths receive
   // the same signed application token through the host-wide cookie.
+  const header = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (header !== null) return header ? { token: header, source: "header" } : null;
   const cookies = (request.headers.get("Cookie") ?? "")
     .split(";")
     .map((part) => part.trim())
     .filter((part) => part.startsWith("CF_Authorization="));
-  const token =
-    request.headers.get("Cf-Access-Jwt-Assertion") ??
-    (cookies.length === 1 ? cookies[0].slice("CF_Authorization=".length) : null);
+  const token = cookies.length === 1 ? cookies[0].slice("CF_Authorization=".length) : "";
+  return token ? { token, source: "cookie" } : null;
+}
+/** 検証済みトークンの持ち主と、トークンの aud のうち許可したもの。 */
+export interface VerifiedAccessToken extends AccessTokenIdentity {
+  audiences: string[];
+}
+/**
+ * Access のアプリケーショントークンを、許可する AUD のどれかで一度だけ検証する。
+ * 検証に失敗したか持ち主を特定できないときは null。
+ */
+export async function verifyAccessToken(
+  request: Request,
+  config: { ACCESS_TEAM_DOMAIN?: string; audiences: (string | undefined)[] },
+  getKey?: JWTVerifyGetKey,
+): Promise<VerifiedAccessToken | null> {
+  const found = accessToken(request);
   const domain = config.ACCESS_TEAM_DOMAIN?.trim();
-  const audience = config.ACCESS_AUD?.trim();
-  if (!token || !domain || !audience) return null;
+  const audiences = config.audiences.flatMap((value) => (value?.trim() ? [value.trim()] : []));
+  if (!found || !domain || !audiences.length) return null;
   const issuer = domain.startsWith("https://") ? domain.replace(/\/$/, "") : `https://${domain}`;
   if (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer)) return null;
   try {
@@ -53,9 +64,9 @@ export async function verifyAccessIdentity(
       keySets.set(issuer, remote);
       keys = remote;
     }
-    const { payload } = await jwtVerify(token, keys, {
+    const { payload } = await jwtVerify(found.token, keys, {
       issuer,
-      audience,
+      audience: audiences,
       algorithms: ["RS256"],
       requiredClaims: ["exp", "iat", "sub"],
     });
@@ -68,10 +79,33 @@ export async function verifyAccessIdentity(
         : undefined;
     const user = email && payload.sub ? { subject: payload.sub, email } : undefined;
     if (!user && !commonName) return null;
-    return { ...user, ...(commonName ? { commonName } : {}) };
+    const claimed = typeof payload.aud === "string" ? [payload.aud] : (payload.aud ?? []);
+    return {
+      ...user,
+      ...(commonName ? { commonName } : {}),
+      audiences: audiences.filter((audience) => claimed.includes(audience)),
+    };
   } catch {
     return null;
   }
+}
+/**
+ * Access のアプリケーショントークンを検証し、持ち主を返す。検証に失敗したか持ち主を特定できないときは null。
+ * サービストークンと利用者を区別しないため、管理者権限には利用者だけを返す verifyAccess を使う。
+ */
+export async function verifyAccessIdentity(
+  request: Request,
+  config: AccessConfig,
+  getKey?: JWTVerifyGetKey,
+): Promise<AccessTokenIdentity | null> {
+  const verified = await verifyAccessToken(
+    request,
+    { ACCESS_TEAM_DOMAIN: config.ACCESS_TEAM_DOMAIN, audiences: [config.ACCESS_AUD] },
+    getKey,
+  );
+  if (!verified) return null;
+  const { audiences: _audiences, ...identity } = verified;
+  return identity;
 }
 export async function verifyAccess(
   request: Request,
@@ -109,14 +143,22 @@ export async function canManagePosts(event: AccessEvent) {
   }
   return !!(await accessIdentity(event));
 }
-export async function requireManager(
-  event: AccessEvent & { url: URL; error(status: 403, message: string): unknown },
-) {
+/** 管理操作を拒否する理由。許可するときは null。 */
+export async function managerDenial(
+  event: AccessEvent & { url: URL },
+): Promise<{ code: "AUTH" | "ORIGIN"; message: string } | null> {
   if (!(await canManagePosts(event)))
-    throw event.error(403, "Cloudflare Accessへのログインが必要です");
+    return { code: "AUTH", message: "Cloudflare Accessへのログインが必要です" };
   if (
     !["GET", "HEAD", "OPTIONS"].includes(event.request.method) &&
     event.request.headers.get("Origin") !== event.url.origin
   )
-    throw event.error(403, "送信元が不正です");
+    return { code: "ORIGIN", message: "送信元が不正です" };
+  return null;
+}
+export async function requireManager(
+  event: AccessEvent & { url: URL; error(status: 403, message: string): unknown },
+) {
+  const denial = await managerDenial(event);
+  if (denial) throw event.error(403, denial.message);
 }

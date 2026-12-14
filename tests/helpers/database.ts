@@ -8,6 +8,10 @@ export function testDatabase() {
     .filter((f) => f.endsWith(".sql"))
     .toSorted())
     sql.exec(readFileSync(`migrations/${file}`, "utf8"));
+  return { sql, db: sqliteAdapter(sql) };
+}
+
+export function sqliteAdapter(sql: DatabaseSync) {
   class Statement {
     constructor(
       public query: string,
@@ -32,7 +36,16 @@ export function testDatabase() {
       sql.exec("BEGIN");
       try {
         const results = [];
-        for (const statement of statements) results.push(await statement.run());
+        // D1 の batch は文ごとに結果の行も返す（RETURNING を使う文のため）。
+        for (const statement of statements)
+          results.push(
+            /\bRETURNING\b/i.test(statement.query)
+              ? await statement.all().then(({ results: rows }) => ({
+                  results: rows,
+                  meta: { changes: rows.length },
+                }))
+              : await statement.run(),
+          );
         sql.exec("COMMIT");
         return results;
       } catch (error) {
@@ -43,5 +56,5 @@ export function testDatabase() {
   };
   // Real transactional SQLite with the subset of D1 used by these tests.
   // eslint-disable-next-line typescript/no-unsafe-type-assertion
-  return { sql, db: adapter as unknown as D1Database };
+  return adapter as unknown as D1Database;
 }

@@ -8,6 +8,8 @@ export const StickyHeader = component$<{
   archiveLink?: boolean;
   class?: string;
   mode?: "scroll-reveal" | "persistent";
+  /** 編集中は false にして、ポインターの接近によるデータの先読みを止める。 */
+  prefetch?: boolean;
 }>((props) => (
   <header
     css={stickyHeaderStyles}
@@ -17,7 +19,7 @@ export const StickyHeader = component$<{
     data-header-mode={props.mode ?? "scroll-reveal"}
     data-header-surface="paper"
   >
-    <BlogTopbar title={props.title} archiveLink={props.archiveLink}>
+    <BlogTopbar title={props.title} archiveLink={props.archiveLink} prefetch={props.prefetch}>
       <Slot />
     </BlogTopbar>
   </header>

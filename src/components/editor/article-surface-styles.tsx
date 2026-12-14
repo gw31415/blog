@@ -119,8 +119,8 @@ const articleSurfaceStyles = css`
   }
 
   & [data-blog-surface="code"] [data-blog-role="language-select"] option {
-    color: #352f25;
-    background: #f2ead5;
+    color: var(--ink);
+    background: var(--paper);
   }
 
   & [data-editor-mode="edit"] [data-blog-surface="code"] [data-blog-role="language-control"],

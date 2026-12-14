@@ -1,10 +1,20 @@
 import { withDraftRequest } from "./webmcp-request";
 import type { RequestEventCommon } from "@qwik.dev/router";
 import { canManagePosts, requireManager } from "./access";
-import { database, findPost, canonicalPath, deletePost, savePostContent, type Post } from "./posts";
+import {
+  database,
+  findPost,
+  canonicalPath,
+  deletePost,
+  normalizeAlias,
+  savePostContent,
+  SaveRejected,
+  type Post,
+} from "./posts";
 import { exportArticle, type ExportTarget } from "../content/export-article";
 import { formatShortDate } from "../content/article";
 import { CONTENT_SCHEMA_VERSION, EMPTY_DOCUMENT } from "../content/document";
+import { ValidationError } from "../content/validation-error";
 import {
   collectUnusedImages,
   imageIdPattern,
@@ -53,9 +63,11 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
   const conditions = [manager ? "1=1" : "p.status='published'"];
   const bindings: (string | number)[] = [];
   if (input.query) {
-    const query = `%${inputText(input, "query").replace(/[\\%_]/g, "\\$&")}%`;
+    // D1 は LIKE のパターンを50バイトまでに制限するため、部分一致は instr で調べる。
+    // 大文字小文字の区別は LIKE と同じく ASCII だけを無視する。
+    const query = inputText(input, "query");
     conditions.push(
-      "(p.title LIKE ? ESCAPE '\\' OR p.subtitle LIKE ? ESCAPE '\\' OR p.description LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM json_tree(p.body_json) WHERE key='text' AND value LIKE ? ESCAPE '\\'))",
+      "(instr(lower(p.title),lower(?))>0 OR instr(lower(p.subtitle),lower(?))>0 OR instr(lower(p.description),lower(?))>0 OR EXISTS(SELECT 1 FROM json_tree(p.body_json) WHERE key='text' AND instr(lower(value),lower(?))>0))",
     );
     bindings.push(query, query, query, query);
   }
@@ -65,11 +77,17 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
   }
   for (const key of ["from", "to"] as const) {
     if (!input[key]) continue;
-    formatShortDate(inputText(input, key));
+    try {
+      formatShortDate(inputText(input, key));
+    } catch {
+      throw new ToolError("INVALID_INPUT", `${key}は YYYY-MM-DD の日付です`);
+    }
     conditions.push(`substr(p.published_at,1,10) ${key === "from" ? ">=" : "<="} ?`);
     bindings.push(inputText(input, key));
   }
-  const filter = JSON.stringify([
+  // カーソルには検索条件そのものではなく短いハッシュを入れ、別の条件に使い回されたカーソルを断る。
+  // 条件に制御文字や孤立サロゲートがあっても、カーソルの長さは変わらない（JSON.stringify は孤立サロゲートも \uXXXX にする）。
+  const filter = await filterHash([
     input.query ?? "",
     input.tag ?? "",
     input.from ?? "",
@@ -124,6 +142,16 @@ export async function searchPosts(db: D1Database, manager: boolean, input: Input
         : null,
   };
 }
+/** 検索条件のJSONの SHA-256 の先頭16桁（16進）。 */
+async function filterHash(filter: unknown[]) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(filter)),
+  );
+  return Array.from(new Uint8Array(digest).slice(0, 8), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 async function createDraftForRequest(db: D1Database, requestId: string) {
   return withDraftRequest(db, requestId, async (id) => {
     const now = new Date().toISOString();
@@ -172,15 +200,43 @@ function draftValues(post: Post, input: Input) {
   return values;
 }
 async function saveEditable(db: D1Database, post: Post, input: Input, intent: "save" | "publish") {
+  let result: Awaited<ReturnType<typeof savePostContent>>;
+  let canonicalAlias: string | null;
   try {
-    const result = await savePostContent(db, post.id, { ...draftValues(post, input), intent });
-    return { ...result, id: post.id, url: canonicalPath(post) };
+    const values = draftValues(post, input);
+    if (intent === "publish") {
+      // この書き込みで使う別名を返す。後から作られた下書きの別名は公開URLではない。
+      canonicalAlias = normalizeAlias(values.alias);
+    } else {
+      const base = await db
+        .prepare("SELECT canonical_alias FROM posts WHERE id=?")
+        .bind(post.id)
+        .first<{ canonical_alias: string | null }>();
+      if (!base) throw new ToolError("NOT_FOUND", "記事が見つかりません");
+      canonicalAlias = base.canonical_alias;
+    }
+    result = await savePostContent(db, post.id, { ...values, intent });
   } catch (error) {
-    // 条件付き更新の失敗は再取得を促す競合として返す。それ以外の検証エラーはそのまま伝える。
-    if (error instanceof Error && error.message.startsWith("CONFLICT"))
-      throw new ToolError("CONFLICT", error.message);
+    // 条件付き更新の失敗は再取得を促す競合として返す。保存・公開の検証で断られたものは理由ごと伝える。
+    if (error instanceof ToolError) throw error;
+    if (error instanceof Error && error.message.startsWith("CONFLICT:"))
+      throw new ToolError("CONFLICT", error.message.replace(/^CONFLICT:\s*/, ""));
+    // 別名の重複は再取得ではなく別名の修正で解決する入力の誤り。
+    if (error instanceof SaveRejected && error.status === 422)
+      throw new ToolError("INVALID_INPUT", error.message);
+    if (error instanceof ValidationError) throw new ToolError("REJECTED", error.message);
+    // D1・R2 の失敗や実装の不具合は内部の文言を含みうるため、ToolError にしない（MCP は管理者以外に一般的な文言を返す）。
     throw error;
   }
+  // 版の条件付き更新が通った場合だけ、その版に対応する公開URLを返す。
+  return {
+    version: result.version,
+    status: result.status,
+    hasDraft: result.hasDraft,
+    publishedAt: result.publishedAt,
+    id: post.id,
+    url: canonicalPath({ id: post.id, canonical_alias: canonicalAlias }),
+  };
 }
 type Context = {
   event: RequestEventCommon;
@@ -337,7 +393,17 @@ const handlers: Partial<Record<ToolName, Handler>> = {
     const images = await postImageIds(db, post.id);
     if (!(await deletePost(db, post.id, inputText(input, "expectedVersion"))))
       throw new ToolError("CONFLICT", "記事が変更または削除されています");
-    await removeUnusedVariants(db, event.platform.env.IMAGES, images);
+    // 記事は消えている。配信用画像の整理に失敗しても削除は成功として返し（再試行させない）、定期処理（cron）に回収を任せる。
+    try {
+      await removeUnusedVariants(db, event.platform.env.IMAGES, images);
+    } catch (error) {
+      console.error("Media cleanup after delete failed", post.id, error);
+      return {
+        deleted: post.id,
+        originalsPreserved: true,
+        warning: "記事は削除しました。配信用画像の整理は失敗したため、定期処理で回収します",
+      };
+    }
     return { deleted: post.id, originalsPreserved: true };
   },
   async cleanup_unused_images({ event, db }) {

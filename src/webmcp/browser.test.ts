@@ -5,6 +5,7 @@ import {
   registerTools,
   remote,
   responseText,
+  setEditorBridge,
   type ModelContext,
   type RegisteredTool,
 } from "./browser";
@@ -104,14 +105,16 @@ it("validates remote data and preserves server error codes", async () => {
 function siteTools(responses: Record<string, unknown>, confirm: (message: string) => boolean) {
   const tools = new Map<string, RegisteredTool>();
   const calls: { name: string; input: unknown }[] = [];
+  const page = { pathname: "/", mount: null as { dataset: { webmcpArticleId?: string } } | null };
   vi.stubGlobal("document", {
+    querySelector: (selector: string) => (selector === "[data-editor-mount]" ? page.mount : null),
     modelContext: {
       registerTool(tool: RegisteredTool) {
         tools.set(tool.name, tool);
       },
     },
   });
-  vi.stubGlobal("window", { confirm });
+  vi.stubGlobal("window", { confirm, location: page });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, { body }: { body: string }) => {
@@ -124,14 +127,14 @@ function siteTools(responses: Record<string, unknown>, confirm: (message: string
   );
   const navigate = vi.fn(async () => {});
   registerSiteTools(true, navigate);
-  return { tool: (name: string) => tools.get(name)!, calls, navigate };
+  return { tool: (name: string) => tools.get(name)!, calls, navigate, page };
 }
 const versionedInput = { identifier: "post", expectedVersion: "v1" };
 it("confirms publish_saved_post with the saved title once the version matches", async () => {
   const confirm = vi.fn(() => true);
   const { tool, calls, navigate } = siteTools(
     {
-      get_draft: { title: "題名", version: "v1" },
+      get_draft: { id: "POST", title: "題名", version: "v1" },
       publish_saved_post: { status: "published" },
     },
     confirm,
@@ -142,7 +145,7 @@ it("confirms publish_saved_post with the saved title once the version matches", 
   });
   expect(calls).toEqual([
     { name: "get_draft", input: { identifier: "post" } },
-    { name: "publish_saved_post", input: versionedInput },
+    { name: "publish_saved_post", input: { ...versionedInput, identifier: "POST" } },
   ]);
   expect(confirm).toHaveBeenCalledExactlyOnceWith("「題名」を公開します。よろしいですか？");
   expect(navigate).not.toHaveBeenCalled();
@@ -154,7 +157,10 @@ it.each([
   "stops publish_saved_post on %s before publishing",
   async (_, version, accepted, prompted, code, message) => {
     const confirm = vi.fn(() => accepted);
-    const { tool, calls } = siteTools({ get_draft: { title: "題名", version } }, confirm);
+    const { tool, calls } = siteTools(
+      { get_draft: { id: "POST", title: "題名", version } },
+      confirm,
+    );
     expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
       ok: false,
       error: { code, message },
@@ -172,4 +178,195 @@ it("saves drafts without a confirmation", async () => {
   expect(await tool("save_draft").execute(versionedInput)).toMatchObject({ ok: true });
   expect(calls).toEqual([{ name: "save_draft", input: versionedInput }]);
   expect(confirm).not.toHaveBeenCalled();
+});
+it.each([
+  ["viewing", { editing: false, dirty: false }],
+  ["editing", { editing: true, dirty: false }],
+  ["holding unsaved changes", { editing: false, dirty: true }],
+])("refuses save_draft for the post the editor is %s", async (_, state) => {
+  const confirm = vi.fn(() => true);
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "POST", version: "v1" }, save_draft: { status: "draft" } },
+    confirm,
+  );
+  const disconnect = setEditorBridge({
+    dirty: () => state.dirty,
+    editing: () => state.editing,
+    postId: () => "POST",
+  });
+  try {
+    // 開いている記事は編集画面の版が古くならないように断る。
+    expect(await tool("save_draft").execute(versionedInput)).toMatchObject({
+      ok: false,
+      error: { code: "BUSY" },
+    });
+    expect(calls).toEqual([{ name: "get_draft", input: { identifier: "post" } }]);
+  } finally {
+    disconnect();
+  }
+});
+it("saves another post while the editor is open", async () => {
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "OTHER", version: "v1" }, save_draft: { status: "draft" } },
+    () => true,
+  );
+  const disconnect = setEditorBridge({
+    dirty: () => true,
+    editing: () => true,
+    postId: () => "POST",
+  });
+  try {
+    expect(await tool("save_draft").execute(versionedInput)).toMatchObject({ ok: true });
+    expect(calls.map(({ name }) => name)).toEqual(["get_draft", "save_draft"]);
+  } finally {
+    disconnect();
+  }
+});
+
+it.each(["save_draft", "publish_saved_post"])(
+  "checks the current editor after the %s lookup",
+  async (name) => {
+    const confirm = vi.fn(() => true);
+    const { tool, calls } = siteTools(
+      { get_draft: { id: "POST", title: "題", version: "v1" } },
+      confirm,
+    );
+    const leave = setEditorBridge({
+      dirty: () => false,
+      editing: () => false,
+      postId: () => "OTHER",
+    });
+    const pending = tool(name).execute(versionedInput);
+    leave();
+    const disconnect = setEditorBridge({
+      dirty: () => false,
+      editing: () => false,
+      postId: () => "POST",
+    });
+    try {
+      expect(await pending).toMatchObject({ ok: false, error: { code: "BUSY" } });
+      expect(calls.map((call) => call.name)).toEqual(["get_draft"]);
+      expect(confirm).not.toHaveBeenCalled();
+    } finally {
+      disconnect();
+    }
+  },
+);
+it("checks unsaved edits again before publishing", async () => {
+  let dirty = false;
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "OTHER", title: "題", version: "v1" } },
+    () => {
+      dirty = true;
+      return true;
+    },
+  );
+  const disconnect = setEditorBridge({
+    dirty: () => dirty,
+    editing: () => true,
+    postId: () => "POST",
+  });
+  try {
+    expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
+      ok: false,
+      error: { code: "UNSAVED_CHANGES" },
+    });
+    expect(calls.map((call) => call.name)).toEqual(["get_draft"]);
+  } finally {
+    disconnect();
+  }
+});
+it("publishes another article while a clean editor is open", async () => {
+  const { tool, calls } = siteTools(
+    {
+      get_draft: { id: "OTHER", title: "題", version: "v1" },
+      publish_saved_post: { status: "published" },
+    },
+    () => true,
+  );
+  const disconnect = setEditorBridge({
+    dirty: () => false,
+    editing: () => true,
+    postId: () => "POST",
+  });
+  try {
+    expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toEqual({
+      name: "publish_saved_post",
+      input: { ...versionedInput, identifier: "OTHER" },
+    });
+  } finally {
+    disconnect();
+  }
+});
+
+it("checks the mounted article again when publication confirmation returns", async () => {
+  let id = "OTHER";
+  const { tool, calls } = siteTools(
+    { get_draft: { id: "POST", title: "題", version: "v1" } },
+    () => {
+      id = "POST";
+      return true;
+    },
+  );
+  const leave = setEditorBridge({ dirty: () => false, editing: () => false, postId: () => id });
+  try {
+    expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
+      ok: false,
+      error: { code: "BUSY" },
+    });
+    expect(calls.map((call) => call.name)).toEqual(["get_draft"]);
+  } finally {
+    leave();
+  }
+});
+
+it.each(["save_draft", "publish_saved_post"])(
+  "holds %s until the mounted article is known and different, before bridge registration",
+  async (name) => {
+    const confirm = vi.fn(() => true);
+    const { page, tool, calls } = siteTools(
+      {
+        get_draft: { id: "POST", title: "題", version: "v1" },
+        [name]: { saved: true },
+      },
+      confirm,
+    );
+    page.pathname = "/blog/current-alias";
+    const write = () => tool(name).execute(versionedInput);
+    const busy = { ok: false, error: { code: "BUSY" } };
+    expect(await write()).toMatchObject(busy);
+    page.mount = { dataset: {} };
+    expect(await write()).toMatchObject(busy);
+    page.mount.dataset.webmcpArticleId = "POST";
+    expect(await write()).toMatchObject(busy);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(calls.map((call) => call.name)).toEqual(["get_draft"]);
+    page.mount.dataset.webmcpArticleId = "OTHER";
+    expect(await write()).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toEqual({ name, input: { ...versionedInput, identifier: "POST" } });
+  },
+);
+
+it("reads the mount again after lookup and confirmation", async () => {
+  const dataset = { webmcpArticleId: "OTHER" };
+  const { page, tool, calls } = siteTools(
+    {
+      get_draft: { id: "POST", title: "題", version: "v1" },
+    },
+    () => {
+      dataset.webmcpArticleId = "POST";
+      return true;
+    },
+  );
+  page.pathname = "/blog/article";
+  page.mount = { dataset };
+  const pending = tool("save_draft").execute(versionedInput);
+  page.mount = null;
+  expect(await pending).toMatchObject({ error: { code: "BUSY" } });
+  page.mount = { dataset };
+  expect(await tool("publish_saved_post").execute(versionedInput)).toMatchObject({
+    error: { code: "BUSY" },
+  });
+  expect(calls.map((call) => call.name)).toEqual(["get_draft", "get_draft"]);
 });
