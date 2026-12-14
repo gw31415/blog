@@ -660,6 +660,20 @@ const editorDockStyles = css`
     border-block-start: 1px solid var(--line-soft);
   }
 
+  & .editor-mobile-format {
+    position: relative;
+  }
+
+  & .editor-mobile-format[aria-pressed="mixed"]::after {
+    content: "";
+    position: absolute;
+    inset-block-end: 6px;
+    inset-inline-start: calc(50% - 5px);
+    inline-size: 10px;
+    border-block-end: 1px solid currentColor;
+    pointer-events: none;
+  }
+
   & .editor-mobile-format[aria-pressed="true"],
   & .editor-mobile-format[aria-pressed="mixed"],
   & .editor-insert-menu > button:active,

@@ -474,7 +474,14 @@ test("phone tools preserve text focus and separate formatting from insertion", a
   await expect(paragraph.locator("b")).not.toContainText("plain");
   await page.keyboard.press("Shift+Home");
   await expect(bold).toHaveAttribute("aria-pressed", "mixed");
+  const mixedIndicator = await bold.evaluate(
+    (element) => getComputedStyle(element, "::after").borderBlockEndWidth,
+  );
+  expect(mixedIndicator).toBe("1px");
   await bold.tap();
+  expect(await bold.evaluate((element) => getComputedStyle(element, "::after").content)).toBe(
+    "none",
+  );
   await expect(paragraph.locator("b")).toContainText("Mobile bold plain");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(paragraph.locator("b")).toContainText("Mobile bold");
