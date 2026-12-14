@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 
-export async function openEditorFixture(page: Page, baseURL: string | undefined) {
+export async function openEditorFixture(
+  page: Page,
+  baseURL: string | undefined,
+  initialBody?: object,
+) {
   if (!baseURL || !["127.0.0.1", "localhost"].includes(new URL(baseURL).hostname)) {
     throw new Error("Editor mutation tests require the disposable local database");
   }
@@ -24,7 +28,7 @@ export async function openEditorFixture(page: Page, baseURL: string | undefined)
     identifier: draft.id,
     expectedVersion: version.version,
     title: original.title,
-    body: original.body,
+    body: initialBody ?? original.body,
   });
   await page.goto("/blog/" + draft.id + "?edit=1");
 }

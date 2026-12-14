@@ -108,28 +108,50 @@ test("canceling a link update leaves the caret inside the formatted link", async
 }) => {
   test.setTimeout(70_000);
   await page.setViewportSize({ width: 390, height: 800 });
-  await openEditorFixture(page, baseURL);
+  const href = "https://example.com/caret-link";
+  await openEditorFixture(page, baseURL, {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "abcdef",
+            marks: [{ type: "b" }, { type: "link", attrs: { href } }],
+          },
+        ],
+      },
+    ],
+  });
   const body = page.locator("article .ProseMirror[contenteditable=true]");
   await expect(body).toBeVisible({ timeout: 45_000 });
-  await body.fill("abcdef");
-  await page.keyboard.press("Home");
-  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
-  await page.keyboard.press("ControlOrMeta+b");
   const form = page.getByRole("dialog", { name: "リンクを挿入" });
-  await (await insertControl(page, "リンクを挿入")).click();
-  const href = "https://example.com/caret-link";
-  await form.getByLabel("URL").fill(href);
-  await form.getByRole("button", { name: "適用", exact: true }).click();
-
   const link = body.locator(`a[href="${href}"]`);
   await expect(link).toHaveText("abcdef");
   await expect(body.locator("b")).toHaveText("abcdef");
   const setCaret = async (offset: number) => {
-    await page.keyboard.press("Home");
-    for (let i = 0; i < offset; i++) await page.keyboard.press("ArrowRight");
+    await link.evaluate((anchor, targetOffset) => {
+      const text = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT).nextNode();
+      const editor = anchor.closest<HTMLElement>(".ProseMirror");
+      const selection = window.getSelection();
+      if (!text || !editor || !selection) throw new Error("Test caret requires an existing link");
+      editor.focus({ preventScroll: true });
+      selection.setBaseAndExtent(text, targetOffset, text, targetOffset);
+    }, offset);
+    await expect
+      .poll(() =>
+        link.evaluate((anchor) => {
+          const selection = window.getSelection();
+          return selection?.isCollapsed && anchor.contains(selection.anchorNode)
+            ? selection.anchorOffset
+            : -1;
+        }),
+      )
+      .toBe(offset);
   };
   await setCaret(3);
-  await (await insertControl(page, "リンクを挿入")).click();
+  await page.keyboard.press("ControlOrMeta+k");
   await expect(form.getByLabel("文章")).toHaveValue("abcdef");
   await form.getByRole("button", { name: "キャンセル", exact: true }).click();
   await expect(body).toBeFocused();
@@ -138,7 +160,7 @@ test("canceling a link update leaves the caret inside the formatted link", async
   await expect(body.locator("b")).toHaveText("abcXdef");
 
   await setCaret(2);
-  await (await insertControl(page, "リンクを挿入")).click();
+  await page.keyboard.press("ControlOrMeta+k");
   await expect(form.getByLabel("文章")).toHaveValue("abcXdef");
   await page.keyboard.press("Escape");
   await expect(body).toBeFocused();
