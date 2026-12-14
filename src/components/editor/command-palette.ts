@@ -1,11 +1,16 @@
 import {
+  EDITOR_BODY_COMPOSITION_IDLE,
   EDITOR_BODY_TOOL_STATUS,
   EDITOR_PALETTE_OPEN,
   EDITOR_UPLOAD_POSITION,
 } from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
-import { BODY_TOOL_COMPOSITION_REASON, TOOLBAR_COMMANDS } from "./mobile-editor-tools";
+import {
+  BODY_TOOL_COMPOSITION_REASON,
+  resumedOrdinaryBodyInput,
+  TOOLBAR_COMMANDS,
+} from "./mobile-editor-tools";
 import { formatCommands } from "./inline-format-contract";
 import { createRenderSourceDialog } from "./render-source-dialog";
 import { closeHistory } from "@tiptap/pm/history";
@@ -1634,10 +1639,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         visibleReason.hidden = true;
       }
       if (command.id === "bold")
-        control.setAttribute(
-          "aria-pressed",
-          marked && unmarked ? "mixed" : String(marked),
-        );
+        control.setAttribute("aria-pressed", marked && unmarked ? "mixed" : String(marked));
     }
   };
   const toolbarInsert = (event: Event) => {
@@ -1650,6 +1652,19 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     // Open the file picker within the native click, before any lazy or asynchronous hop.
     open(undefined, command.id);
   };
+  const ordinaryBodyInput = (event: Event) => {
+    if (
+      bodyToolBlock() === BODY_TOOL_COMPOSITION_REASON &&
+      event.target === editor.view.dom &&
+      event instanceof InputEvent &&
+      resumedOrdinaryBodyInput(event, editor.view.composing)
+    ) {
+      editingViewport?.dispatchEvent(new Event(EDITOR_BODY_COMPOSITION_IDLE));
+    }
+  };
+  // The edit host's ProseMirror listener runs first and may clear its composition
+  // without an OS compositionend. Recover the dock only when normal input really returns.
+  editor.view.dom.addEventListener("beforeinput", ordinaryBodyInput);
   editingViewport?.addEventListener("click", toolbarInsert);
   editingViewport?.addEventListener(EDITOR_BODY_TOOL_STATUS, updateToolbar);
   editor.on("transaction", updateToolbar);
@@ -1662,6 +1677,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       editGeneration++;
     },
     destroy() {
+      editor.view.dom.removeEventListener("beforeinput", ordinaryBodyInput);
       editingViewport?.removeEventListener("click", toolbarInsert);
       editingViewport?.removeEventListener(EDITOR_BODY_TOOL_STATUS, updateToolbar);
       editor.off("transaction", updateToolbar);

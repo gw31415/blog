@@ -27,3 +27,24 @@ export const TOOLBAR_COMMANDS = new Set<string>([
 export const BODY_TOOL_CONTEXT_REASON = "本文に戻ると使えます";
 
 export const BODY_TOOL_COMPOSITION_REASON = "変換を確定してから使えます";
+
+const ORDINARY_BODY_INPUTS = new Set([
+  "insertText",
+  "insertParagraph",
+  "insertLineBreak",
+  "deleteContentBackward",
+  "deleteContentForward",
+]);
+
+export function resumedOrdinaryBodyInput(
+  event: Pick<InputEvent, "inputType" | "isComposing" | "isTrusted">,
+  editorComposing: boolean,
+): boolean {
+  // WebKit's composition commit sends beforeinput too; unknown types cannot prove a new edit.
+  return (
+    event.isTrusted &&
+    !event.isComposing &&
+    !editorComposing &&
+    ORDINARY_BODY_INPUTS.has(event.inputType)
+  );
+}

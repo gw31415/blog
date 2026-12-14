@@ -10,6 +10,7 @@ import { css } from "@qstyle/qwik";
 import { EditorIcon } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
 import {
+  EDITOR_BODY_COMPOSITION_IDLE,
   EDITOR_BODY_TOOL_STATUS,
   EDITOR_PALETTE_OPEN,
   EDITOR_UPLOAD_POSITION,
@@ -268,9 +269,11 @@ export const EditorDock = component$(
         const compositionStarted = (event: Event) => {
           if (bodyHost(event.target)) setBodyToolBlock(BODY_TOOL_COMPOSITION_REASON);
         };
+        const clearCompositionBlock = () => {
+          if (bodyToolBlock.value === BODY_TOOL_COMPOSITION_REASON) setBodyToolBlock("");
+        };
         const compositionEnded = (event: Event) => {
-          if (bodyHost(event.target) && bodyToolBlock.value === BODY_TOOL_COMPOSITION_REASON)
-            setBodyToolBlock("");
+          if (bodyHost(event.target)) clearCompositionBlock();
         };
         const trackWritingContext = (target: EventTarget | null) => {
           if (!(target instanceof Element) || !viewport?.contains(target)) return;
@@ -382,6 +385,7 @@ export const EditorDock = component$(
         trackWritingContext(document.activeElement);
         viewport?.addEventListener("compositionstart", compositionStarted, true);
         viewport?.addEventListener("compositionend", compositionEnded);
+        viewport?.addEventListener(EDITOR_BODY_COMPOSITION_IDLE, clearCompositionBlock);
         viewport?.addEventListener("focusout", compositionEnded);
         dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
@@ -421,6 +425,7 @@ export const EditorDock = component$(
           dock.removeEventListener("click", blockBodyAction, true);
           viewport?.removeEventListener("compositionstart", compositionStarted, true);
           viewport?.removeEventListener("compositionend", compositionEnded);
+          viewport?.removeEventListener(EDITOR_BODY_COMPOSITION_IDLE, clearCompositionBlock);
           viewport?.removeEventListener("focusout", compositionEnded);
           dock.removeEventListener("focusout", focusLeft);
           document.removeEventListener("keydown", keydown, true);
