@@ -16,8 +16,14 @@ for (const width of [1280, 390]) {
       canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
       return canvas.toDataURL("image/png").split(",")[1];
     });
-    await body.locator("p").first().click();
+    const firstParagraph = body.locator("p").first();
+    await firstParagraph.click();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+ArrowRight");
+    const paragraphText = await firstParagraph.textContent();
     const tables = await body.locator("table").count();
+    const headingCells = await body.locator("th").count();
+    const dataCells = await body.locator("td").count();
     await (await insertControl(page, "表を挿入")).click();
     const trigger = page.getByRole("toolbar", { name: "本文の書式" }).getByRole("button", {
       name: width <= 600 ? "挿入" : "表を挿入",
@@ -34,15 +40,30 @@ for (const width of [1280, 390]) {
     const cols = popup.getByLabel("列数", { exact: true });
     const rows = popup.getByLabel("データ行数");
     expect((await cols.boundingBox())!.y).toBe((await rows.boundingBox())!.y);
+    const apply = popup.getByRole("button", { name: "表を挿入", exact: true });
+    await expect(popup.getByRole("status")).toHaveText("2列・全3行（うち見出し1行）");
     await cols.fill("0");
-    await popup.getByRole("button", { name: "適用", exact: true }).click();
+    await rows.fill("");
+    await apply.click();
     await expect(popup.getByRole("alert")).toHaveText("列数は1〜30の整数で入力してください");
     await expect(cols).toBeFocused();
-    await expect(body.locator("table")).toHaveCount(tables);
     await cols.fill("3");
-    await rows.fill("1");
-    await popup.getByRole("button", { name: "適用", exact: true }).click();
+    await expect(cols).not.toHaveAttribute("aria-invalid");
+    await apply.click();
+    await expect(popup.getByRole("alert")).toHaveText("データ行数は0〜100の整数で入力してください");
+    await expect(rows).toBeFocused();
+    await expect(body.locator("table")).toHaveCount(tables);
+    await rows.fill("0");
+    await expect(popup.getByRole("status")).toHaveText("3列・全1行（うち見出し1行）");
+    await page.keyboard.press("Enter");
     await expect(body.locator("table")).toHaveCount(tables + 1);
+    await expect(body.locator("th")).toHaveCount(headingCells + 3);
+    await expect(body.locator("td")).toHaveCount(dataCells);
+    await expect(firstParagraph).toHaveText(paragraphText!);
+    await expect(body).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(body.locator("table")).toHaveCount(tables);
+    await expect(firstParagraph).toHaveText(paragraphText!);
     await expect(page.getByText("未確定のまま下書き保存", { exact: true })).toHaveCount(0);
     await body.locator("p").first().click();
     await page.route("**/api/images", (route) =>

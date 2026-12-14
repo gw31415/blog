@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { insertControl, openEditorFixture } from "./editor-fixture";
+import { insertControl, openEditorFixture, reopenSavedFixture } from "./editor-fixture";
 
 for (const width of [1280, 390]) {
   test(`inline editing tools at ${width}`, async ({ page, baseURL }) => {
@@ -54,7 +54,7 @@ for (const width of [1280, 390]) {
     await expect(link.getByLabel("文章")).toHaveValue(selected!);
     await expect(link.getByLabel("URL")).toBeFocused();
     await link.getByLabel("URL").fill("invalid url");
-    await link.getByRole("button", { name: "適用" }).click();
+    await link.getByRole("button", { name: "作成" }).click();
     await expect(link.getByRole("alert")).toContainText("URLの形式を確認してください");
     await expect(link.getByLabel("URL")).toBeFocused();
     await expect(link.getByLabel("文章")).toHaveValue(selected!);
@@ -67,14 +67,14 @@ for (const width of [1280, 390]) {
     const selectedHref = "https://example.com/selected-" + width;
     await link.getByLabel("URL").fill(selectedHref);
     expect((await link.boundingBox())!.width).toBeLessThanOrEqual(280);
-    await link.getByRole("button", { name: "適用" }).click();
+    await link.getByRole("button", { name: "作成" }).click();
     await expect(body.locator('a[href="' + selectedHref + '"]')).toHaveText(selected!);
     await page.keyboard.press("ArrowRight");
     await (await insertControl(page, "リンクを挿入")).click();
     await link.getByLabel("文章").fill("新しいリンク");
     const newHref = "https://example.com/new-" + width;
     await link.getByLabel("URL").fill(newHref);
-    await link.getByRole("button", { name: "適用" }).click();
+    await link.getByRole("button", { name: "作成" }).click();
     await expect(body.locator('a[href="' + newHref + '"]')).toHaveText("新しいリンク");
     await paragraph.click();
     await page.keyboard.press("End");
@@ -102,6 +102,76 @@ for (const width of [1280, 390]) {
   });
 }
 
+test("keyboard and mobile link controls update and unlink one formatted link", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(75_000);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror");
+  await expect(body).toHaveAttribute("contenteditable", "true", { timeout: 45_000 });
+  const paragraph = body.locator("p").first();
+  await paragraph.click({ position: { x: 3, y: 3 } });
+  await expect(body).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ControlOrMeta+b");
+  await page.keyboard.type("Linked");
+  await expect(paragraph.locator("b").filter({ hasText: "Linked" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+b");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Linked");
+  await page.keyboard.press("ControlOrMeta+k");
+  const insert = page.getByRole("dialog", { name: "リンクを挿入" });
+  await expect(insert.getByLabel("文章")).toHaveValue("Linked");
+  const url = insert.getByLabel("URL");
+  await expect(url).toBeFocused();
+  await expect(url).toHaveAttribute("inputmode", "url");
+  await expect(insert.getByRole("button", { name: "リンクを解除" })).toHaveCount(0);
+  await url.fill("/journal");
+  await insert.getByRole("button", { name: "作成" }).click();
+  let linked = paragraph.locator('a[href="/journal"]');
+  await expect(linked).toHaveText("Linked");
+  await expect(paragraph.locator("b").filter({ hasText: "Linked" })).toBeVisible();
+
+  const selectInsideLink = (count: number) =>
+    linked.evaluate((link, selected) => {
+      const text = document.createTreeWalker(link, NodeFilter.SHOW_TEXT).nextNode();
+      if (!text) throw new Error("Missing synthetic link text");
+      link.closest<HTMLElement>(".ProseMirror")!.focus({ preventScroll: true });
+      window.getSelection()!.setBaseAndExtent(text, 2, text, 2 + selected);
+      document.dispatchEvent(new Event("selectionchange"));
+    }, count);
+  // Use a point inside the mark, not an ambiguous boundary after closing the form.
+  await selectInsideLink(1);
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(insert).toBeVisible();
+  await expect(insert.getByRole("button", { name: "リンクを解除" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await selectInsideLink(0);
+  await (await insertControl(page, "リンクを挿入")).click();
+  const edit = page.getByRole("dialog", { name: "リンクを編集" });
+  await expect(edit.getByLabel("URL")).toHaveValue("/journal");
+  await edit.getByLabel("URL").fill("#journal");
+  await edit.getByRole("button", { name: "更新" }).click();
+  linked = paragraph.locator('a[href="#journal"]');
+  await expect(linked).toHaveText("Linked");
+
+  await selectInsideLink(0);
+  await page.keyboard.press("ControlOrMeta+k");
+  const remove = edit.getByRole("button", { name: "リンクを解除" });
+  const bounds = (await remove.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+  await remove.click();
+  await expect(linked).toHaveCount(0);
+  await expect(paragraph.locator("b").filter({ hasText: "Linked" })).toBeVisible();
+  await reopenSavedFixture(page);
+  const savedLabel = page.locator("article b").filter({ hasText: "Linked" });
+  await expect(savedLabel).toBeVisible();
+  await expect(page.locator("article a").filter({ hasText: "Linked" })).toHaveCount(0);
+});
+
 test("canceling a link update leaves the caret inside the formatted link", async ({
   page,
   baseURL,
@@ -126,7 +196,7 @@ test("canceling a link update leaves the caret inside the formatted link", async
   });
   const body = page.locator("article .ProseMirror[contenteditable=true]");
   await expect(body).toBeVisible({ timeout: 45_000 });
-  const form = page.getByRole("dialog", { name: "リンクを挿入" });
+  const form = page.getByRole("dialog", { name: "リンクを編集" });
   const link = body.locator(`a[href="${href}"]`);
   await expect(link).toHaveText("abcdef");
   await expect(body.locator("b")).toHaveText("abcdef");
@@ -167,4 +237,75 @@ test("canceling a link update leaves the caret inside the formatted link", async
   await page.keyboard.insertText("Y");
   await expect(link).toHaveText("abYcXdef");
   await expect(body.locator("b")).toHaveText("abYcXdef");
+});
+
+test("updating only the URL from inside a mixed-format link preserves its text and marks", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(75_000);
+  await page.setViewportSize({ width: 320, height: 800 });
+  const oldHref = "/older-citation";
+  const newHref = "#new-citation";
+  const title = "Source title";
+  const mark = { type: "link", attrs: { href: oldHref, title } };
+  await openEditorFixture(page, baseURL, {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Bold", marks: [{ type: "b" }, mark] },
+          { type: "text", text: " then plain", marks: [mark] },
+        ],
+      },
+    ],
+  });
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const original = body.locator(`a[href="${oldHref}"]`).first();
+  await original.evaluate((anchor) => {
+    const text = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT).nextNode();
+    const editor = anchor.closest<HTMLElement>(".ProseMirror");
+    const selection = window.getSelection();
+    if (!text || !editor || !selection) throw new Error("Expected the existing mixed-format link");
+    editor.focus({ preventScroll: true });
+    selection.setBaseAndExtent(text, 2, text, 2);
+  });
+  await expect
+    .poll(() =>
+      original.evaluate((anchor) => {
+        const selection = window.getSelection();
+        return selection?.isCollapsed && anchor.contains(selection.anchorNode)
+          ? selection.anchorOffset
+          : -1;
+      }),
+    )
+    .toBe(2);
+  await page.keyboard.press("ControlOrMeta+k");
+  const form = page.getByRole("dialog", { name: "リンクを編集" });
+  await expect(form.getByLabel("文章")).toHaveValue("Bold then plain");
+  await expect(form.getByLabel("URL")).toHaveValue(oldHref);
+  await form.getByLabel("URL").fill(newHref);
+  await form.getByRole("button", { name: "更新", exact: true }).click();
+
+  const expectUpdatedLink = async () => {
+    const article = page.locator("article");
+    const updated = article.locator(`a[href="${newHref}"]`);
+    await expect
+      .poll(() =>
+        updated.evaluateAll((anchors) => anchors.map((anchor) => anchor.textContent).join("")),
+      )
+      .toBe("Bold then plain");
+    await expect(article.locator(`a[href="${oldHref}"]`)).toHaveCount(0);
+    await expect(article.locator("b")).toHaveText("Bold");
+    expect(
+      await updated.evaluateAll((anchors) =>
+        anchors.every((anchor) => anchor.getAttribute("title") === "Source title"),
+      ),
+    ).toBe(true);
+  };
+  await expectUpdatedLink();
+  await reopenSavedFixture(page);
+  await expectUpdatedLink();
 });

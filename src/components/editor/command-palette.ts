@@ -20,6 +20,127 @@ import { Extension, getMarkRange, type Editor, type JSONContent } from "@tiptap/
 import { Plugin, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { CONTENT_SCHEMA_VERSION, normalizeDocument, safeUrl } from "../../content/document";
 
+function configureImageForm(
+  form: HTMLFormElement,
+  submitLabel: string,
+  replace?: (settingsUnchanged: () => boolean) => void,
+) {
+  form.classList.add("document-image-form");
+  form.querySelector<HTMLButtonElement>('button[type="submit"]')!.textContent = submitLabel;
+
+  const source = form.querySelector<HTMLInputElement>('input[name="src"]')!;
+  const alt = form.querySelector<HTMLInputElement>('input[name="alt"]')!;
+  const href = form.querySelector<HTMLInputElement>('input[name="href"]');
+  const alert = form.querySelector<HTMLElement>('[role="alert"]')!;
+  const alertAnchor = alert.nextSibling;
+  let flaggedUrl: HTMLInputElement | null = null;
+  const validUrlField = (input: HTMLInputElement) =>
+    input === source
+      ? Boolean(input.value) && safeUrl(input.value, true)
+      : !input.value || safeUrl(input.value);
+  const clearUrlError = () => {
+    flaggedUrl?.removeAttribute("aria-invalid");
+    flaggedUrl?.removeAttribute("aria-describedby");
+    flaggedUrl = null;
+    alert.textContent = "";
+    form.insertBefore(alert, alertAnchor);
+  };
+  form.addEventListener("input", (event) => {
+    if (flaggedUrl && event.target === flaggedUrl && validUrlField(flaggedUrl)) clearUrlError();
+  });
+  source.inputMode = "url";
+  source.setAttribute("aria-required", "true");
+  if (href) href.inputMode = "url";
+
+  const hint = document.createElement("span");
+  hint.className = "document-image-hint";
+  hint.id = "document-image-alt-hint";
+  hint.textContent = "画像が伝える内容を短く。飾りだけなら空欄に";
+  const altLabel = alt.closest("label")!;
+  altLabel.parentElement!.insertBefore(hint, altLabel.nextSibling);
+  alt.setAttribute("aria-describedby", hint.id);
+
+  if (replace) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "document-image-replace";
+    button.textContent = "画像ファイルを差し替え";
+    const settings = Array.from(form.querySelectorAll("input[name], textarea[name]"));
+    const values = () =>
+      settings.map((field) =>
+        field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+          ? field.value
+          : "",
+      );
+    const initial = values();
+    const settingsUnchanged = () => values().every((value, index) => value === initial[index]);
+    const replaceHint = document.createElement("span");
+    replaceHint.id = "document-image-replace-hint";
+    replaceHint.className = "document-image-hint";
+    replaceHint.setAttribute("role", "status");
+    const updateReplacement = () => {
+      if (settingsUnchanged()) {
+        button.removeAttribute("aria-disabled");
+        button.removeAttribute("aria-describedby");
+        replaceHint.textContent = "";
+      } else {
+        button.setAttribute("aria-disabled", "true");
+        button.setAttribute("aria-describedby", replaceHint.id);
+        replaceHint.textContent = "差し替える前に設定を更新してください";
+      }
+    };
+    form.addEventListener("input", updateReplacement);
+    form.addEventListener("change", updateReplacement);
+    button.addEventListener("click", () => {
+      updateReplacement();
+      if (settingsUnchanged()) replace(settingsUnchanged);
+    });
+    const sourceLabel = source.closest("label")!;
+    const afterSource = sourceLabel.nextSibling;
+    sourceLabel.parentElement!.insertBefore(button, afterSource);
+    sourceLabel.parentElement!.insertBefore(replaceHint, afterSource);
+  }
+
+  if (href) {
+    const group = document.createElement("fieldset");
+    group.className = "document-image-details";
+    const legend = document.createElement("legend");
+    legend.textContent = "画像の詳細（任意）";
+    group.appendChild(legend);
+    form.querySelector(".document-command-fields")!.appendChild(group);
+    for (const name of ["title", "href", "linkTitle"])
+      group.appendChild(form.querySelector(`input[name="${name}"]`)!.closest("label")!);
+  }
+
+  form.addEventListener(
+    "submit",
+    (event) => {
+      const invalid = !validUrlField(source)
+        ? {
+            input: source,
+            message: source.value.trim()
+              ? "画像のURLを確認してください"
+              : "画像のURLを入力してください",
+          }
+        : href && !validUrlField(href)
+          ? { input: href, message: "リンク先のURLを確認してください" }
+          : null;
+      if (!invalid) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      clearUrlError();
+      flaggedUrl = invalid.input;
+      const label = invalid.input.closest("label")!;
+      label.parentElement!.insertBefore(alert, label.nextSibling);
+      alert.textContent = invalid.message;
+      invalid.input.setAttribute("aria-invalid", "true");
+      invalid.input.setAttribute("aria-describedby", alert.id);
+      invalid.input.focus();
+    },
+    true,
+  );
+}
+
 export interface PaletteCommand {
   id: string;
   label: string;
@@ -315,10 +436,12 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       if (message) message.textContent = error instanceof Error ? error.message : String(error);
     }
   };
+  type FormOptions = { submitLabel?: string; removeLink?: () => void };
   const form = (
     title: string,
     fields: Field[],
     apply: (values: Record<string, string>) => boolean,
+    options?: FormOptions,
   ) => {
     close();
     dialog = document.createElement("dialog");
@@ -371,14 +494,28 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     fieldGroup.className = "document-command-fields";
     const tableSummary = document.createElement("p");
     tableSummary.className = "document-table-summary";
-    tableSummary.textContent = "見出し1行はデータ行数に含めません";
+    tableSummary.setAttribute("role", "status");
+    const tableInputs = () => Array.from(fieldGroup.querySelectorAll<HTMLInputElement>("input"));
+    const clearTableError = (input: HTMLInputElement | undefined) => {
+      input?.removeAttribute("aria-invalid");
+      input?.removeAttribute("aria-describedby");
+      alert.textContent = "";
+    };
+    const updateTableSummary = () => {
+      const [cols, rows] = tableInputs();
+      const summary =
+        cols && rows && cols.validity.valid && rows.validity.valid
+          ? cols.valueAsNumber + "列・全" + (rows.valueAsNumber + 1) + "行（うち見出し1行）"
+          : "見出し1行はデータ行数に含めません";
+      if (tableSummary.textContent !== summary) tableSummary.textContent = summary;
+    };
     const applyButton = document.createElement("button");
     const alert = document.createElement("p");
     alert.setAttribute("role", "alert");
     alert.id = "document-command-error";
     const fieldError = (input: HTMLInputElement, message: string) => {
       alert.textContent = message;
-      applyButton.disabled = true;
+      if (currentCommand !== "table") applyButton.disabled = true;
       input.setAttribute("aria-invalid", "true");
       input.setAttribute("aria-describedby", alert.id);
       input.focus({ preventScroll: true });
@@ -399,10 +536,16 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           input.appendChild(option);
         }
       input.addEventListener("input", () => {
+        if (f.matches(".document-image-form") && f.querySelector('input[aria-invalid="true"]'))
+          return;
+        if (currentCommand === "table") {
+          updateTableSummary();
+          const flagged = tableInputs().find((control) => control.hasAttribute("aria-invalid"));
+          if (!flagged || (flagged === input && flagged.validity.valid)) clearTableError(flagged);
+          return;
+        }
         if (applyButton.disabled) {
           const inputs = Array.from(fieldGroup.querySelectorAll<HTMLInputElement>("input"));
-          if (currentCommand === "table" && inputs.some((control) => !control.validity.valid))
-            return;
           if (currentCommand === "link") {
             const value = inputs.find((control) => control.name === "href")?.value.trim();
             const linkText = inputs.find((control) => control.name === "text")?.value.trim();
@@ -420,13 +563,19 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       input.value = field.value ?? "";
       if (input instanceof HTMLInputElement) {
         input.type = field.type ?? "text";
-        if (currentCommand === "link" && field.name === "href")
+        if (currentCommand === "link" && field.name === "href") {
           input.placeholder = "https://example.com";
+          // Relative paths and fragment links are valid here, even though type="url" rejects them.
+          input.inputMode = "url";
+          input.setAttribute("autocapitalize", "none");
+          input.setAttribute("autocorrect", "off");
+          input.spellcheck = false;
+        }
       }
       label.appendChild(input);
       fieldGroup.appendChild(label);
     }
-    applyButton.textContent = "適用";
+    applyButton.textContent = options?.submitLabel ?? "適用";
     applyButton.type = "submit";
     const cancel = document.createElement("button");
     cancel.textContent = "キャンセル";
@@ -437,6 +586,13 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     });
     const actions = document.createElement("div");
     actions.className = "document-command-actions";
+    if (options?.removeLink) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "リンクを解除";
+      remove.addEventListener("click", options.removeLink);
+      actions.appendChild(remove);
+    }
     [cancel, applyButton].forEach((child) => actions.appendChild(child));
     f.appendChild(fieldGroup);
     if (currentCommand === "table") f.appendChild(tableSummary);
@@ -444,6 +600,19 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     f.appendChild(actions);
     f.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (currentCommand === "table") {
+        const inputs = tableInputs();
+        clearTableError(inputs.find((control) => control.hasAttribute("aria-invalid")));
+        const input = inputs.find((control) => !control.validity.valid);
+        if (input) {
+          const name = input.name === "cols" ? "列数" : "データ行数";
+          fieldError(
+            input,
+            name + "は" + input.min + "〜" + input.max + "の整数で入力してください",
+          );
+          return;
+        }
+      }
       if (currentCommand === "link") {
         const href = f.querySelector<HTMLInputElement>('input[name="href"]')!;
         const text = f.querySelector<HTMLInputElement>('input[name="text"]')!;
@@ -478,27 +647,18 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       );
       heading.remove();
       if (currentCommand === "table") {
+        f.noValidate = true;
+        applyButton.textContent = title;
         const times = document.createElement("span");
         times.textContent = "×";
         times.setAttribute("aria-hidden", "true");
         fieldGroup.insertBefore(times, fieldGroup.children[1]);
-        for (const input of fieldGroup.querySelectorAll("input")) {
+        for (const input of tableInputs()) {
           input.min = input.name === "cols" ? "1" : "0";
           input.max = input.name === "cols" ? "30" : "100";
           input.required = true;
-          input.addEventListener("invalid", (event) => {
-            if (alert.textContent) {
-              event.preventDefault();
-              return;
-            }
-            event.preventDefault();
-            const name = input.name === "cols" ? "列数" : "データ行数";
-            fieldError(
-              input,
-              name + "は" + input.min + "〜" + input.max + "の整数で入力してください",
-            );
-          });
         }
+        updateTableSummary();
       }
       const popup = dialog;
       const visibleAnchor = () =>
@@ -860,18 +1020,19 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     replacePosition?: number,
     insertionPosition = saved.from,
     requestedSlash: typeof slash = null,
+    canAcceptReplacement?: () => boolean,
   ) => {
     const origin = editor.state.doc;
     const generation = editGeneration;
     slash = null;
-    close();
+    if (!canAcceptReplacement) close();
     const input = document.createElement("input");
     input.type = "file";
     input.accept = IMAGE_ACCEPT;
     input.multiple = replacePosition === undefined;
     input.addEventListener("change", () => {
       const files = Array.from(input.files ?? []);
-      if (!files.length || editor.isDestroyed) return;
+      if (!files.length || editor.isDestroyed || canAcceptReplacement?.() === false) return;
       if (!editor.isEditable || generation !== editGeneration || editor.state.doc !== origin) {
         showUploadNotice();
         uploadStatus.textContent =
@@ -882,6 +1043,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         uploadActions.appendChild(dismissUpload);
         return;
       }
+      if (canAcceptReplacement) close();
       void uploadImages(
         files,
         replacePosition ?? insertionPosition,
@@ -898,7 +1060,8 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     label: string,
     definitions: Field[],
     apply: (v: Record<string, string>) => boolean,
-  ) => form(label, definitions, apply);
+    options?: FormOptions,
+  ) => form(label, definitions, apply, options);
   const run = (id: string, query = "") => {
     if (structuralFormatReason(editor, id)) return;
     currentCommand = id;
@@ -1018,15 +1181,17 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       const { doc, schema } = editor.state;
       if (saved.$from.doc !== doc) return;
       const existing = editor.getAttributes("link");
-      const markRange =
-        saved.empty && editor.isActive("link")
-          ? getMarkRange(saved.$from, schema.marks.link)
+      const linkRange =
+        !slash && existing.href
+          ? getMarkRange(saved.$from, schema.marks.link, existing)
           : undefined;
       // Prefill the existing link without replacing the real caret on Cancel or Escape.
-      if (markRange) saved = TextSelection.create(doc, markRange.from, markRange.to);
+      if (saved.empty && linkRange) saved = TextSelection.create(doc, linkRange.from, linkRange.to);
+      const isExisting = linkRange?.from === saved.from && linkRange?.to === saved.to;
       const originalText = doc.textBetween(saved.from, saved.to, " ");
+      const originalDoc = doc;
       return fields(
-        "リンクを挿入",
+        isExisting ? "リンクを編集" : "リンクを挿入",
         [
           { name: "text", label: "リンクに表示する文章", value: originalText },
           { name: "href", label: "URL", value: existing.href ?? "" },
@@ -1044,18 +1209,34 @@ export function createCommandPalette(editor: Editor, postId?: string) {
             marks: [{ type: "link", attrs }],
           });
         },
+        {
+          submitLabel: isExisting ? "更新" : "作成",
+          removeLink: isExisting
+            ? () => {
+                // A popover opened on an older document must not unlink at stale positions.
+                if (editor.state.doc !== originalDoc) {
+                  close();
+                  editor.view.focus();
+                  return;
+                }
+                commit(() => editor.commands.unsetLink());
+              }
+            : undefined,
+        },
       );
     }
     const mediaTarget = id === "edit-element" ? ancestor(editor, ["image", "figure"]) : null;
     if (id === "image" || id === "figure" || mediaTarget) {
       const figure = id === "figure" || mediaTarget?.node.type.name === "figure";
+      const element = figure ? "図" : "画像";
+      const action = mediaTarget ? `${element}の設定を更新` : `${element}を挿入`;
       fields(
-        figure ? "図" : "画像",
+        mediaTarget ? `${element}の設定` : action,
         [
-          { name: "src", label: "画像URL", value: String(mediaTarget?.node.attrs.src ?? "") },
+          { name: "src", label: "画像のURL", value: String(mediaTarget?.node.attrs.src ?? "") },
           {
             name: "alt",
-            label: "alt（空欄は明示的な空文字）",
+            label: "代替テキスト（任意）",
             value: String(mediaTarget?.node.attrs.alt ?? ""),
           },
           ...(figure
@@ -1071,24 +1252,25 @@ export function createCommandPalette(editor: Editor, postId?: string) {
             : [
                 {
                   name: "title",
-                  label: "画像title",
+                  label: "画像のタイトル",
                   value: String(mediaTarget?.node.attrs.title ?? ""),
                 },
                 {
                   name: "href",
-                  label: "外側リンクURL",
+                  label: "画像を押したときのリンク先",
                   value:
                     mediaTarget?.node.marks.find((m) => m.type.name === "link")?.attrs.href ?? "",
                 },
                 {
                   name: "linkTitle",
-                  label: "外側リンクtitle",
+                  label: "リンクのタイトル",
                   value:
                     mediaTarget?.node.marks.find((m) => m.type.name === "link")?.attrs.title ?? "",
                 },
               ]),
         ],
         (v) => {
+          if (!v.src || !safeUrl(v.src, true)) throw new Error("画像のURLを確認してください");
           const caption = figure ? parseArticleMarkdown(v.caption) : null;
           if (
             caption &&
@@ -1130,12 +1312,29 @@ export function createCommandPalette(editor: Editor, postId?: string) {
               : insert(node);
         },
       );
-      if (mediaTarget) {
-        const replaceButton = document.createElement("button");
-        replaceButton.type = "button";
-        replaceButton.textContent = "画像ファイルを差し替え";
-        replaceButton.addEventListener("click", () => chooseImage(mediaTarget.pos));
-        dialog?.querySelector("form")?.appendChild(replaceButton);
+      const imageDialog = dialog;
+      const imageForm = imageDialog?.querySelector("form");
+      if (imageForm) {
+        const formDoc = saved.$from.doc;
+        configureImageForm(
+          imageForm,
+          action,
+          mediaTarget
+            ? (settingsUnchanged) => {
+                if (editor.state.doc !== formDoc) {
+                  imageForm.querySelector('[role="alert"]')!.textContent =
+                    "本文が変わりました。フォームを開き直してください";
+                  return;
+                }
+                chooseImage(
+                  mediaTarget.pos,
+                  saved.from,
+                  null,
+                  () => dialog === imageDialog && imageForm.isConnected && settingsUnchanged(),
+                );
+              }
+            : undefined,
+        );
       }
       return;
     }

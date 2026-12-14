@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { deleteCreatedPost } from "./delete-created-post";
+import { insertControl, reopenSavedFixture } from "./editor-fixture";
 test("sample renders all nodes and keeps metadata/body through edit and save", async ({ page }) => {
   test.setTimeout(120000);
   await page.goto("/blog/document-showcase");
@@ -94,9 +95,15 @@ test("unfinished forms cannot be saved and no draft-save action is offered", asy
   await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
   await page.getByRole("button", { name: "キャンセル", exact: true }).click();
 });
-test("mobile selected text formatting and table context remain reachable", async ({ page }) => {
+test("mobile selected text formatting and table context remain reachable", async ({
+  page,
+  baseURL,
+}) => {
   test.setTimeout(90000);
   await page.setViewportSize({ width: 390, height: 844 });
+  if (!baseURL || !["127.0.0.1", "localhost"].includes(new URL(baseURL).hostname))
+    throw new Error("Editor mutation tests require the disposable local database");
+  await page.context().addCookies([{ name: "blog_dev_manager", value: "1", url: baseURL }]);
   await page.goto("/");
   await page.getByRole("button", { name: "新規記事" }).click();
   await expect(page.locator("[data-editor-mode=edit]")).toBeVisible({ timeout: 45000 });
@@ -108,8 +115,9 @@ test("mobile selected text formatting and table context remain reachable", async
   await page.getByRole("textbox", { name: "コマンド検索" }).fill("bold");
   await page.keyboard.press("Enter");
   await expect(editor.locator("b")).toHaveText("selected text");
-  await page.getByRole("button", { name: "表を挿入", exact: true }).click();
-  await page.getByRole("button", { name: "適用", exact: true }).click();
+  await (await insertControl(page, "表を挿入")).click();
+  const tableForm = page.getByRole("dialog", { name: "表を挿入", exact: true });
+  await tableForm.getByRole("button", { name: "表を挿入", exact: true }).click();
   await expect(editor.locator("table")).toHaveCount(1);
   await expect(editor.locator("th")).toHaveCount(2);
   await expect(editor.locator("td")).toHaveCount(4);
@@ -124,6 +132,12 @@ test("mobile selected text formatting and table context remain reachable", async
     0,
   );
   await page.keyboard.press("Escape");
+  await reopenSavedFixture(page);
+  const savedTable = page.locator("article table");
+  await expect(savedTable).toHaveCount(1);
+  await expect(savedTable.locator("th")).toHaveCount(2);
+  await expect(savedTable.locator("td")).toHaveCount(4);
+  await expect(savedTable.locator("td").first()).toHaveText(/firstsecond|first\s+second/);
 });
 test("one undo restores slash and source paste stays literal", async ({ page }) => {
   test.setTimeout(90000);

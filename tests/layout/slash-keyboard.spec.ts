@@ -45,7 +45,8 @@ test("completion keyboard selection", async ({ page }) => {
   await expect(selected).toContainText("/table");
   await page.keyboard.press("Tab");
   const popup = page.getByRole("dialog", { name: "表を挿入" });
-  await expect(popup).toBeVisible();
+  await expect(popup.getByRole("button", { name: "表を挿入", exact: true })).toBeVisible();
+  await expect(popup.getByRole("status")).toHaveText("2列・全3行（うち見出し1行）");
   await expect(body).toHaveText("本文");
   await popup.getByRole("button", { name: "キャンセル" }).click();
 

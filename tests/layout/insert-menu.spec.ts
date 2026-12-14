@@ -385,7 +385,7 @@ test("open link form follows a smaller shifted visual viewport without losing ed
   await url.focus();
   await page.keyboard.press("Tab");
   const cancel = form.getByRole("button", { name: "キャンセル", exact: true });
-  const apply = form.getByRole("button", { name: "適用", exact: true });
+  const apply = form.getByRole("button", { name: "作成", exact: true });
   await expect(cancel).toBeFocused();
   const [panel, dismiss, confirm] = await Promise.all([
     form.boundingBox(),
@@ -424,7 +424,7 @@ test("a stale link form keeps its draft fields instead of editing a different pa
   await page.keyboard.press("Home");
   await page.keyboard.type("New body text ");
   await expect(body).toContainText("New body text");
-  await dialog.getByRole("button", { name: "適用", exact: true }).click();
+  await dialog.getByRole("button", { name: "作成", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("本文が変わりました");
   await expect(label).toHaveValue("Keep this pending text");
   await expect(url).toHaveValue("https://example.com/stale-target");

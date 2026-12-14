@@ -325,6 +325,69 @@ const editorChromeStyles = css`
     letter-spacing: 0.05em;
   }
 
+  & .document-image-form .document-command-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  & .document-image-hint {
+    margin-top: -8px;
+    color: var(--muted);
+    font-size: var(--small-size);
+    line-height: 1.4;
+  }
+
+  & .document-image-form .document-command-fields [role="alert"] {
+    margin: -8px 0 0;
+  }
+
+  & .document-image-details {
+    display: grid;
+    gap: 14px;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 10px 0 0;
+    border: 0;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  & .document-image-details legend {
+    padding: 0 8px 0 0;
+    color: var(--muted);
+    font-size: var(--small-size);
+  }
+
+  & .document-image-form .document-command-actions {
+    flex-wrap: wrap;
+  }
+
+  & .document-image-replace {
+    justify-self: start;
+    min-height: var(--chrome-control);
+    max-width: 100%;
+    margin-top: -8px;
+    padding: 0 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 0;
+    background: transparent;
+    color: var(--ink);
+    font: var(--small-size) / 1.3 var(--sans);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  & .document-image-replace + .document-image-hint:empty {
+    display: none;
+  }
+
+  & .document-image-replace[aria-disabled="true"] {
+    color: var(--muted);
+    cursor: default;
+  }
+
+  & .document-image-replace:not([aria-disabled="true"]):active {
+    background: var(--highlight);
+  }
+
   & .document-command-dialog input,
   & .document-command-fields select,
   & .document-command-fields textarea {
