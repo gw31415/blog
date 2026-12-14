@@ -552,11 +552,11 @@ const ranmaStyles = css`
       transform: rotate(0) scaleY(1);
     }
     14% {
-      transform: rotate(-87deg) scaleY(0.83);
+      transform: rotate(-93deg) scaleY(0.83);
     }
     25%,
     100% {
-      transform: rotate(-54deg) scaleY(0.9);
+      transform: rotate(-61deg) scaleY(0.9);
     }
   }
   @keyframes ranma-narrow-far-wing {
@@ -565,11 +565,11 @@ const ranmaStyles = css`
       transform: rotate(0) scaleY(1);
     }
     16% {
-      transform: rotate(68deg) scaleY(0.76);
+      transform: rotate(42deg) scaleY(0.76);
     }
     26%,
     100% {
-      transform: rotate(54deg) scaleY(0.86);
+      transform: rotate(60deg) scaleY(0.86);
     }
   }
   @keyframes ranma-flight-tail {
