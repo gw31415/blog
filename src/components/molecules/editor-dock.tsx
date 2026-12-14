@@ -9,6 +9,7 @@ import {
 import { css } from "@qstyle/qwik";
 import { EditorIcon } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
+import { EDITOR_PALETTE_OPEN } from "../editor/editor-events";
 
 const HISTORY_TOOLS = [
   { icon: "undo", label: "元に戻す", unavailable: "元に戻せる変更はありません" },
@@ -80,6 +81,16 @@ export const EditorDock = component$(
         const insert = insertRef.value;
         if (!dock || !toggle || !insert) return;
         const items = Array.from(insert.querySelectorAll<HTMLButtonElement>("button"));
+        const viewport = dock.closest("[data-virtual-keyboard-viewport]");
+        const focusItem = (item: HTMLButtonElement | undefined) => {
+          if (!item) return;
+          item.focus({ preventScroll: true });
+          const menuTop = insert.getBoundingClientRect().top + insert.clientTop;
+          const menuBottom = menuTop + insert.clientHeight;
+          const { top, bottom } = item.getBoundingClientRect();
+          if (top < menuTop) insert.scrollTop += top - menuTop;
+          else if (bottom > menuBottom) insert.scrollTop += bottom - menuBottom;
+        };
         const close = (restoreFocus = false) => {
           if (insert.hidden) return;
           if (restoreFocus) toggle.focus({ preventScroll: true });
@@ -89,10 +100,11 @@ export const EditorDock = component$(
         const open = (focusFirst: boolean) => {
           insert.hidden = false;
           toggle.setAttribute("aria-expanded", "true");
-          if (focusFirst) items[0]?.focus({ preventScroll: true });
+          if (focusFirst) focusItem(items[0]);
         };
         const inside = (target: EventTarget | null) =>
           target instanceof Node && (insert.contains(target) || toggle.contains(target));
+        const paletteOpening = () => close();
         const clickToggle = (event: MouseEvent) => {
           if (insert.hidden) open(event.detail === 0);
           else close();
@@ -140,7 +152,7 @@ export const EditorDock = component$(
               : event.key === "End"
                 ? items.length - 1
                 : (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
-          items[next]?.focus({ preventScroll: true });
+          focusItem(items[next]);
         };
         const preserveSelection = (event: MouseEvent) => event.preventDefault();
         const narrow = window.matchMedia("(max-width: 600px)");
@@ -180,6 +192,7 @@ export const EditorDock = component$(
         dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
+        viewport?.addEventListener(EDITOR_PALETTE_OPEN, paletteOpening);
         cleanup(() => {
           toggle.removeEventListener("click", clickToggle);
           insert.removeEventListener("click", clickItem);
@@ -189,6 +202,7 @@ export const EditorDock = component$(
           dock.removeEventListener("focusout", focusLeft);
           document.removeEventListener("keydown", keydown, true);
           narrow.removeEventListener("change", changeWidth);
+          viewport?.removeEventListener(EDITOR_PALETTE_OPEN, paletteOpening);
         });
       },
       { strategy: "document-ready" },

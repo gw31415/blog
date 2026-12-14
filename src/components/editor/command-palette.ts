@@ -1,3 +1,4 @@
+import { EDITOR_PALETTE_OPEN } from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
 import { formatCommands } from "./inline-format-contract";
@@ -191,6 +192,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   let saved = editor.state.selection;
   let slash: { from: number; to: number } | null = null;
   const dialogHost = editor.view.dom.closest("[data-qstyle-boundary]") ?? document.body;
+  const editingViewport = editor.view.dom.closest("[data-virtual-keyboard-viewport]");
   let suggestions: HTMLDivElement | null = null;
   let releaseSuggestions: (() => void) | undefined;
   let releasePopover: (() => void) | undefined;
@@ -1181,6 +1183,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     slash = range ?? null;
     saved = editor.state.selection;
     close();
+    editingViewport?.dispatchEvent(new Event(EDITOR_PALETTE_OPEN));
     if (direct) {
       run(direct);
       for (const [name, value] of Object.entries(initial)) {
@@ -1375,7 +1378,6 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       input.focus();
     } else update();
   };
-  const viewport = editor.view.dom.closest("[data-virtual-keyboard-viewport]");
   const toolbarInsert = (event: Event) => {
     if (!editor.isEditable || !(event.target instanceof Element)) return;
     const control = event.target.closest<HTMLButtonElement>(".editor-dock [data-toolbar-insert]");
@@ -1384,13 +1386,13 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     // Open the file picker within the native click, before any lazy or asynchronous hop.
     open(undefined, command);
   };
-  viewport?.addEventListener("click", toolbarInsert);
+  editingViewport?.addEventListener("click", toolbarInsert);
   return {
     open,
     close,
     isUploading: () => uploading,
     destroy() {
-      viewport?.removeEventListener("click", toolbarInsert);
+      editingViewport?.removeEventListener("click", toolbarInsert);
       close();
       uploadNotice.remove();
       editor.view.dom.removeEventListener("paste", paste, true);

@@ -151,3 +151,61 @@ test("compact insert actions keep the selected text and the touch file picker", 
   await expect(body).toBeFocused();
   await expect(tabStop).toHaveCount(1);
 });
+
+test("starting a slash command replaces pointer-open insertion", async ({ page, baseURL }) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const paragraph = body.locator("p").first();
+  await paragraph.click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("Home");
+  const toggle = page.getByRole("button", { name: "挿入", exact: true });
+  const group = page.getByRole("group", { name: "挿入", exact: true });
+  await toggle.click();
+  await expect(group).toBeVisible();
+  await expect(body).toBeFocused();
+  await page.keyboard.type("/heading");
+  const suggestions = page.getByRole("listbox", { name: "本文コマンド" });
+  await expect(suggestions).toBeVisible();
+  await expect(group).toBeHidden();
+  await expect(body).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(suggestions).toBeHidden();
+  await expect(body).toBeFocused();
+});
+
+test("keyboard keeps the focused item visible in a short insert panel", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 180 });
+  await openEditorFixture(page, baseURL);
+  const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+  const toggle = toolbar.getByRole("button", { name: "挿入", exact: true });
+  const menu = page.getByRole("group", { name: "挿入", exact: true });
+  const first = menu.getByRole("button", { name: "表を挿入" });
+  const last = menu.getByRole("button", { name: "リンクを挿入" });
+  const viewport = page.locator("[data-virtual-keyboard-viewport]");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(first).toBeFocused();
+  expect(await menu.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  const before = await viewport.evaluate((element) => element.scrollTop);
+  await page.keyboard.press("End");
+  await expect(last).toBeFocused();
+  await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  const visibleItem = await last.evaluate((element) => {
+    const panel = element.parentElement!;
+    const top = panel.getBoundingClientRect().top + panel.clientTop;
+    const item = element.getBoundingClientRect();
+    return item.top >= top - 1 && item.bottom <= top + panel.clientHeight + 1;
+  });
+  expect(visibleItem).toBe(true);
+  await page.keyboard.press("Home");
+  await expect(first).toBeFocused();
+  await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBe(0);
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(before);
+});
