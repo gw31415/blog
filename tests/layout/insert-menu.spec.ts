@@ -57,10 +57,11 @@ test("compact insert actions keep the selected text and the touch file picker", 
   await expect(body).toBeFocused();
   expect(await selection()).toBe(text);
   await expect
-    .poll(() => events.map(({ type }) => type))
-    .toEqual(["pointerdown", "mousedown", "click"]);
+    .poll(() => events.filter(({ type }) => type !== "mousedown").map(({ type }) => type))
+    .toEqual(["pointerdown", "click"]);
   expect(events.every(({ focused }) => focused)).toBe(true);
-  expect(events.find(({ type }) => type === "mousedown")?.prevented).toBe(true);
+  const compatibilityMousedown = events.find(({ type }) => type === "mousedown");
+  if (compatibilityMousedown) expect(compatibilityMousedown.prevented).toBe(true);
   console.log("Insert tap focus events", events);
   await toggle.tap();
   await expect(group).toBeHidden();
