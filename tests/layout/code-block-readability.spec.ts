@@ -63,7 +63,7 @@ for (const width of [320, 1280]) {
     const code = block.locator("code");
     const control = block.locator('[data-blog-role="language-control"]');
     const select = block.getByRole("combobox", { name: "コード言語" });
-    const toggle = page.locator(".article-sticky-edit");
+    const toggle = page.locator(".article-header-edit:visible, .article-sticky-edit:visible");
     await expect(select).toBeVisible();
     await expect(select).toHaveValue("vim");
     await expect(code.locator(".hljs-string").first()).toContainText("墨");
@@ -77,7 +77,7 @@ for (const width of [320, 1280]) {
       .locator("code")
       .evaluate((e) => getComputedStyle(e).webkitTextFillColor);
     expect(editorKeywordColor).not.toBe(javascriptInk);
-    await toggle.click({ position: { x: 8, y: 10 } });
+    await toggle.click();
     await expect(toggle).toHaveText("編集");
     await expect(knownKeyword).toHaveText("const");
     expect(await knownKeyword.evaluate((e) => getComputedStyle(e).webkitTextFillColor)).toBe(
@@ -92,7 +92,7 @@ for (const width of [320, 1280]) {
       expect(reader.tokenColor).not.toBe(reader.textColor);
       expect(reader.scrolledCode).toBe(true);
 
-      await toggle.click({ position: { x: 8, y: 10 } });
+      await toggle.click();
       await expect(select).toBeVisible();
       const author = await measure(block);
       expect(author.select.width).toBeGreaterThanOrEqual(44);
@@ -112,7 +112,7 @@ for (const width of [320, 1280]) {
       await code.evaluate((e) => (e.scrollLeft = 120));
       await expect.poll(() => code.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
       expect(Math.abs((await control.boundingBox())!.x - author.control.x)).toBeLessThanOrEqual(1);
-      await toggle.click({ position: { x: 8, y: 10 } });
+      await toggle.click();
       await expect(toggle).toHaveText("編集");
       expect(Math.abs((await measure(block)).scroll - reader.scroll)).toBeLessThanOrEqual(1);
     }
