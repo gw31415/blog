@@ -329,12 +329,15 @@ try {
     (await mcp(4, "search_posts", {}, { "Cf-Access-Jwt-Assertion": "forged" })).status,
     401,
   );
-  const oversized = await mf.dispatchFetch("https://blog.example/mcp", {
+  // Check the auth response even when the body cannot be parsed. The oversized-body
+  // and bodyUsed assertions live in the route unit test: an early 401 can close
+  // Miniflare's socket before Undici finishes writing a large request.
+  const malformedWithInvalidCredential = await mf.dispatchFetch("https://blog.example/mcp", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": "forged" },
-    body: " ".repeat(4_000_000),
+    body: "{",
   });
-  assert.equal(oversized.status, 401);
+  assert.equal(malformedWithInvalidCredential.status, 401);
   // An authenticated service token without a mapping may read only. The shortfall is a tool error, not 401.
   assert.equal(
     await toolError(await mcp(5, "list_drafts", {}, { "Cf-Access-Jwt-Assertion": unmappedJwt })),
