@@ -127,10 +127,6 @@ const editorChromeStyles = css`
     font: var(--small-size) / 1.5 var(--sans);
     pointer-events: none;
   }
-  & [data-retry-offscreen] .editor-error-space,
-  & [data-login-offscreen] .editor-error-space {
-    --editor-recovery-strip-size: 50px;
-  }
   & [data-retry-offscreen] [data-scroll-actions] [data-scroll-action="retry"],
   & [data-login-offscreen] [data-scroll-actions] [data-scroll-action="login"] {
     visibility: hidden;
@@ -139,6 +135,8 @@ const editorChromeStyles = css`
     display: none;
     position: absolute;
     inset-inline-end: 0;
+    max-inline-size: 100%;
+    flex-wrap: wrap;
     top: calc(
       var(--visual-viewport-notice-top, 0px) +
         max(
@@ -163,7 +161,8 @@ const editorChromeStyles = css`
     justify-content: center;
     min-width: 44px;
     min-height: 44px;
-    padding: 0 2px;
+    flex: 1 0 auto;
+    padding: 0;
     white-space: nowrap;
   }
   & [data-retry-offscreen] .editor-recovery-strip > [data-viewport-recovery="retry"],

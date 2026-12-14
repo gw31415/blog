@@ -563,12 +563,23 @@ for (const width of [1280, 390, 320]) {
           }),
         ).toBe(true);
 
-        // Pan left far enough that the original Login and Retry really leave the view.
-        await login.focus();
-        await setViewport(150, 100, 128, 0, 2);
         const strip = page.locator(".editor-recovery-strip");
         const visibleLogin = strip.getByRole("link", { name: "ログイン" });
         const visibleRetry = strip.getByRole("button", { name: "再試行" });
+        await login.evaluate((element) => element.focus({ preventScroll: true }));
+        const headerLogin = (await login.boundingBox())!;
+        // Keep the center visible but clip the end of the actual target.
+        await setViewport(150, 100, Math.floor(headerLogin.x + headerLogin.width * 0.75), 0, 2);
+        await expect(visibleLogin).toBeFocused();
+        await setViewport(250, 0, 320, 0, 4);
+        await expect(login).toBeFocused();
+        const restoredLogin = (await login.boundingBox())!;
+        const verticalCrop = Math.ceil(restoredLogin.y + restoredLogin.height * 0.25);
+        await setViewport(250, verticalCrop, 320, 0, 4);
+        await expect(visibleLogin).toBeFocused();
+
+        // At fourfold zoom both recovery controls must fit the left 80 CSS px.
+        await setViewport(150, 100, 80, 0, 4);
         await expect(visibleLogin).toBeFocused();
         await expect(visibleLogin).toHaveAttribute("href", "/auth/login");
         await expect(page.getByRole("link", { name: "ログイン" })).toHaveCount(1);
@@ -578,7 +589,7 @@ for (const width of [1280, 390, 320]) {
           expect(rect.width, (await action.textContent()) || "").toBeGreaterThanOrEqual(44);
           expect(rect.height, (await action.textContent()) || "").toBeGreaterThanOrEqual(44);
           expect(rect.x).toBeGreaterThanOrEqual(0);
-          expect(rect.x + rect.width).toBeLessThanOrEqual(128);
+          expect(rect.x + rect.width).toBeLessThanOrEqual(80);
           expect(rect.y).toBeGreaterThanOrEqual(100);
           expect(rect.y + rect.height).toBeLessThanOrEqual(250);
           const sample = await action.evaluate((el) => {
@@ -587,10 +598,12 @@ for (const width of [1280, 390, 320]) {
             const y = r.y + r.height / 2;
             const range = el.ownerDocument.createRange();
             range.selectNodeContents(el);
+            const label = range.getBoundingClientRect();
             return {
               oneLine:
-                range.getBoundingClientRect().height <=
-                1.7 * Number.parseFloat(getComputedStyle(el).fontSize),
+                label.height <= 1.7 * Number.parseFloat(getComputedStyle(el).fontSize) &&
+                label.left >= r.left &&
+                label.right <= r.right,
               reachable: [-21, 0, 21].every(
                 (d) =>
                   el.contains(el.ownerDocument.elementFromPoint(x + d, y)) &&
@@ -600,6 +613,11 @@ for (const width of [1280, 390, 320]) {
           });
           expect(sample).toEqual({ oneLine: true, reachable: true });
         }
+        const [loginBox, retryBox] = await Promise.all([
+          visibleLogin.boundingBox(),
+          visibleRetry.boundingBox(),
+        ]);
+        expect(loginBox!.y + loginBox!.height).toBeLessThanOrEqual(retryBox!.y);
         await page.screenshot({ path: ".cache/draft-narrow-panned-recovery.png" });
         failureStatus = 500;
         await visibleRetry.tap();

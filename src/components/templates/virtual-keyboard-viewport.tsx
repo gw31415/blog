@@ -109,6 +109,7 @@ function syncNoticeRoom(root: HTMLElement) {
 
 function syncPannedRecovery(root: HTMLElement, viewport: VisualViewport) {
   const cropped =
+    viewport.scale > 1 ||
     viewport.offsetLeft !== 0 ||
     viewport.width + 1 < root.ownerDocument.documentElement.clientWidth;
   const placement = root.hasAttribute("data-scrolled") ? "sticky" : "inline";
@@ -121,14 +122,18 @@ function syncPannedRecovery(root: HTMLElement, viewport: VisualViewport) {
     );
     const inViewport = root.querySelector<HTMLElement>(`[data-viewport-recovery="${action}"]`);
     const rect = cropped && inHeader && inViewport ? inHeader.getBoundingClientRect() : null;
-    const x = rect ? rect.left + rect.width / 2 : 0;
-    const y = rect ? rect.top + rect.height / 2 : 0;
+    const touchSize = inHeader
+      ? px(getComputedStyle(inHeader).getPropertyValue("--article-topbar-touch-size"))
+      : 0;
+    // The header uses a centered pseudo-element to enlarge the actual hit box.
+    const padX = rect ? Math.max(0, (touchSize - rect.width) / 2) : 0;
+    const padY = rect ? Math.max(0, (touchSize - rect.height) / 2) : 0;
     const outside =
       !!rect &&
-      (x < viewport.offsetLeft ||
-        x > viewport.offsetLeft + viewport.width ||
-        y < viewport.offsetTop ||
-        y > viewport.offsetTop + viewport.height);
+      (rect.left - padX < viewport.offsetLeft ||
+        rect.right + padX > viewport.offsetLeft + viewport.width ||
+        rect.top - padY < viewport.offsetTop ||
+        rect.bottom + padY > viewport.offsetTop + viewport.height);
     if (outside === previous) continue;
     const focused = root.ownerDocument.activeElement;
     const equivalent =
@@ -289,6 +294,10 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
           }
 
           syncPannedRecovery(root, visualViewport);
+          const strip = root.querySelector<HTMLElement>(".editor-recovery-strip");
+          const stripSize = strip?.offsetHeight ? `${strip.offsetHeight + 4}px` : "";
+          if (root.style.getPropertyValue("--editor-recovery-strip-size") !== stripSize)
+            root.style.setProperty("--editor-recovery-strip-size", stripSize);
           syncNoticeRoom(root);
           if (
             notice &&
