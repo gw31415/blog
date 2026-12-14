@@ -113,7 +113,7 @@ const articleShellStyles = css`
   }
 
   & [data-layout-key="header"] {
-    margin-bottom: 2lh;
+    margin-bottom: var(--article-header-tail, 2lh);
   }
 
   & .meta {
@@ -123,7 +123,7 @@ const articleShellStyles = css`
     gap: 0.5em;
     flex-wrap: nowrap;
     min-height: 2em;
-    margin-block-start: 1lh;
+    margin-block-start: var(--article-detail-gap, 1lh);
 
     letter-spacing: normal;
   }
@@ -274,7 +274,7 @@ const articleShellStyles = css`
 
   & .article-description {
     position: relative;
-    margin: 1lh 0 0;
+    margin: var(--article-detail-gap, 1lh) 0 0;
     min-block-size: calc(1lh + 0.2em + 1px);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1366,6 +1366,12 @@ const articleShellStyles = css`
        ───────────────────────────── */
 
   @media (max-width: 600px) {
+    /* Keep space for empty inputs in both modes while bringing the text into view sooner. */
+    & .paper:has(.article-header-edit) {
+      --article-detail-gap: 0.25lh;
+      --article-header-tail: 1lh;
+    }
+
     & [data-article-field="tags"][data-placeholder]:empty::before {
       content: "タグ";
     }
