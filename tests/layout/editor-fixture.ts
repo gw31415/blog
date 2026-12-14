@@ -46,3 +46,34 @@ export async function insertControl(page: Page, label: string) {
   }
   return toolbar.getByRole("button", { name: label, exact: true });
 }
+
+export async function reopenSavedFixture(page: Page) {
+  const url = new URL(page.url());
+  if (!["127.0.0.1", "localhost"].includes(url.hostname))
+    throw new Error("Draft round trips require the disposable local database");
+  await page.evaluate(() => {
+    const viewport = document.querySelector<HTMLElement>("[data-virtual-keyboard-viewport]");
+    if (viewport?.hasAttribute("data-internal-scroll")) viewport.scrollTop = 0;
+    window.scrollTo(0, 0);
+  });
+  const header = page.locator(".article-header-edit");
+  await expect(header).toHaveText("完了");
+  await expect
+    .poll(() =>
+      header.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return button.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        );
+      }),
+    )
+    .toBe(true);
+  const rect = (await header.boundingBox())!;
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "view");
+  url.searchParams.delete("edit");
+  await page.goto(url.toString());
+  await expect(page.locator("article")).toBeVisible();
+  // The fresh reader is initially SSR-only and does not set the editor runtime's view marker.
+  await expect(page.locator('article .ProseMirror[contenteditable="true"]')).toHaveCount(0);
+}
