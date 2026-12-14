@@ -189,9 +189,27 @@ test("keyboard keeps the focused item visible in a short insert panel", async ({
   const first = menu.getByRole("button", { name: "表を挿入" });
   const last = menu.getByRole("button", { name: "リンクを挿入" });
   const viewport = page.locator("[data-virtual-keyboard-viewport]");
+  await page.locator(".editor-dock").evaluate((dock) => {
+    dock.style.setProperty("--editor-dock-safe-bottom", "34px");
+  });
+  await expect
+    .poll(() =>
+      viewport.evaluate((root) =>
+        parseFloat(root.style.getPropertyValue("--virtual-keyboard-bottom-height")),
+      ),
+    )
+    .toBeGreaterThanOrEqual(78);
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(first).toBeFocused();
+  const centerIsReachable = (locator: typeof first) =>
+    locator.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return element.contains(
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      );
+    });
+  expect(await centerIsReachable(first)).toBe(true);
   expect(await menu.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   const before = await viewport.evaluate((element) => element.scrollTop);
   await page.keyboard.press("End");
@@ -204,8 +222,69 @@ test("keyboard keeps the focused item visible in a short insert panel", async ({
     return item.top >= top - 1 && item.bottom <= top + panel.clientHeight + 1;
   });
   expect(visibleItem).toBe(true);
+  expect(await centerIsReachable(last)).toBe(true);
   await page.keyboard.press("Home");
   await expect(first).toBeFocused();
   await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBe(0);
   expect(await viewport.evaluate((element) => element.scrollTop)).toBe(before);
+});
+
+test("open link form follows a smaller shifted visual viewport without losing edits", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  await body
+    .locator("p")
+    .first()
+    .click({ position: { x: 2, y: 2 } });
+  await page.getByRole("button", { name: "挿入", exact: true }).tap();
+  await page.getByRole("button", { name: "リンクを挿入", exact: true }).tap();
+  const form = page.getByRole("dialog", { name: "リンクを挿入" });
+  const url = form.getByLabel("URL", { exact: true });
+  await url.fill("https://example.com/not-applied");
+  const before = (await form.boundingBox())!.y;
+
+  const updateVisualViewport = (
+    nextHeight: number,
+    nextTop: number,
+    notification: "resize" | "scroll",
+  ) =>
+    page.evaluate(
+      ({ height, offsetTop, event }) => {
+        const visual = window.visualViewport!;
+        Object.defineProperties(visual, {
+          height: { value: height, configurable: true },
+          offsetTop: { value: offsetTop, configurable: true },
+        });
+        visual.dispatchEvent(new Event(event));
+      },
+      { height: nextHeight, offsetTop: nextTop, event: notification },
+    );
+  const visibleWithin = async (top: number, height: number) => {
+    const bounds = (await form.boundingBox())!;
+    return bounds.y >= top + 7 && bounds.y + bounds.height <= top + height - 7;
+  };
+
+  const viewport = page.locator("[data-virtual-keyboard-viewport]");
+  const initialScroll = await viewport.evaluate((root) => root.scrollTop);
+  await updateVisualViewport(110, 210, "resize");
+  await expect.poll(() => visibleWithin(210, 110)).toBe(true);
+  expect((await form.boundingBox())!.y).toBeLessThan(before);
+  expect(await form.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+
+  await updateVisualViewport(110, 280, "scroll");
+  await expect.poll(() => visibleWithin(280, 110)).toBe(true);
+  await expect(url).toBeFocused();
+  await expect(url).toHaveValue("https://example.com/not-applied");
+  const scrollUnchanged = await viewport.evaluate((root) => root.scrollTop);
+  expect(scrollUnchanged).toBe(initialScroll);
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await expect(body.locator('a[href="https://example.com/not-applied"]')).toHaveCount(0);
+  await expect(body).toBeFocused();
 });

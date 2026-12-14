@@ -456,11 +456,30 @@ export function createCommandPalette(editor: Editor, postId?: string) {
             `.editor-formatting [data-toolbar-insert="${currentCommand}"], [data-toolbar-insert-anchor]`,
           ),
         ].find((control) => control.getClientRects().length);
+      const visualViewport = window.visualViewport;
       const position = () => {
+        const gap = 8;
+        const viewLeft = (visualViewport?.offsetLeft ?? 0) + gap;
+        const viewTop = (visualViewport?.offsetTop ?? 0) + gap;
+        const viewRight = viewLeft + (visualViewport?.width ?? window.innerWidth) - gap * 2;
+        const viewBottom = viewTop + (visualViewport?.height ?? window.innerHeight) - gap * 2;
         const rect =
           visibleAnchor()?.getBoundingClientRect() ?? editor.view.dom.getBoundingClientRect();
-        popup.style.left = `${Math.max(8, Math.min(window.innerWidth - popup.offsetWidth - 8, rect.left + rect.width / 2 - popup.offsetWidth / 2))}px`;
-        popup.style.top = `${Math.max(8, rect.top - popup.offsetHeight - 8)}px`;
+        popup.style.maxWidth = `${Math.max(0, viewRight - viewLeft)}px`;
+        popup.style.maxHeight = `${Math.max(0, viewBottom - viewTop)}px`;
+        // Keep the original anchor when it fits; a short keyboard viewport may need the entire pane.
+        const height = popup.getBoundingClientRect().height;
+        const width = popup.getBoundingClientRect().width;
+        popup.style.left = `${Math.max(viewLeft, Math.min(viewRight - width, rect.left + (rect.width - width) / 2))}px`;
+        popup.style.top = `${Math.max(viewTop, Math.min(viewBottom, rect.top - gap) - height)}px`;
+      };
+      let frame = 0;
+      const schedulePosition = () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          position();
+        });
       };
       const dismiss = (event: Event) => {
         if (
@@ -487,20 +506,26 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       };
       popup.show();
       position();
-      const resize = new ResizeObserver(position);
+      const resize = new ResizeObserver(schedulePosition);
       resize.observe(popup);
+      if (editingViewport) resize.observe(editingViewport);
+      visualViewport?.addEventListener("resize", schedulePosition);
+      visualViewport?.addEventListener("scroll", schedulePosition);
       document.addEventListener("pointerdown", dismiss);
       document.addEventListener("click", dismissForInsertMenu, true);
       document.addEventListener("keydown", escape);
-      window.addEventListener("resize", position);
-      window.addEventListener("scroll", position, true);
+      window.addEventListener("resize", schedulePosition);
+      window.addEventListener("scroll", schedulePosition, true);
       releasePopover = () => {
+        cancelAnimationFrame(frame);
         resize.disconnect();
+        visualViewport?.removeEventListener("resize", schedulePosition);
+        visualViewport?.removeEventListener("scroll", schedulePosition);
         document.removeEventListener("pointerdown", dismiss);
         document.removeEventListener("click", dismissForInsertMenu, true);
         document.removeEventListener("keydown", escape);
-        window.removeEventListener("resize", position);
-        window.removeEventListener("scroll", position, true);
+        window.removeEventListener("resize", schedulePosition);
+        window.removeEventListener("scroll", schedulePosition, true);
       };
       const text = fieldGroup.querySelector<HTMLInputElement>('input[name="text"]');
       const first =

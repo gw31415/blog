@@ -290,6 +290,7 @@ export const EditorDock = component$(
 const editorDockStyles = css`
   position: relative;
   box-sizing: border-box;
+  --editor-dock-safe-bottom: env(safe-area-inset-bottom);
   width: min(var(--paper-measure), 100vw);
   max-height: min(52vh, 420px);
   margin-inline: auto;
@@ -425,8 +426,20 @@ const editorDockStyles = css`
     inset-inline-end: var(--paper-inset);
     min-inline-size: min(11rem, calc(100% - 2 * var(--paper-inset)));
     max-inline-size: calc(100% - 2 * var(--paper-inset));
-    max-block-size: calc(100 * var(--virtual-keyboard-svh, 1svh) - 64px);
+    box-sizing: border-box;
+    max-block-size: max(
+      0px,
+      calc(
+        100 * var(--virtual-keyboard-svh, 1svh) -
+          var(
+            --virtual-keyboard-bottom-height,
+            calc(var(--editor-hit) + var(--editor-dock-safe-bottom) + 2px)
+          ) -
+          16px
+      )
+    );
     overflow: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--line-soft);
     background: var(--paper);
   }
@@ -475,7 +488,7 @@ const editorDockStyles = css`
     --editor-hit: 36px;
     --editor-action-height: 32px;
     &::after {
-      height: calc(0.5rem + env(safe-area-inset-bottom));
+      height: calc(0.5rem + var(--editor-dock-safe-bottom));
     }
   }
 
@@ -483,7 +496,7 @@ const editorDockStyles = css`
     --editor-hit: 44px;
     --editor-action-height: 44px;
     &::after {
-      height: env(safe-area-inset-bottom);
+      height: var(--editor-dock-safe-bottom);
     }
   }
 

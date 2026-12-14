@@ -307,9 +307,11 @@ const editorChromeStyles = css`
   & .document-command-dialog.document-insert-popover {
     position: fixed;
     z-index: 100;
+    box-sizing: border-box;
     width: min(280px, calc(100vw - 16px));
-    max-height: calc(100svh - 4.25rem - env(safe-area-inset-bottom));
+    max-height: calc(100svh - 16px);
     overflow-y: auto;
+    overscroll-behavior: contain;
     margin: 0;
     box-shadow: 4px 4px 0 var(--chrome-shadow);
   }
