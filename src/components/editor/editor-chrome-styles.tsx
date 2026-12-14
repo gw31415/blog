@@ -108,12 +108,17 @@ const editorChromeStyles = css`
       var(--visual-viewport-notice-top, 0px) + 6px,
       var(--virtual-keyboard-origin, 0px) + var(--editor-error-clearance)
     );
+    --editor-error-gutter: clamp(4px, calc((var(--visual-viewport-width, 100vw) - 72px) / 2), 14px);
     position: fixed;
     top: var(--editor-error-top);
-    left: max(env(safe-area-inset-left), var(--visual-viewport-offset-left, 0px) + 14px);
+    left: max(
+      env(safe-area-inset-left),
+      var(--visual-viewport-offset-left, 0px) + var(--editor-error-gutter)
+    );
     right: max(
       env(safe-area-inset-right),
-      100vw - var(--visual-viewport-offset-left, 0px) - var(--visual-viewport-width, 100vw) + 14px
+      100vw - var(--visual-viewport-offset-left, 0px) - var(--visual-viewport-width, 100vw) +
+        var(--editor-error-gutter)
     );
     block-size: max(
       0px,
@@ -132,16 +137,29 @@ const editorChromeStyles = css`
     visibility: hidden;
   }
   & .editor-recovery-strip {
+    /* Above the dock if there is room; otherwise keep one full recovery target. */
+    --editor-recovery-dock-clearance: min(
+      var(--virtual-keyboard-bottom-height, 0px),
+      max(0px, var(--visual-viewport-height, 100svh) - 44px - 8px)
+    );
     display: none;
     position: absolute;
     inset-inline-end: 0;
     max-inline-size: 100%;
+    max-block-size: max(
+      0px,
+      var(--visual-viewport-height, 100svh) - var(--editor-recovery-dock-clearance) - 8px
+    );
     flex-wrap: wrap;
+    align-content: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
     top: calc(
       var(--visual-viewport-notice-top, 0px) +
         max(
           0px,
-          var(--visual-viewport-height, 100svh) - var(--virtual-keyboard-bottom-height, 0px) -
+          var(--visual-viewport-height, 100svh) - var(--editor-recovery-dock-clearance) -
             var(--editor-recovery-strip-size, 0px)
         ) -
         var(--editor-error-top)

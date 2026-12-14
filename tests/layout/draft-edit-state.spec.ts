@@ -619,6 +619,36 @@ for (const width of [1280, 390, 320]) {
         ]);
         expect(loginBox!.y + loginBox!.height).toBeLessThanOrEqual(retryBox!.y);
         await page.screenshot({ path: ".cache/draft-narrow-panned-recovery.png" });
+
+        // With the keyboard and this pan, the strip must scroll independently.
+        await setViewport(82, 100, 80, 0, 4);
+        await expect(scroller).toHaveAttribute("data-virtual-keyboard-open");
+        await expect
+          .poll(() => strip.evaluate((el) => el.scrollHeight > el.clientHeight))
+          .toBe(true);
+        const clippedLayout = await layout(page);
+        await page.keyboard.press("Tab");
+        await expect(visibleRetry).toBeFocused();
+        const reachRetry = () =>
+          visibleRetry.evaluate((el) => {
+            const container = el.parentElement!;
+            const rect = el.getBoundingClientRect();
+            const frame = container.getBoundingClientRect();
+            const x = rect.left + rect.width / 2;
+            return (
+              container.scrollTop > 0 &&
+              frame.top >= 100 &&
+              frame.bottom <= 182 &&
+              rect.top >= frame.top + container.clientTop &&
+              rect.bottom <= frame.top + container.clientTop + container.clientHeight &&
+              [-21, 21].every((d) =>
+                el.contains(el.ownerDocument.elementFromPoint(x, rect.top + rect.height / 2 + d)),
+              )
+            );
+          });
+        await expect.poll(reachRetry).toBe(true);
+        sameLayout(clippedLayout, await layout(page));
+        await page.screenshot({ path: ".cache/draft-narrow-panned-keyboard.png" });
         failureStatus = 500;
         await visibleRetry.tap();
         await expect.poll(() => failedSaves).toBe(4);

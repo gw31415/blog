@@ -299,6 +299,16 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
           if (root.style.getPropertyValue("--editor-recovery-strip-size") !== stripSize)
             root.style.setProperty("--editor-recovery-strip-size", stripSize);
           syncNoticeRoom(root);
+          const active = root.ownerDocument.activeElement;
+          if (strip?.contains(active) && active instanceof HTMLElement) {
+            // Reveal a focused action after resizing only within the recovery strip.
+            const frame = strip.getBoundingClientRect();
+            const target = active.getBoundingClientRect();
+            const clipTop = frame.top + strip.clientTop;
+            const clipBottom = clipTop + strip.clientHeight;
+            if (target.top < clipTop) strip.scrollTop += target.top - clipTop;
+            else if (target.bottom > clipBottom) strip.scrollTop += target.bottom - clipBottom;
+          }
           if (
             notice &&
             root.contains(notice) &&
