@@ -1,6 +1,7 @@
 import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
+import { TOOLBAR_COMMANDS } from "./mobile-editor-tools";
 import { formatCommands } from "./inline-format-contract";
 import { createRenderSourceDialog } from "./render-source-dialog";
 import { closeHistory } from "@tiptap/pm/history";
@@ -104,6 +105,10 @@ export const COMMANDS: PaletteCommand[] = [
     ["delete-element", "選択要素を削除", "Undoで戻せます"],
   ].map(([id, label, aliases]) => entry(id, label, aliases, false, "選択要素")),
 ];
+const toolbarCommand = (control: HTMLButtonElement | null) => {
+  const id = control?.dataset.toolbarInsert;
+  return id && TOOLBAR_COMMANDS.has(id) ? COMMANDS.find((command) => command.id === id) : undefined;
+};
 export function searchCommands(query: string) {
   const q = query.toLowerCase().replace(/^\//, "");
   return COMMANDS.filter((c) => `${c.id} ${c.label} ${c.aliases}`.toLowerCase().includes(q));
@@ -1550,15 +1555,48 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     } else update();
     return true;
   };
+  const updateToolbar = () => {
+    const controls = editingViewport?.querySelectorAll<HTMLButtonElement>(
+      ".editor-dock [data-toolbar-insert]",
+    );
+    if (!controls?.length) return;
+    const { selection, storedMarks, doc, schema } = editor.state;
+    const mark = schema.marks[formatCommands.bold];
+    let marked = false;
+    let unmarked = false;
+    if (selection.empty) {
+      marked = !!mark?.isInSet(storedMarks ?? selection.$from.marks());
+    } else if (mark) {
+      doc.nodesBetween(selection.from, selection.to, (node) => {
+        if (!node.isText) return;
+        if (mark.isInSet(node.marks)) marked = true;
+        else unmarked = true;
+      });
+    }
+    for (const control of controls) {
+      const command = toolbarCommand(control);
+      if (!command) continue;
+      const unavailable = reason(editor, command);
+      control.setAttribute("aria-disabled", String(!!unavailable));
+      if (unavailable) control.setAttribute("aria-description", unavailable);
+      else control.removeAttribute("aria-description");
+      if (command.id === "bold")
+        control.setAttribute("aria-pressed", marked && unmarked ? "mixed" : String(marked));
+    }
+  };
   const toolbarInsert = (event: Event) => {
     if (!editor.isEditable || !(event.target instanceof Element)) return;
     const control = event.target.closest<HTMLButtonElement>(".editor-dock [data-toolbar-insert]");
-    const command = control?.dataset.toolbarInsert;
-    if (command !== "table" && command !== "upload-image" && command !== "link") return;
+    const command = toolbarCommand(control);
+    if (!command) return;
+    updateToolbar();
+    if (reason(editor, command)) return;
     // Open the file picker within the native click, before any lazy or asynchronous hop.
-    open(undefined, command);
+    open(undefined, command.id);
   };
   editingViewport?.addEventListener("click", toolbarInsert);
+  editor.on("transaction", updateToolbar);
+  updateToolbar();
   return {
     open,
     close,
@@ -1568,6 +1606,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     },
     destroy() {
       editingViewport?.removeEventListener("click", toolbarInsert);
+      editor.off("transaction", updateToolbar);
       close();
       clearUploadNotice();
       editor.view.dom.removeEventListener("paste", paste, true);

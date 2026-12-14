@@ -11,6 +11,8 @@ import { EditorIcon } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
 import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "../editor/editor-events";
 
+import { MOBILE_FORMAT_TOOLS, MOBILE_INSERT_TOOLS } from "../editor/mobile-editor-tools";
+
 const HISTORY_TOOLS = [
   { icon: "undo", label: "元に戻す", unavailable: "元に戻せる変更はありません" },
   { icon: "redo", label: "やり直す", unavailable: "やり直せる変更はありません" },
@@ -70,6 +72,8 @@ export const EditorDock = component$(
     const dockRef = useSignal<HTMLElement>();
     const toggleRef = useSignal<HTMLButtonElement>();
     const insertRef = useSignal<HTMLElement>();
+    const formatRef = useSignal<HTMLElement>();
+    const formatToggleRef = useSignal<HTMLButtonElement>();
 
     // The dock exists only while editing; use native listeners so a pointer action does
     // not move editor focus between the disclosure click and the editor's insert handler.
@@ -77,10 +81,21 @@ export const EditorDock = component$(
     useVisibleTask$(
       ({ cleanup }) => {
         const dock = dockRef.value;
-        const toggle = toggleRef.value;
-        const insert = insertRef.value;
-        if (!dock || !toggle || !insert) return;
-        const items = Array.from(insert.querySelectorAll<HTMLButtonElement>("button"));
+        if (
+          !dock ||
+          !toggleRef.value ||
+          !insertRef.value ||
+          !formatRef.value ||
+          !formatToggleRef.value
+        )
+          return;
+        const insertToggle = toggleRef.value;
+        const insertPanel = insertRef.value;
+        const formatToggle = formatToggleRef.value;
+        const formatPanel = formatRef.value;
+        let toggle = insertToggle;
+        let insert = insertPanel;
+        const items = () => Array.from(insert.querySelectorAll<HTMLButtonElement>("button"));
         const viewport = dock.closest<HTMLElement>("[data-virtual-keyboard-viewport]");
         const sticky = viewport?.querySelector<HTMLElement>("[data-scroll-header]");
         const article = dock.closest("[data-qstyle-boundary]");
@@ -96,7 +111,7 @@ export const EditorDock = component$(
           const headerHeight = viewport.hasAttribute("data-scrolled")
             ? (sticky?.offsetHeight ?? 0)
             : 0;
-          const row = items[0];
+          const row = items()[0];
           if (!row) return false;
           const minPane = row.offsetHeight + insert.offsetHeight - insert.clientHeight;
           const recovery = article?.querySelector<HTMLElement>(".document-upload-status");
@@ -122,7 +137,12 @@ export const EditorDock = component$(
             if (available < minPane && overlapsNoticeX) {
               const keyboard = insert.contains(document.activeElement);
               close();
-              toggle.setAttribute("aria-description", "画像の通知を閉じると挿入できます");
+              toggle.setAttribute(
+                "aria-description",
+                toggle === formatToggle
+                  ? "画像の通知を閉じると書式を選べます"
+                  : "画像の通知を閉じると挿入できます",
+              );
               if (keyboard) recovery?.querySelector("button")?.focus({ preventScroll: true });
               return false;
             }
@@ -159,12 +179,13 @@ export const EditorDock = component$(
         const open = (focusFirst: boolean) => {
           insert.hidden = false;
           toggle.setAttribute("aria-expanded", "true");
-          if (fitMenu() && focusFirst) focusItem(items[0]);
+          if (fitMenu() && focusFirst) focusItem(items()[0]);
         };
         const inside = (target: EventTarget | null) =>
           target instanceof Node &&
           (insert.contains(target) ||
-            toggle.contains(target) ||
+            insertToggle.contains(target) ||
+            formatToggle.contains(target) ||
             (target instanceof Element &&
               !!target.closest(".document-upload-status") &&
               !!article?.contains(target)));
@@ -173,24 +194,33 @@ export const EditorDock = component$(
         const clearPointerActivation = () => {
           pointerActivation = false;
         };
-        const preserveToggleFocus = (event: MouseEvent) => {
+        const preserveToggleFocus = (event: Event) => {
           pointerActivation = true;
           // iOS can blur the editing host during compatibility mousedown even if
           // pointerdown was canceled. Leave the click and native touch scrolling intact.
           event.preventDefault();
         };
-        const clickToggle = (event: MouseEvent) => {
+        const clickToggle = (event: Event) => {
+          if (!(event instanceof MouseEvent)) return;
           const byPointer =
             pointerActivation ||
             (event instanceof PointerEvent && !!event.pointerType) ||
             event.detail > 0;
           clearPointerActivation();
-          if (insert.hidden) open(!byPointer);
-          else close();
-        };
-        const clickItem = (event: MouseEvent) => {
-          if (!(event.target instanceof Element) || !event.target.closest("[data-toolbar-insert]"))
+          const nextToggle = event.currentTarget === formatToggle ? formatToggle : insertToggle;
+          if (nextToggle === toggle && !insert.hidden) {
+            close();
             return;
+          }
+          close();
+          toggle = nextToggle;
+          insert = toggle === insertToggle ? insertPanel : formatPanel;
+          open(!byPointer);
+        };
+        const clickItem = (event: Event) => {
+          if (!(event.target instanceof Element)) return;
+          const control = event.target.closest("[data-toolbar-insert]");
+          if (!control || control.getAttribute("aria-disabled") === "true") return;
           close(insert.contains(document.activeElement));
         };
         let focusedDockButton: HTMLButtonElement | undefined;
@@ -210,7 +240,9 @@ export const EditorDock = component$(
             focusedDockButton = undefined;
         };
         const dismissOutside = (event: PointerEvent) => {
-          pointerActivation = event.target instanceof Node && toggle.contains(event.target);
+          pointerActivation =
+            event.target instanceof Node &&
+            (insertToggle.contains(event.target) || formatToggle.contains(event.target));
           if (!(event.target instanceof Node) || !dock.contains(event.target))
             focusedDockButton = undefined;
           if (!inside(event.target)) close();
@@ -224,18 +256,18 @@ export const EditorDock = component$(
             close(insert.contains(document.activeElement));
             return;
           }
-          const index = items.findIndex((item) => item === document.activeElement);
+          const index = items().findIndex((item) => item === document.activeElement);
           if (index < 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
           const next =
             event.key === "Home"
               ? 0
               : event.key === "End"
-                ? items.length - 1
-                : (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
-          focusItem(items[next]);
+                ? items().length - 1
+                : (index + (event.key === "ArrowDown" ? 1 : items().length - 1)) % items().length;
+          focusItem(items()[next]);
         };
-        const preserveSelection = (event: MouseEvent) => event.preventDefault();
+        const preserveSelection = (event: Event) => event.preventDefault();
         const narrow = window.matchMedia("(max-width: 600px)");
         const changeWidth = () => {
           const active = document.activeElement;
@@ -258,26 +290,33 @@ export const EditorDock = component$(
             losing &&
             (lostInMenu || !visible(losing)) &&
             (narrow.matches
-              ? usable.find((button) => button === toggle)
+              ? usable.find((button) => button === insertToggle)
               : (insertButtons.find((button) => button.dataset.toolbarInsert === choice) ??
                 insertButtons[0]));
           const stop = counterpart || usable.find((button) => button.tabIndex === 0) || usable[0];
           for (const button of buttons) button.tabIndex = button === stop ? 0 : -1;
           if (counterpart) counterpart.focus({ preventScroll: true });
         };
-        toggle.addEventListener("mousedown", preserveToggleFocus);
-        toggle.addEventListener("click", clickToggle);
+        for (const element of [insertToggle, formatToggle])
+          element.addEventListener("mousedown", preserveToggleFocus);
+        for (const element of [insertToggle, formatToggle])
+          element.addEventListener("click", clickToggle);
         document.addEventListener("pointercancel", clearPointerActivation);
-        insert.addEventListener("click", clickItem);
-        insert.addEventListener("mousedown", preserveSelection);
+        dock.querySelector("[data-bold-toggle]")?.addEventListener("mousedown", preserveSelection);
+        for (const element of [insertPanel, formatPanel])
+          element.addEventListener("click", clickItem);
+        for (const element of [insertPanel, formatPanel])
+          element.addEventListener("mousedown", preserveSelection);
         document.addEventListener("pointerdown", dismissOutside);
         document.addEventListener("focusin", focusEntered);
         dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
         const recoveryMoved = () => {
-          if (insert.hidden) toggle.removeAttribute("aria-description");
-          else fitMenu();
+          if (insert.hidden) {
+            insertToggle.removeAttribute("aria-description");
+            formatToggle.removeAttribute("aria-description");
+          } else fitMenu();
         };
         viewport?.addEventListener(EDITOR_PALETTE_OPEN, paletteOpening);
         viewport?.addEventListener(EDITOR_UPLOAD_POSITION, recoveryMoved);
@@ -290,11 +329,18 @@ export const EditorDock = component$(
           viewport?.removeEventListener(EDITOR_UPLOAD_POSITION, recoveryMoved);
           visual?.removeEventListener("resize", fitMenu);
           visual?.removeEventListener("scroll", fitMenu);
-          toggle.removeEventListener("mousedown", preserveToggleFocus);
-          toggle.removeEventListener("click", clickToggle);
+          for (const element of [insertToggle, formatToggle])
+            element.removeEventListener("mousedown", preserveToggleFocus);
+          for (const element of [insertToggle, formatToggle])
+            element.removeEventListener("click", clickToggle);
           document.removeEventListener("pointercancel", clearPointerActivation);
-          insert.removeEventListener("click", clickItem);
-          insert.removeEventListener("mousedown", preserveSelection);
+          dock
+            .querySelector("[data-bold-toggle]")
+            ?.removeEventListener("mousedown", preserveSelection);
+          for (const element of [insertPanel, formatPanel])
+            element.removeEventListener("click", clickItem);
+          for (const element of [insertPanel, formatPanel])
+            element.removeEventListener("mousedown", preserveSelection);
           document.removeEventListener("pointerdown", dismissOutside);
           document.removeEventListener("focusin", focusEntered);
           dock.removeEventListener("focusout", focusLeft);
@@ -353,6 +399,26 @@ export const EditorDock = component$(
             </button>
           ))}
           <button
+            type="button"
+            class="editor-mobile-format"
+            aria-pressed="false"
+            data-toolbar-insert="bold"
+            data-bold-toggle
+            tabIndex={-1}
+          >
+            太字
+          </button>
+          <button
+            ref={formatToggleRef}
+            type="button"
+            class="editor-insert-toggle editor-format-toggle"
+            aria-expanded="false"
+            aria-controls="editor-format-actions"
+            tabIndex={-1}
+          >
+            書式
+          </button>
+          <button
             ref={toggleRef}
             type="button"
             class="editor-insert-toggle"
@@ -376,6 +442,25 @@ export const EditorDock = component$(
           {INSERT_TOOLS.map((tool) => (
             <button key={tool.icon} type="button" data-toolbar-insert={tool.command}>
               <EditorIcon name={tool.icon} />
+              {tool.label}
+            </button>
+          ))}
+          {MOBILE_INSERT_TOOLS.map((tool) => (
+            <button key={tool.command} type="button" data-toolbar-insert={tool.command}>
+              {tool.label}
+            </button>
+          ))}
+        </div>
+        <div
+          ref={formatRef}
+          id="editor-format-actions"
+          class="editor-insert-menu"
+          role="group"
+          aria-label="書式"
+          hidden
+        >
+          {MOBILE_FORMAT_TOOLS.map((tool) => (
+            <button key={tool.command} type="button" data-toolbar-insert={tool.command}>
               {tool.label}
             </button>
           ))}
@@ -566,10 +651,17 @@ const editorDockStyles = css`
     text-align: start;
   }
 
+  & .editor-insert-menu > button[aria-disabled="true"] {
+    color: var(--muted);
+    cursor: default;
+  }
+
   & .editor-insert-menu > button + button {
     border-block-start: 1px solid var(--line-soft);
   }
 
+  & .editor-mobile-format[aria-pressed="true"],
+  & .editor-mobile-format[aria-pressed="mixed"],
   & .editor-insert-menu > button:active,
   & .editor-insert-toggle[aria-expanded="true"] {
     background: var(--link-hover-bg);
@@ -577,6 +669,7 @@ const editorDockStyles = css`
 
   @media (width > 600px) {
     & .editor-formatting > .editor-insert-toggle,
+    & .editor-formatting > .editor-mobile-format,
     & .editor-insert-menu {
       display: none;
     }
@@ -625,6 +718,15 @@ const editorDockStyles = css`
       display: none;
     }
 
+    & .editor-formatting > .editor-mobile-format {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+    }
+
+    & .editor-formatting > .editor-format-toggle {
+      margin-inline-start: auto;
+    }
+
     & .editor-formatting > .editor-insert-toggle {
       display: flex;
       justify-content: center;
@@ -634,7 +736,6 @@ const editorDockStyles = css`
       min-inline-size: 44px;
       min-block-size: 44px;
       padding-inline: 10px;
-      margin-inline-start: auto;
       border-inline-start: 1px solid var(--line-soft);
       white-space: nowrap;
     }

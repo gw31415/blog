@@ -26,7 +26,7 @@ test("compact insert actions keep the selected text and the touch file picker", 
   const table = group.getByRole("button", { name: "表を挿入" });
   const link = group.getByRole("button", { name: "リンクを挿入" });
   const image = group.getByRole("button", { name: "画像をアップロード" });
-  await expect(toolbar.getByRole("button")).toHaveCount(3);
+  await expect(toolbar.getByRole("button")).toHaveCount(5);
 
   const paragraph = body.locator("p").first();
   await paragraph.click({ position: { x: 2, y: 2 } });
@@ -115,7 +115,7 @@ test("compact insert actions keep the selected text and the touch file picker", 
   await page.keyboard.press("Enter");
   await expect(table).toBeFocused();
   await page.keyboard.press("End");
-  await expect(link).toBeFocused();
+  await expect(group.getByRole("button", { name: "区切り線" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(group).toBeHidden();
   await expect(toggle).toBeFocused();
@@ -240,7 +240,7 @@ test("keyboard keeps the focused item visible in a short insert panel", async ({
   const toggle = toolbar.getByRole("button", { name: "挿入", exact: true });
   const menu = page.getByRole("group", { name: "挿入", exact: true });
   const first = menu.getByRole("button", { name: "表を挿入" });
-  const last = menu.getByRole("button", { name: "リンクを挿入" });
+  const last = menu.getByRole("button", { name: "区切り線" });
   const viewport = page.locator("[data-virtual-keyboard-viewport]");
   const dockHeight = () =>
     viewport.evaluate((root) =>
@@ -430,4 +430,80 @@ test("a stale link form keeps its draft fields instead of editing a different pa
   await expect(url).toHaveValue("https://example.com/stale-target");
   await expect(body.locator('a[href="https://example.com/stale-target"]')).toHaveCount(0);
   await expect(body).toContainText("New body text");
+});
+
+test("phone tools preserve text focus and separate formatting from insertion", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+  const bold = toolbar.getByRole("button", { name: "太字", exact: true });
+  const format = toolbar.getByRole("button", { name: "書式", exact: true });
+  const insert = toolbar.getByRole("button", { name: "挿入", exact: true });
+  const formatMenu = page.getByRole("group", { name: "書式", exact: true });
+  const insertMenu = page.getByRole("group", { name: "挿入", exact: true });
+
+  const dock = await toolbar.boundingBox();
+  expect(dock).not.toBeNull();
+  for (const button of await toolbar.getByRole("button").all()) {
+    const box = (await button.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    expect(box.y).toBeGreaterThanOrEqual(dock!.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(dock!.y + dock!.height);
+  }
+
+  const paragraph = body.locator("p").first();
+  await paragraph.click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("Home");
+  await bold.tap();
+  await expect(body).toBeFocused();
+  await expect(bold).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.insertText("Mobile bold");
+  await expect(paragraph.locator("b")).toContainText("Mobile bold");
+  await bold.tap();
+  await expect(bold).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.insertText(" plain");
+  await expect(paragraph.locator("b")).not.toContainText("plain");
+  await page.keyboard.press("Shift+Home");
+  await expect(bold).toHaveAttribute("aria-pressed", "mixed");
+  await bold.tap();
+  await expect(paragraph.locator("b")).toContainText("Mobile bold plain");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(paragraph.locator("b")).toContainText("Mobile bold");
+  await expect(paragraph.locator("b")).not.toContainText("plain");
+
+  await format.tap();
+  await expect(formatMenu).toBeVisible();
+  await expect(body).toBeFocused();
+  await insert.tap();
+  await expect(formatMenu).toBeHidden();
+  await expect(insertMenu).toBeVisible();
+  await expect(body).toBeFocused();
+  await format.tap();
+  await expect(insertMenu).toBeHidden();
+  await expect(formatMenu).toBeVisible();
+  await formatMenu.getByRole("button", { name: "見出し H2" }).tap();
+  await expect(formatMenu).toBeHidden();
+  await expect(body.locator("h2").filter({ hasText: "Mobile bold" })).toBeVisible();
+
+  await format.focus();
+  await format.press("Enter");
+  await expect(formatMenu.getByRole("button", { name: "本文", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(format).toBeFocused();
+  const done = page.getByRole("button", { name: "完了", exact: true }).filter({ visible: true });
+  await done.first().click();
+  await expect(body).toHaveCount(0);
+  await page.reload();
+  const saved = page.locator("article h2").filter({ hasText: "Mobile bold" });
+  await expect(saved.locator("b")).toContainText("Mobile bold");
+  await expect(saved.locator("b")).not.toContainText("plain");
 });
