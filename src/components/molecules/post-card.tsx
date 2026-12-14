@@ -115,7 +115,6 @@ const postCardStyles = css`
   display: flex;
   view-timeline-name: --envelope-view;
   view-timeline-axis: block;
-  --envelope-lift: -60px;
   --angle: -1.1deg;
   --shift: -2px;
   --envelope-tint: rgb(255 255 255 / 32%);
@@ -160,32 +159,6 @@ const postCardStyles = css`
     transform: translateX(var(--shift)) rotate(var(--angle));
     transform-origin: 50% 50%;
     transition: transform 180ms ease-out;
-  }
-  @media screen and (prefers-reduced-motion: no-preference) {
-    @supports (animation-timeline: view()) {
-      &:not([data-layout="grid"]) .letter {
-        animation-name: envelope-position;
-        animation-duration: 1ms;
-        animation-timing-function: linear;
-        animation-fill-mode: both;
-        animation-timeline: --envelope-view;
-        animation-range: cover;
-      }
-    }
-  }
-  @keyframes envelope-position {
-    0%,
-    86%,
-    100% {
-      translate: 0;
-    }
-    9% {
-      translate: 0 var(--envelope-lift);
-    }
-    55% {
-      translate: 0 var(--envelope-lift);
-      animation-timing-function: cubic-bezier(0.45, 0.05, 0.85, 0.4);
-    }
   }
   & .letter-shadow {
     position: absolute;

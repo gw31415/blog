@@ -78,13 +78,19 @@ export const PostList = component$<{
         {groupPostsByMonth(props.posts).map((group) => (
           <section
             class="post-month"
+            data-single-letter={group.posts.length === 1 ? "" : undefined}
             key={group.month}
             aria-label={`${group.month.slice(0, 4)}年${Number(group.month.slice(5))}月の記事`}
           >
             <MonthMarker month={group.month} />
             <div class="month-days">
               {groupPostsByDay(group.posts).map((day) => (
-                <section class="post-day" key={day.date} aria-label={`${day.date}の記事`}>
+                <section
+                  class="post-day"
+                  data-single-letter={day.posts.length === 1 ? "" : undefined}
+                  key={day.date}
+                  aria-label={`${day.date}の記事`}
+                >
                   <time class="letter-day" dateTime={day.date} aria-label={day.date}>
                     {day.date.slice(8)}
                   </time>
@@ -139,6 +145,7 @@ const postListStyles = css`
   --archive-header-height: var(--site-header-height, 52px);
   --archive-month-top: calc(var(--archive-header-height) + 8px);
   --archive-day-offset: 38px;
+  --envelope-lift: -60px;
   --envelope: #f8f6f0;
   --fold: #eee6d2;
   --date-ink: var(--muted);
@@ -188,6 +195,50 @@ const postListStyles = css`
     font: var(--small-size)/1.5 var(--sans);
     font-variant-numeric: tabular-nums;
     text-align: left;
+  }
+  /* One letter's date travels with it; only group labels need to remain on screen. */
+  & .post-desk[data-layout="list"] .post-month[data-single-letter] > .month-marker,
+  & .post-desk[data-layout="list"] .post-day[data-single-letter] > .letter-day {
+    position: relative;
+    inset-block-start: auto;
+  }
+  @media screen and (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      & .post-desk[data-layout="list"] .letter,
+      & .post-desk[data-layout="list"] .post-month[data-single-letter] > .month-marker,
+      & .post-desk[data-layout="list"] .post-day[data-single-letter] > .letter-day {
+        animation-name: envelope-position;
+        animation-duration: 1ms;
+        animation-timing-function: linear;
+        animation-fill-mode: both;
+        animation-timeline: --envelope-view;
+        animation-range: cover;
+      }
+    }
+    @supports (timeline-scope: --envelope-view) {
+      /* Scope across siblings only where exactly one card defines the timeline. */
+      & .post-desk[data-layout="list"] .post-month[data-single-letter],
+      &
+        .post-desk[data-layout="list"]
+        .post-month:not([data-single-letter])
+        .post-day[data-single-letter] {
+        timeline-scope: --envelope-view;
+      }
+    }
+  }
+  @keyframes envelope-position {
+    0%,
+    86%,
+    100% {
+      translate: 0;
+    }
+    9% {
+      translate: 0 var(--envelope-lift);
+    }
+    55% {
+      translate: 0 var(--envelope-lift);
+      animation-timing-function: cubic-bezier(0.45, 0.05, 0.85, 0.4);
+    }
   }
   & .letters {
     grid-column: 2;
