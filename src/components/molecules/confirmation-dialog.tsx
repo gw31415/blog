@@ -9,6 +9,7 @@ export const ConfirmationDialog = component$<{
   subject: string;
   description: string;
   confirmLabel: string;
+  busyStatus?: string;
   /** 取り消しと確定の間に置く、もう一つの選択肢（例: 写しの破棄）。 */
   secondaryLabel?: string;
   onSecondary$?: QRL<() => void | Promise<void>>;
@@ -32,6 +33,11 @@ export const ConfirmationDialog = component$<{
       <p class="delete-name">{props.subject}</p>
       <p id={`${props.id}-description`}>{props.description}</p>
       {props.error && <p role="alert">{props.error}</p>}
+      {props.busyStatus && (
+        <span class="confirmation-status" role="status">
+          {props.busy ? props.busyStatus : ""}
+        </span>
+      )}
       <div class="dialog-actions">
         <button
           type="button"
@@ -85,6 +91,14 @@ const confirmationDialogStyles = css`
     font-size: var(--body-size);
     line-height: var(--body-leading);
     overflow-wrap: anywhere;
+  }
+  & .confirmation-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   & .dialog-actions {
     display: flex;

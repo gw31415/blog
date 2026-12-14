@@ -96,6 +96,7 @@ for (const width of [1280, 390]) {
         await publish.click();
         await dialog.getByRole("button", { name: "公開する", exact: true }).click();
         await dispatched.promise;
+        await expect(dialog.getByRole("status")).toHaveText("公開処理中");
         await page.keyboard.press("Escape");
         await expect(dialog).toBeVisible();
         await expect(cancel).toBeDisabled();

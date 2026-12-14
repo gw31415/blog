@@ -960,6 +960,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               : "記事が読者から見えるようになります。"
           }
           confirmLabel={publishIntent.value === "published" ? "公開に反映する" : "公開する"}
+          busyStatus={publishIntent.value === "published" ? "更新処理中" : "公開処理中"}
           busy={publishBusy.value}
           error={publishError.value}
           onConfirm$={publish$}
