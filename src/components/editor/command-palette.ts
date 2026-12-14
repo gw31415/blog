@@ -109,6 +109,8 @@ const toolbarCommand = (control: HTMLButtonElement | null) => {
   const id = control?.dataset.toolbarInsert;
   return id && TOOLBAR_COMMANDS.has(id) ? COMMANDS.find((command) => command.id === id) : undefined;
 };
+const canFormatDuringUpload = (id: string) => id === "bold" || id === "italic";
+
 export function searchCommands(query: string) {
   const q = query.toLowerCase().replace(/^\//, "");
   return COMMANDS.filter((c) => `${c.id} ${c.label} ${c.aliases}`.toLowerCase().includes(q));
@@ -697,6 +699,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     };
     editor.on("transaction", mapPosition);
     uploading = true;
+    updateToolbar();
     retryUpload.remove();
     dismissUpload.remove();
     retrySelection = undefined;
@@ -785,6 +788,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       uploadActions.insertBefore(dismissUpload, uploadActions.firstChild);
     } finally {
       uploading = false;
+      updateToolbar();
       editor.off("transaction", mapPosition);
     }
   };
@@ -1352,7 +1356,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     direct?: string,
     initial: Record<string, string> = {},
   ): boolean => {
-    if (uploading) {
+    if (uploading && (range || !direct || !canFormatDuringUpload(direct))) {
       uploadStatus.textContent = "画像を処理中です。完了後にもう一度お試しください";
       return false;
     }
@@ -1555,6 +1559,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     } else update();
     return true;
   };
+  // These change text marks, not the insertion parent's schema or structure.
+  const toolbarUnavailable = (command: PaletteCommand) =>
+    reason(editor, command) ||
+    (uploading && !canFormatDuringUpload(command.id) ? "画像を処理中です。完了後に使えます" : "");
   const updateToolbar = () => {
     const controls = editingViewport?.querySelectorAll<HTMLButtonElement>(
       ".editor-dock [data-toolbar-insert]",
@@ -1576,7 +1584,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     for (const control of controls) {
       const command = toolbarCommand(control);
       if (!command) continue;
-      const unavailable = reason(editor, command);
+      const unavailable = toolbarUnavailable(command);
       control.setAttribute("aria-disabled", String(!!unavailable));
       if (unavailable) control.setAttribute("aria-description", unavailable);
       else control.removeAttribute("aria-description");
@@ -1590,7 +1598,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     const command = toolbarCommand(control);
     if (!command) return;
     updateToolbar();
-    if (reason(editor, command)) return;
+    if (toolbarUnavailable(command)) return;
     // Open the file picker within the native click, before any lazy or asynchronous hop.
     open(undefined, command.id);
   };
