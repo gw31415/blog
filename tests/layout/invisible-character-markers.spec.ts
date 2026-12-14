@@ -66,10 +66,15 @@ for (const viewport of [
       const article = p.closest("article")!;
       const layer = article.querySelector(".editor-invisible-characters")!;
       const scroller = article.closest<HTMLElement>("[data-internal-scroll]")!;
-      const text = p.firstChild!;
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let text: Text | undefined;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node instanceof Text && node.length) text = node;
+      }
+      if (!text) throw new Error("No rendered text in the wrapped paragraph");
       const range = document.createRange();
-      range.setStart(text, text.textContent!.length - 1);
-      range.setEnd(text, text.textContent!.length);
+      range.setStart(text, text.length - 1);
+      range.setEnd(text, text.length);
       const lastChar = range.getBoundingClientRect();
       const lastCharY = lastChar.y + lastChar.height / 2;
       const marker = [...layer.querySelectorAll('[data-glyph*="¶"]')]
