@@ -58,7 +58,11 @@ for (const viewport of [
     const wrappedParagraph = editor.locator("li > p").filter({ hasText: wrapped });
     await wrappedParagraph.scrollIntoViewIfNeeded();
     await expect(wrappedParagraph).toBeVisible();
-    const positions = await wrappedParagraph.evaluate((p) => {
+    const positions = await wrappedParagraph.evaluate(async (p) => {
+      await document.fonts.ready;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
       const article = p.closest("article")!;
       const layer = article.querySelector(".editor-invisible-characters")!;
       const scroller = article.closest<HTMLElement>("[data-internal-scroll]")!;
@@ -80,12 +84,19 @@ for (const viewport of [
       scroller.scrollTop += 83;
       const after = marker.getBoundingClientRect();
       const nextChar = range.getBoundingClientRect();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const settled = marker.getBoundingClientRect();
+      const settledChar = range.getBoundingClientRect();
       return {
         scrolled: scroller.scrollTop - scrollBefore,
         wrapped: p.getBoundingClientRect().height > 2 * lastChar.height,
         alignBefore: Math.abs(lastCharY - (before.y + before.height / 2)),
         alignAfter: Math.abs(nextChar.y + nextChar.height / 2 - (after.y + after.height / 2)),
         glyphMovesWithText: Math.abs(after.y - before.y - (nextChar.y - lastChar.y)),
+        stableThroughNextFrames:
+          marker.isConnected && Math.abs(settled.y - after.y - (settledChar.y - nextChar.y)) <= 1,
         outsideText: before.left > article.getBoundingClientRect().right,
         visibleGlyph: getComputedStyle(marker, "::before").content,
         editorContainsMarkers: p.parentElement?.closest(".ProseMirror")?.contains(layer),
@@ -96,6 +107,7 @@ for (const viewport of [
     expect(positions.alignBefore).toBeLessThanOrEqual(2);
     expect(positions.alignAfter).toBeLessThanOrEqual(2);
     expect(positions.glyphMovesWithText).toBeLessThanOrEqual(1);
+    expect(positions.stableThroughNextFrames).toBe(true);
     expect(positions.outsideText).toBe(true);
     expect(positions.visibleGlyph).toContain("¶");
     expect(positions.editorContainsMarkers).toBe(false);
