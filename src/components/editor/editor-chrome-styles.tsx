@@ -158,6 +158,11 @@ const editorChromeStyles = css`
   }
   & .editor-recovery-strip > [data-viewport-recovery] {
     display: none;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 2px;
+    white-space: nowrap;
   }
   & [data-retry-offscreen] .editor-recovery-strip > [data-viewport-recovery="retry"],
   & [data-login-offscreen] .editor-recovery-strip > [data-viewport-recovery="login"] {
@@ -225,13 +230,6 @@ const editorChromeStyles = css`
     touch-action: manipulation;
   }
 
-  & .editor-recovery-strip > [data-viewport-recovery] {
-    justify-content: center;
-    min-inline-size: var(--article-topbar-touch-size, 44px);
-    min-block-size: var(--article-topbar-touch-size, 44px);
-    padding: 0 2px;
-    white-space: nowrap;
-  }
   & .editor-recovery-strip > [aria-disabled="true"] {
     cursor: wait;
     opacity: 0.58;

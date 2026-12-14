@@ -575,8 +575,8 @@ for (const width of [1280, 390, 320]) {
         await expect(page.getByRole("button", { name: "再試行" })).toHaveCount(1);
         for (const action of [visibleLogin, visibleRetry]) {
           const rect = (await action.boundingBox())!;
-          expect(rect.width).toBeGreaterThanOrEqual(44);
-          expect(rect.height).toBeGreaterThanOrEqual(44);
+          expect(rect.width, (await action.textContent()) || "").toBeGreaterThanOrEqual(44);
+          expect(rect.height, (await action.textContent()) || "").toBeGreaterThanOrEqual(44);
           expect(rect.x).toBeGreaterThanOrEqual(0);
           expect(rect.x + rect.width).toBeLessThanOrEqual(128);
           expect(rect.y).toBeGreaterThanOrEqual(100);
