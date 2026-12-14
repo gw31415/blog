@@ -210,7 +210,9 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     dialog = null;
   };
   const restore = () => {
-    editor.view.dispatch(editor.state.tr.setSelection(saved));
+    // Dispatching an identical selection still clears ProseMirror's pending typing marks.
+    if (!editor.state.selection.eq(saved))
+      editor.view.dispatch(editor.state.tr.setSelection(saved));
   };
   const commit = (operation: () => boolean) => {
     restore();

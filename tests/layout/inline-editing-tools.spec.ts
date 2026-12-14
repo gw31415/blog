@@ -76,6 +76,15 @@ for (const width of [1280, 390]) {
     await link.getByLabel("URL").fill(newHref);
     await link.getByRole("button", { name: "適用" }).click();
     await expect(body.locator('a[href="' + newHref + '"]')).toHaveText("新しいリンク");
+    await paragraph.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("ControlOrMeta+b");
+    await (await insertControl(page, "リンクを挿入")).click();
+    await page.keyboard.press("Escape");
+    await expect(link).toBeHidden();
+    await expect(body).toBeFocused();
+    await page.keyboard.type("Bold after closing link");
+    await expect(body.locator("b").filter({ hasText: "Bold after closing link" })).toHaveCount(1);
     const markers = page.locator(".editor-invisible-characters span");
     await expect(markers.first()).toBeVisible();
     const right = (await body.boundingBox())!.x + (await body.boundingBox())!.width;
