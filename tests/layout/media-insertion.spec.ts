@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
-import { openEditorFixture } from "./editor-fixture";
+import { insertControl, openEditorFixture } from "./editor-fixture";
 
-for (const width of [1280, 467]) {
+for (const width of [1280, 390]) {
   test(`compact table and direct image insertion at ${width}px`, async ({ page, baseURL }) => {
     test.setTimeout(90000);
     await page.setViewportSize({ width, height: 641 });
@@ -18,8 +18,11 @@ for (const width of [1280, 467]) {
     });
     await body.locator("p").first().click();
     const tables = await body.locator("table").count();
-    const trigger = page.getByRole("button", { name: "表を挿入", exact: true });
-    await trigger.click();
+    await (await insertControl(page, "表を挿入")).click();
+    const trigger = page.getByRole("toolbar", { name: "本文の書式" }).getByRole("button", {
+      name: width <= 600 ? "挿入" : "表を挿入",
+      exact: true,
+    });
     const popup = page.getByRole("dialog", { name: "表を挿入", exact: true });
     await expect(popup).toBeVisible();
     await popup.screenshot({ path: `.cache/table-popover-${width}.png` });
@@ -52,7 +55,7 @@ for (const width of [1280, 467]) {
       }),
     );
     const chooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "画像をアップロード", exact: true }).click();
+    await (await insertControl(page, "画像をアップロード")).click();
     const chooser = await chooserPromise;
     await expect(page.locator(".document-command-dialog")).toHaveCount(0);
     await chooser.setFiles({

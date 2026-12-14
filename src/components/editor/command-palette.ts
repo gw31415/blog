@@ -448,9 +448,11 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         }
       }
       const popup = dialog;
-      const anchor = dialogHost.querySelector(
-        currentCommand === "table" ? "[data-insert-table]" : "[data-insert-link]",
-      );
+      const anchor = [
+        ...dialogHost.querySelectorAll<HTMLElement>(
+          `.editor-formatting [data-toolbar-insert="${currentCommand}"], [data-toolbar-insert-anchor]`,
+        ),
+      ].find((control) => control.getClientRects().length);
       const position = () => {
         const rect = anchor?.getBoundingClientRect() ?? editor.view.dom.getBoundingClientRect();
         popup.style.left = `${Math.max(8, Math.min(window.innerWidth - popup.offsetWidth - 8, rect.left + rect.width / 2 - popup.offsetWidth / 2))}px`;
@@ -1360,11 +1362,22 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       input.focus();
     } else update();
   };
+  const viewport = editor.view.dom.closest("[data-virtual-keyboard-viewport]");
+  const toolbarInsert = (event: Event) => {
+    if (!editor.isEditable || !(event.target instanceof Element)) return;
+    const control = event.target.closest<HTMLButtonElement>(".editor-dock [data-toolbar-insert]");
+    const command = control?.dataset.toolbarInsert;
+    if (command !== "table" && command !== "upload-image" && command !== "link") return;
+    // Open the file picker within the native click, before any lazy or asynchronous hop.
+    open(undefined, command);
+  };
+  viewport?.addEventListener("click", toolbarInsert);
   return {
     open,
     close,
     isUploading: () => uploading,
     destroy() {
+      viewport?.removeEventListener("click", toolbarInsert);
       close();
       uploadNotice.remove();
       editor.view.dom.removeEventListener("paste", paste, true);

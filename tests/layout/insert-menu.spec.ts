@@ -1,0 +1,83 @@
+import { expect, test } from "@playwright/test";
+import { openEditorFixture } from "./editor-fixture";
+
+test.use({ hasTouch: true });
+
+test("compact insert actions keep the selected text and the touch file picker", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+  const toggle = toolbar.getByRole("button", { name: "挿入", exact: true });
+  const group = page.getByRole("group", { name: "挿入", exact: true });
+  const table = group.getByRole("button", { name: "表を挿入" });
+  const link = group.getByRole("button", { name: "リンクを挿入" });
+  const image = group.getByRole("button", { name: "画像をアップロード" });
+  await expect(toolbar.getByRole("button")).toHaveCount(3);
+
+  const paragraph = body.locator("p").first();
+  await paragraph.click({ position: { x: 2, y: 2 } });
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
+  const selection = () => page.evaluate(() => window.getSelection()?.toString());
+  const text = await selection();
+  expect(text).toBeTruthy();
+  await toggle.tap();
+  await expect(group).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(await selection()).toBe(text);
+  const bounds = (await group.boundingBox())!;
+  const trigger = (await toggle.boundingBox())!;
+  expect(bounds.y + bounds.height).toBeLessThan(trigger.y);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  for (const control of [toggle, table, link, image]) {
+    const size = (await control.boundingBox())!;
+    expect(size.height).toBeGreaterThanOrEqual(44);
+    expect(size.width).toBeGreaterThanOrEqual(44);
+  }
+  await page.screenshot({ path: ".cache/insert-390-open.png" });
+  await link.tap();
+  const popup = page.getByRole("dialog", { name: "リンクを挿入" });
+  await expect(group).toBeHidden();
+  await expect(popup.getByLabel("文章")).toHaveValue(text!);
+  await expect(popup.getByLabel("URL")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
+
+  const undo = toolbar.getByRole("button", { name: "元に戻す" });
+  await undo.focus();
+  await page.keyboard.press("End");
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(table).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(group).toBeHidden();
+  await expect(toggle).toBeFocused();
+
+  await toggle.tap();
+  await paragraph.tap();
+  await expect(group).toBeHidden();
+
+  await toggle.tap();
+  const picker = page.waitForEvent("filechooser");
+  await image.tap();
+  await (await picker).setFiles([]);
+  await expect(group).toBeHidden();
+  await expect(body.locator('img[src="/test-upload.png"]')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(toggle).toBeVisible();
+  await toggle.tap();
+  await expect(group).toBeVisible();
+  await page.setViewportSize({ width: 601, height: 800 });
+  await expect(toggle).toBeHidden();
+  await expect(group).toBeHidden();
+  await expect(toolbar.getByRole("button")).toHaveCount(5);
+  await expect(toolbar.getByRole("button", { name: "画像をアップロード" })).toBeVisible();
+});

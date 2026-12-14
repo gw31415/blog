@@ -1,20 +1,25 @@
-import { component$, sync$, type QRL, type Signal } from "@qwik.dev/core";
+import {
+  component$,
+  sync$,
+  useSignal,
+  useVisibleTask$,
+  type QRL,
+  type Signal,
+} from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
-import { EditorIcon, type EditorIconName } from "../atoms/editor-icon";
+import { EditorIcon } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
 
-/** 仕様 §7.1: この5つのアイコンボタンをこの順に置き、他は置かない。 */
-const TOOLS: { icon: EditorIconName; label: string; command: EditorCommand }[] = [
-  { icon: "undo", label: "元に戻す", command: { type: "undo" } },
-  { icon: "redo", label: "やり直す", command: { type: "redo" } },
-  { icon: "table", label: "表を挿入", command: { type: "palette", command: "table" } },
-  {
-    icon: "image",
-    label: "画像をアップロード",
-    command: { type: "palette", command: "upload-image" },
-  },
-  { icon: "link", label: "リンクを挿入", command: { type: "palette", command: "link" } },
-];
+const HISTORY_TOOLS = [
+  { icon: "undo", label: "元に戻す", unavailable: "元に戻せる変更はありません" },
+  { icon: "redo", label: "やり直す", unavailable: "やり直せる変更はありません" },
+] as const;
+
+const INSERT_TOOLS = [
+  { icon: "table", label: "表を挿入", command: "table" },
+  { icon: "image", label: "画像をアップロード", command: "upload-image" },
+  { icon: "link", label: "リンクを挿入", command: "link" },
+] as const;
 
 /**
  * roving tabindex による WAI-ARIA のツールバーのキー操作。同期で処理し、Home/End と
@@ -23,7 +28,9 @@ const TOOLS: { icon: EditorIconName; label: string; command: EditorCommand }[] =
 const rovingFocus = sync$((event: KeyboardEvent, toolbar: HTMLElement) => {
   const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
   if (!keys.includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
-  const buttons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>(":scope > button"));
+  const buttons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>(":scope > button")).filter(
+    (button) => button.getClientRects().length,
+  );
   const current = buttons.findIndex((button) => button === document.activeElement);
   if (current < 0) return;
   event.preventDefault();
@@ -58,60 +65,179 @@ export const EditorDock = component$(
     toolbarRef: Signal<HTMLElement | undefined>;
     history: Signal<{ undo: boolean; redo: boolean }>;
     onCommand$: QRL<(command: EditorCommand) => unknown>;
-  }) => (
-    <aside css={editorDockStyles} class="editor-dock" aria-label="記事編集ツール">
-      <div
-        ref={props.toolbarRef}
-        class="editor-formatting"
-        role="toolbar"
-        aria-label="本文の書式"
-        aria-orientation="horizontal"
-        // キャレットを本文に残す。ツールバーのクリックでfocusを奪わない。
-        preventdefault:mousedown
-        onMouseDown$={() => {}}
-        onKeyDown$={rovingFocus}
-        onFocusIn$={keepTabStop}
-      >
-        {TOOLS.map((tool, index) => (
+  }) => {
+    const dockRef = useSignal<HTMLElement>();
+    const toggleRef = useSignal<HTMLButtonElement>();
+    const insertRef = useSignal<HTMLElement>();
+
+    // The dock exists only while editing; use native listeners so a pointer action does
+    // not move editor focus between the disclosure click and the editor's insert handler.
+    // eslint-disable-next-line qwik/no-use-visible-task
+    useVisibleTask$(
+      ({ cleanup }) => {
+        const dock = dockRef.value;
+        const toggle = toggleRef.value;
+        const insert = insertRef.value;
+        if (!dock || !toggle || !insert) return;
+        const items = Array.from(insert.querySelectorAll<HTMLButtonElement>("button"));
+        const close = (restoreFocus = false) => {
+          if (insert.hidden) return;
+          if (restoreFocus) toggle.focus({ preventScroll: true });
+          insert.hidden = true;
+          toggle.setAttribute("aria-expanded", "false");
+        };
+        const open = (focusFirst: boolean) => {
+          insert.hidden = false;
+          toggle.setAttribute("aria-expanded", "true");
+          if (focusFirst) items[0]?.focus({ preventScroll: true });
+        };
+        const inside = (target: EventTarget | null) =>
+          target instanceof Node && (insert.contains(target) || toggle.contains(target));
+        const clickToggle = (event: MouseEvent) => {
+          if (insert.hidden) open(event.detail === 0);
+          else close();
+        };
+        const clickItem = (event: MouseEvent) => {
+          if (!(event.target instanceof Element) || !event.target.closest("[data-toolbar-insert]"))
+            return;
+          close(insert.contains(document.activeElement));
+        };
+        const dismissOutside = (event: Event) => {
+          if (!inside(event.target)) close();
+        };
+        const keydown = (event: KeyboardEvent) => {
+          if (insert.hidden || event.isComposing) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            close(insert.contains(document.activeElement));
+            return;
+          }
+          const index = items.findIndex((item) => item === document.activeElement);
+          if (index < 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const next =
+            event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? items.length - 1
+                : (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+          items[next]?.focus({ preventScroll: true });
+        };
+        const preserveSelection = (event: MouseEvent) => event.preventDefault();
+        const narrow = window.matchMedia("(max-width: 600px)");
+        const changeWidth = () => {
+          const keyboardWasInMenu = insert.contains(document.activeElement);
+          close();
+          const buttons = [
+            ...(props.toolbarRef.value?.querySelectorAll<HTMLButtonElement>(":scope > button") ??
+              []),
+          ];
+          const stop = buttons.find(
+            (button) => button.tabIndex === 0 && button.getClientRects().length,
+          );
+          if (stop && !keyboardWasInMenu) return;
+          const first = buttons.find((button) => button.getClientRects().length);
+          for (const button of buttons) button.tabIndex = button === first ? 0 : -1;
+          if (keyboardWasInMenu) first?.focus({ preventScroll: true });
+        };
+        toggle.addEventListener("click", clickToggle);
+        insert.addEventListener("click", clickItem);
+        insert.addEventListener("mousedown", preserveSelection);
+        document.addEventListener("pointerdown", dismissOutside);
+        document.addEventListener("focusin", dismissOutside);
+        document.addEventListener("keydown", keydown, true);
+        narrow.addEventListener("change", changeWidth);
+        cleanup(() => {
+          toggle.removeEventListener("click", clickToggle);
+          insert.removeEventListener("click", clickItem);
+          insert.removeEventListener("mousedown", preserveSelection);
+          document.removeEventListener("pointerdown", dismissOutside);
+          document.removeEventListener("focusin", dismissOutside);
+          document.removeEventListener("keydown", keydown, true);
+          narrow.removeEventListener("change", changeWidth);
+        });
+      },
+      { strategy: "document-ready" },
+    );
+
+    return (
+      <aside ref={dockRef} css={editorDockStyles} class="editor-dock" aria-label="記事編集ツール">
+        <div
+          ref={props.toolbarRef}
+          class="editor-formatting"
+          role="toolbar"
+          aria-label="本文の書式"
+          aria-orientation="horizontal"
+          // キャレットを本文に残す。ツールバーのクリックでfocusを奪わない。
+          preventdefault:mousedown
+          onMouseDown$={() => {}}
+          onKeyDown$={rovingFocus}
+          onFocusIn$={keepTabStop}
+        >
+          {HISTORY_TOOLS.map((tool, index) => (
+            <button
+              key={tool.icon}
+              type="button"
+              title={tool.label}
+              aria-label={tool.label}
+              data-unavailable-reason={
+                !props.history.value[tool.icon] ? tool.unavailable : undefined
+              }
+              aria-description={!props.history.value[tool.icon] ? tool.unavailable : undefined}
+              aria-disabled={!props.history.value[tool.icon]}
+              tabIndex={index === 0 ? 0 : -1}
+              onClick$={() => {
+                if (props.history.value[tool.icon]) return props.onCommand$({ type: tool.icon });
+              }}
+            >
+              <EditorIcon name={tool.icon} />
+            </button>
+          ))}
+          {INSERT_TOOLS.map((tool) => (
+            <button
+              key={tool.icon}
+              class="editor-insert-direct"
+              type="button"
+              title={tool.label}
+              aria-label={tool.label}
+              tabIndex={-1}
+              data-toolbar-insert={tool.command}
+            >
+              <EditorIcon name={tool.icon} />
+            </button>
+          ))}
           <button
-            key={tool.icon}
+            ref={toggleRef}
             type="button"
-            title={tool.label}
-            aria-label={tool.label}
-            data-unavailable-reason={
-              tool.icon === "undo" && !props.history.value.undo
-                ? "元に戻せる変更はありません"
-                : tool.icon === "redo" && !props.history.value.redo
-                  ? "やり直せる変更はありません"
-                  : undefined
-            }
-            aria-description={
-              tool.icon === "undo" && !props.history.value.undo
-                ? "元に戻せる変更はありません"
-                : tool.icon === "redo" && !props.history.value.redo
-                  ? "やり直せる変更はありません"
-                  : undefined
-            }
-            aria-disabled={
-              tool.icon === "undo" || tool.icon === "redo"
-                ? !props.history.value[tool.icon]
-                : undefined
-            }
-            tabIndex={index === 0 ? 0 : -1}
-            // 表とリンクのポップオーバーの基準位置（command-palette.ts）。
-            data-insert-table={tool.icon === "table" ? "" : undefined}
-            data-insert-link={tool.icon === "link" ? "" : undefined}
-            onClick$={(_, button) => {
-              if (button.getAttribute("aria-disabled") !== "true")
-                return props.onCommand$(tool.command);
-            }}
+            class="editor-insert-toggle"
+            aria-expanded="false"
+            aria-controls="editor-insert-actions"
+            data-toolbar-insert-anchor
+            tabIndex={-1}
           >
-            <EditorIcon name={tool.icon} />
+            <EditorIcon name="plus" />
+            挿入
           </button>
-        ))}
-      </div>
-    </aside>
-  ),
+        </div>
+        <div
+          ref={insertRef}
+          id="editor-insert-actions"
+          class="editor-insert-menu"
+          role="group"
+          aria-label="挿入"
+          hidden
+        >
+          {INSERT_TOOLS.map((tool) => (
+            <button key={tool.icon} type="button" data-toolbar-insert={tool.command}>
+              <EditorIcon name={tool.icon} />
+              {tool.label}
+            </button>
+          ))}
+        </div>
+      </aside>
+    );
+  },
 );
 
 const editorDockStyles = css`
@@ -245,6 +371,45 @@ const editorDockStyles = css`
     background: var(--highlight);
   }
 
+  & .editor-insert-menu {
+    position: absolute;
+    z-index: 2;
+    inset-block-end: calc(100% + 8px);
+    inset-inline-end: var(--paper-inset);
+    min-inline-size: min(11rem, calc(100% - 2 * var(--paper-inset)));
+    max-inline-size: calc(100% - 2 * var(--paper-inset));
+    max-block-size: calc(100 * var(--virtual-keyboard-svh, 1svh) - 64px);
+    overflow: auto;
+    border: 1px solid var(--line-soft);
+    background: var(--paper);
+  }
+
+  & .editor-insert-menu > button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    inline-size: 100%;
+    min-block-size: 44px;
+    padding: 4px 12px;
+    text-align: start;
+  }
+
+  & .editor-insert-menu > button + button {
+    border-block-start: 1px solid var(--line-soft);
+  }
+
+  & .editor-insert-menu > button:active,
+  & .editor-insert-toggle[aria-expanded="true"] {
+    background: var(--link-hover-bg);
+  }
+
+  @media (width > 600px) {
+    & .editor-formatting > .editor-insert-toggle,
+    & .editor-insert-menu {
+      display: none;
+    }
+  }
+
   /* メディアクエリごとにブロックは1つ。qstyleは繰り返したクエリの最後のブロックしか残さない。 */
   @media (hover: hover) {
     & button:not([aria-disabled="true"]):hover {
@@ -278,6 +443,29 @@ const editorDockStyles = css`
   /* スマートフォンでの紙の余白。ドックは上の指定で100vwいっぱいになる。 */
   @media (max-width: 600px) {
     --paper-inset: 1.5em;
+
+    & .editor-formatting {
+      justify-content: flex-start;
+    }
+
+    & .editor-formatting::before,
+    & .editor-formatting > .editor-insert-direct {
+      display: none;
+    }
+
+    & .editor-formatting > .editor-insert-toggle {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 5px;
+      inline-size: auto;
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      padding-inline: 10px;
+      margin-inline-start: auto;
+      border-inline-start: 1px solid var(--line-soft);
+      white-space: nowrap;
+    }
   }
 
   /* ─────────────────────────────
@@ -291,7 +479,8 @@ const editorDockStyles = css`
     background: var(--paper);
   }
 
-  &.editor-dock--source .editor-formatting {
+  &.editor-dock--source .editor-formatting,
+  &.editor-dock--source .editor-insert-menu {
     display: none;
   }
 

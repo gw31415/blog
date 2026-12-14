@@ -1,17 +1,21 @@
 import { test, expect } from "@playwright/test";
-import { openEditorFixture } from "./editor-fixture";
+import { insertControl, openEditorFixture } from "./editor-fixture";
 
-for (const width of [1280, 467]) {
+for (const width of [1280, 390]) {
   test(`inline editing tools at ${width}`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 800 });
     await openEditorFixture(page, baseURL);
     const body = page.locator("article .ProseMirror");
     await expect(body).toHaveAttribute("contenteditable", "true", { timeout: 45000 });
     const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
-    await expect(toolbar.getByRole("button")).toHaveCount(5);
-    for (const name of ["元に戻す", "やり直す", "表を挿入", "画像をアップロード", "リンクを挿入"]) {
+    const names =
+      width <= 600
+        ? ["元に戻す", "やり直す", "挿入"]
+        : ["元に戻す", "やり直す", "表を挿入", "画像をアップロード", "リンクを挿入"];
+    await expect(toolbar.getByRole("button")).toHaveCount(names.length);
+    for (const name of names) {
       const button = toolbar.getByRole("button", { name, exact: true });
-      await expect(button).toHaveAttribute("title", name);
+      if (name !== "挿入") await expect(button).toHaveAttribute("title", name);
       await expect(button.locator("svg")).toHaveCount(1);
     }
     await expect(toolbar).not.toContainText("コマンド");
@@ -45,7 +49,7 @@ for (const width of [1280, 467]) {
     await page.keyboard.press("ArrowLeft");
     for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
     const selected = await page.evaluate(() => window.getSelection()?.toString());
-    await toolbar.getByRole("button", { name: "リンクを挿入" }).click();
+    await (await insertControl(page, "リンクを挿入")).click();
     const link = page.getByRole("dialog", { name: "リンクを挿入" });
     await expect(link.getByLabel("文章")).toHaveValue(selected!);
     await expect(link.getByLabel("URL")).toBeFocused();
@@ -66,7 +70,7 @@ for (const width of [1280, 467]) {
     await link.getByRole("button", { name: "適用" }).click();
     await expect(body.locator('a[href="' + selectedHref + '"]')).toHaveText(selected!);
     await page.keyboard.press("ArrowRight");
-    await toolbar.getByRole("button", { name: "リンクを挿入" }).click();
+    await (await insertControl(page, "リンクを挿入")).click();
     await link.getByLabel("文章").fill("新しいリンク");
     const newHref = "https://example.com/new-" + width;
     await link.getByLabel("URL").fill(newHref);
