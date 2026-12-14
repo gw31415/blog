@@ -1380,6 +1380,9 @@ const articleShellStyles = css`
        ───────────────────────────── */
 
   @media (max-width: 600px) {
+    --article-mobile-paper-inset: calc(1.5 * var(--body-size));
+    --article-mobile-paper-top: calc(env(safe-area-inset-top) + var(--article-mobile-paper-inset));
+
     /* Keep space for empty inputs in both modes while bringing the text into view sooner. */
     & .paper:has(.article-header-edit) {
       --article-detail-gap: 0.25lh;
@@ -1391,10 +1394,9 @@ const articleShellStyles = css`
     }
 
     & .paper {
-      --paper-inset: 1.5em;
+      --paper-inset: var(--article-mobile-paper-inset);
 
-      padding: calc(env(safe-area-inset-top) + var(--paper-inset))
-        max(var(--paper-inset), env(safe-area-inset-right))
+      padding: var(--article-mobile-paper-top) max(var(--paper-inset), env(safe-area-inset-right))
         calc(env(safe-area-inset-bottom) + var(--paper-inset))
         max(var(--paper-inset), env(safe-area-inset-left));
 

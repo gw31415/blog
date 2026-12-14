@@ -73,7 +73,7 @@ async function expectTopbarTextAligned(page: Page, sticky: boolean, compareSite 
     expect(Math.abs(y - edit), `${label} to edit label center`).toBeLessThan(1);
 }
 
-async function expectClearSaveError(page: Page, sticky: boolean, stacked: boolean) {
+async function expectHeaderActionsUnobstructed(page: Page, sticky: boolean, stacked: boolean) {
   const bar = page.locator(sticky ? "[data-site-header] .site-topbar" : ".article-topbar");
   const geometry = await bar.evaluate((row) => {
     const brand = row.querySelector(".site-link")!.getBoundingClientRect();
@@ -289,6 +289,11 @@ for (const width of [1280, 390, 320]) {
         "contenteditable",
         "true",
       );
+      if (width === 320) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "200%";
+        });
+      }
       let failedSaves = 0;
       await page.route(`**/api/posts/${id}`, (route) => {
         failedSaves++;
@@ -305,10 +310,13 @@ for (const width of [1280, 390, 320]) {
         timeout: 15_000,
       });
       await expectTopbarTextAligned(page, false, width !== 320);
-      await expectClearSaveError(page, false, width === 320);
+      await expectHeaderActionsUnobstructed(page, false, width === 320);
       if (width === 320) {
         const notice = page.locator(".editor-error");
         await expect(notice).toBeVisible();
+        const noticeTop = (await notice.boundingBox())!.y;
+        const inline = (await page.locator(".article-topbar").boundingBox())!;
+        expect(noticeTop).toBeGreaterThanOrEqual(inline.y + inline.height);
         await page.screenshot({ path: ".cache/draft-narrow-save-error-inline.png" });
         const scroller = page.locator("[data-virtual-keyboard-viewport][data-internal-scroll]");
         await scroller.evaluate((element) => {
@@ -317,7 +325,7 @@ for (const width of [1280, 390, 320]) {
         const sticky = page.locator("[data-site-header]");
         await expect(sticky).toHaveCSS("opacity", "1");
         await expectTopbarTextAligned(page, true, false);
-        await expectClearSaveError(page, true, true);
+        await expectHeaderActionsUnobstructed(page, true, true);
         await expect(notice).toBeVisible();
         await page.screenshot({ path: ".cache/draft-narrow-save-error-sticky.png" });
         const retry = sticky.getByRole("button", { name: "再試行" });
@@ -329,7 +337,10 @@ for (const width of [1280, 390, 320]) {
           element.scrollTop = 0;
         });
         await expect(sticky).toHaveCSS("opacity", "0");
-        await expectClearSaveError(page, false, true);
+        await expectHeaderActionsUnobstructed(page, false, true);
+        await notice.getByRole("button", { name: "閉じる" }).tap();
+        await expect(notice).toHaveCount(0);
+        await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("保存失敗");
       }
       await page.unroute(`**/api/posts/${id}`);
       const retry = page.locator(".article-topbar").getByRole("button", { name: "再試行" });
@@ -337,7 +348,37 @@ for (const width of [1280, 390, 320]) {
       else await retry.click();
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");
       expect((await editorState(page)).dirty).toBe(false);
-      expect((await remote("get_post", { identifier: id })).title).toBe("実際の変更");
+      const savedDraft = await remote("get_post", { identifier: id });
+      expect(savedDraft.title).toBe("実際の変更");
+      if (width === 320) {
+        await page.addInitScript(
+          ({ postId, version }) => {
+            localStorage.setItem(
+              `blog:draft-backup:${postId}`,
+              JSON.stringify({
+                postId,
+                baseVersion: version,
+                savedAt: Date.now(),
+                draft: {
+                  title: "端末からの合成テスト",
+                  tags: [],
+                  body: { type: "doc", content: [{ type: "paragraph" }] },
+                },
+              }),
+            );
+          },
+          { postId: id, version: savedDraft.version },
+        );
+        await page.reload();
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "200%";
+        });
+        const inlineBar = page.locator(".article-topbar");
+        await expect(inlineBar.getByRole("button", { name: "端末の写し" })).toBeVisible();
+        await expect(inlineBar.locator("[data-save-status]")).toHaveText("下書き保存済み");
+        await expectTopbarTextAligned(page, false, false);
+        await expectHeaderActionsUnobstructed(page, false, true);
+      }
     } finally {
       const post = await remote("get_post", { identifier: id });
       await remote("delete_post", { identifier: id, expectedVersion: post.version });
