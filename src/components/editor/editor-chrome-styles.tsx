@@ -127,7 +127,8 @@ const editorChromeStyles = css`
     font: var(--small-size) / 1.5 var(--sans);
     pointer-events: none;
   }
-  & :is([data-retry-offscreen], [data-login-offscreen]) .editor-error-space {
+  & [data-retry-offscreen] .editor-error-space,
+  & [data-login-offscreen] .editor-error-space {
     --editor-recovery-strip-size: 50px;
   }
   & [data-retry-offscreen] [data-scroll-actions] [data-scroll-action="retry"],
@@ -153,7 +154,8 @@ const editorChromeStyles = css`
     font: 600 12px / 1.5 var(--sans);
     pointer-events: auto;
   }
-  & :is([data-retry-offscreen], [data-login-offscreen]) .editor-recovery-strip {
+  & [data-retry-offscreen] .editor-recovery-strip,
+  & [data-login-offscreen] .editor-recovery-strip {
     display: flex;
   }
   & .editor-recovery-strip > [data-viewport-recovery] {
@@ -205,6 +207,7 @@ const editorChromeStyles = css`
   /* 閉じれば本文を覆わない（WCAG 2.2 2.4.11）。状態は見出しの「保存失敗」等に残る。 */
   & .editor-error-actions > button {
     display: inline-flex;
+    min-height: var(--chrome-control);
     padding: 0 10px;
   }
   & .editor-error-actions {
@@ -215,9 +218,9 @@ const editorChromeStyles = css`
     margin-top: 4px;
   }
 
-  & :is(.editor-error-actions, .editor-recovery-strip) > :is(a, button) {
+  & .editor-error-actions > button,
+  & .editor-recovery-strip > [data-viewport-recovery] {
     align-items: center;
-    min-height: var(--chrome-control);
     margin: 0;
     color: var(--link);
     -webkit-text-fill-color: currentcolor;
@@ -235,7 +238,8 @@ const editorChromeStyles = css`
     opacity: 0.58;
   }
 
-  & :is(.editor-error-actions, .editor-recovery-strip) > :focus-visible {
+  & .editor-error-actions > button:focus-visible,
+  & .editor-recovery-strip > [data-viewport-recovery]:focus-visible {
     outline: 2px solid var(--red);
     outline-offset: -2px;
   }

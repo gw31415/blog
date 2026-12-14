@@ -646,7 +646,10 @@ for (const width of [1280, 390, 320]) {
           await expect(retry).toBeFocused();
           await expect(publish).toHaveCount(1);
         }
-        if (width === 390) await publish.focus();
+        if (width === 390) {
+          await publish.evaluate((element) => element.focus({ preventScroll: true }));
+          sameLayout(failedLayout, await layout(page));
+        }
       } finally {
         retryResponse.resolve();
       }
