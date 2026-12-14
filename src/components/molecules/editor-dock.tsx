@@ -169,8 +169,23 @@ export const EditorDock = component$(
               !!target.closest(".document-upload-status") &&
               !!article?.contains(target)));
         const paletteOpening = () => close();
+        let pointerActivation = false;
+        const clearPointerActivation = () => {
+          pointerActivation = false;
+        };
+        const preserveToggleFocus = (event: MouseEvent) => {
+          pointerActivation = true;
+          // iOS can blur the editing host during compatibility mousedown even if
+          // pointerdown was canceled. Leave the click and native touch scrolling intact.
+          event.preventDefault();
+        };
         const clickToggle = (event: MouseEvent) => {
-          if (insert.hidden) open(event.detail === 0);
+          const byPointer =
+            pointerActivation ||
+            (event instanceof PointerEvent && !!event.pointerType) ||
+            event.detail > 0;
+          clearPointerActivation();
+          if (insert.hidden) open(!byPointer);
           else close();
         };
         const clickItem = (event: MouseEvent) => {
@@ -195,11 +210,13 @@ export const EditorDock = component$(
             focusedDockButton = undefined;
         };
         const dismissOutside = (event: PointerEvent) => {
+          pointerActivation = event.target instanceof Node && toggle.contains(event.target);
           if (!(event.target instanceof Node) || !dock.contains(event.target))
             focusedDockButton = undefined;
           if (!inside(event.target)) close();
         };
         const keydown = (event: KeyboardEvent) => {
+          clearPointerActivation();
           if (insert.hidden || event.isComposing) return;
           if (event.key === "Escape") {
             event.preventDefault();
@@ -248,7 +265,9 @@ export const EditorDock = component$(
           for (const button of buttons) button.tabIndex = button === stop ? 0 : -1;
           if (counterpart) counterpart.focus({ preventScroll: true });
         };
+        toggle.addEventListener("mousedown", preserveToggleFocus);
         toggle.addEventListener("click", clickToggle);
+        document.addEventListener("pointercancel", clearPointerActivation);
         insert.addEventListener("click", clickItem);
         insert.addEventListener("mousedown", preserveSelection);
         document.addEventListener("pointerdown", dismissOutside);
@@ -271,7 +290,9 @@ export const EditorDock = component$(
           viewport?.removeEventListener(EDITOR_UPLOAD_POSITION, recoveryMoved);
           visual?.removeEventListener("resize", fitMenu);
           visual?.removeEventListener("scroll", fitMenu);
+          toggle.removeEventListener("mousedown", preserveToggleFocus);
           toggle.removeEventListener("click", clickToggle);
+          document.removeEventListener("pointercancel", clearPointerActivation);
           insert.removeEventListener("click", clickItem);
           insert.removeEventListener("mousedown", preserveSelection);
           document.removeEventListener("pointerdown", dismissOutside);

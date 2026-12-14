@@ -26,9 +26,55 @@ test("compact insert actions keep the selected text and the touch file picker", 
   const selection = () => page.evaluate(() => window.getSelection()?.toString());
   const text = await selection();
   expect(text).toBeTruthy();
+  await expect(body).toBeFocused();
+  const events: { type: string; focused: boolean; prevented: boolean }[] = [];
+  await page.exposeFunction("recordInsertFocusEvent", (event: (typeof events)[number]) => {
+    events.push(event);
+  });
+  await toggle.evaluate((button) => {
+    const editor = document.activeElement!;
+    const record = (event: Event) =>
+      (
+        window as unknown as {
+          recordInsertFocusEvent: (event: {
+            type: string;
+            focused: boolean;
+            prevented: boolean;
+          }) => void;
+        }
+      ).recordInsertFocusEvent({
+        type: event.type,
+        focused: document.activeElement === editor,
+        prevented: event.defaultPrevented,
+      });
+    for (const type of ["pointerdown", "mousedown", "click"])
+      button.addEventListener(type, record, { once: true });
+    editor.addEventListener("blur", record, { once: true });
+  });
   await toggle.tap();
   await expect(group).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(body).toBeFocused();
+  expect(await selection()).toBe(text);
+  await expect
+    .poll(() => events.map(({ type }) => type))
+    .toEqual(["pointerdown", "mousedown", "click"]);
+  expect(events.every(({ focused }) => focused)).toBe(true);
+  expect(events.find(({ type }) => type === "mousedown")?.prevented).toBe(true);
+  console.log("Insert tap focus events", events);
+  await toggle.tap();
+  await expect(group).toBeHidden();
+  // Some touch compatibility sequences report click detail 0.
+  const canceled = await toggle.evaluate((button) => {
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    const mousedown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 0 });
+    const canceled = !button.dispatchEvent(mousedown);
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    return canceled;
+  });
+  expect(canceled).toBe(true);
+  await expect(group).toBeVisible();
+  await expect(body).toBeFocused();
   expect(await selection()).toBe(text);
   const bounds = (await group.boundingBox())!;
   const trigger = (await toggle.boundingBox())!;
@@ -59,6 +105,12 @@ test("compact insert actions keep the selected text and the touch file picker", 
   await undo.focus();
   await page.keyboard.press("End");
   await expect(toggle).toBeFocused();
+  await toggle.evaluate((button) => {
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    button.dispatchEvent(
+      new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" }),
+    );
+  });
   await page.keyboard.press("Enter");
   await expect(table).toBeFocused();
   await page.keyboard.press("End");
