@@ -80,6 +80,10 @@ const blogTopbarStyles = css`
     margin: 0;
     padding: 0;
   }
+  /* Enlarged article titles cannot set the vertical center of the author's controls. */
+  &:has(.article-edit-controls) .site-breadcrumbs ol {
+    align-items: center;
+  }
   & .site-breadcrumb-home {
     display: flex;
     flex: none;
