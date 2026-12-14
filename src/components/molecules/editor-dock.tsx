@@ -81,7 +81,21 @@ export const EditorDock = component$(
         const insert = insertRef.value;
         if (!dock || !toggle || !insert) return;
         const items = Array.from(insert.querySelectorAll<HTMLButtonElement>("button"));
-        const viewport = dock.closest("[data-virtual-keyboard-viewport]");
+        const viewport = dock.closest<HTMLElement>("[data-virtual-keyboard-viewport]");
+        const sticky = viewport?.querySelector<HTMLElement>("[data-scroll-header]");
+        const fitMenu = () => {
+          if (insert.hidden || !viewport || !sticky) return;
+          const headerHeight = viewport.hasAttribute("data-scrolled") ? sticky.offsetHeight : 0;
+          const space = viewport.clientHeight - dock.offsetHeight - headerHeight;
+          const firstRow = items[0];
+          if (!firstRow) return;
+          const minPane = firstRow.offsetHeight + insert.offsetHeight - insert.clientHeight;
+          insert.toggleAttribute("data-overlay-header", headerHeight > 0 && space < minPane);
+        };
+        const fitObserver = new ResizeObserver(fitMenu);
+        if (viewport) fitObserver.observe(viewport);
+        if (sticky) fitObserver.observe(sticky);
+        fitObserver.observe(dock);
         const focusItem = (item: HTMLButtonElement | undefined) => {
           if (!item) return;
           item.focus({ preventScroll: true });
@@ -95,11 +109,13 @@ export const EditorDock = component$(
           if (insert.hidden) return;
           if (restoreFocus) toggle.focus({ preventScroll: true });
           insert.hidden = true;
+          insert.removeAttribute("data-overlay-header");
           toggle.setAttribute("aria-expanded", "false");
         };
         const open = (focusFirst: boolean) => {
           insert.hidden = false;
           toggle.setAttribute("aria-expanded", "true");
+          fitMenu();
           if (focusFirst) focusItem(items[0]);
         };
         const inside = (target: EventTarget | null) =>
@@ -193,7 +209,10 @@ export const EditorDock = component$(
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
         viewport?.addEventListener(EDITOR_PALETTE_OPEN, paletteOpening);
+        viewport?.addEventListener("scroll", fitMenu, { passive: true });
         cleanup(() => {
+          fitObserver.disconnect();
+          viewport?.removeEventListener("scroll", fitMenu);
           toggle.removeEventListener("click", clickToggle);
           insert.removeEventListener("click", clickItem);
           insert.removeEventListener("mousedown", preserveSelection);
@@ -422,7 +441,22 @@ const editorDockStyles = css`
   & .editor-insert-menu {
     position: absolute;
     z-index: 2;
-    inset-block-end: calc(100% + 8px);
+    --editor-menu-free-height: calc(
+      100 * var(--virtual-keyboard-svh, 1svh) -
+        var(
+          --virtual-keyboard-bottom-height,
+          calc(var(--editor-hit) + var(--editor-dock-safe-bottom) + 2px)
+        ) -
+        var(--editor-menu-top-clearance, 0px)
+    );
+    /* Keep a 44px choice plus borders when possible, even if both decorative gaps must shrink. */
+    --editor-menu-bottom-gap: clamp(0px, calc(var(--editor-menu-free-height) - 46px), 8px);
+    --editor-menu-top-gap: clamp(
+      0px,
+      calc(var(--editor-menu-free-height) - 46px - var(--editor-menu-bottom-gap)),
+      8px
+    );
+    inset-block-end: calc(100% + var(--editor-menu-bottom-gap));
     inset-inline-end: var(--paper-inset);
     inline-size: var(--compact-insert-menu-size);
     max-inline-size: calc(100% - 2 * var(--paper-inset));
@@ -430,12 +464,7 @@ const editorDockStyles = css`
     max-block-size: max(
       0px,
       calc(
-        100 * var(--virtual-keyboard-svh, 1svh) -
-          var(
-            --virtual-keyboard-bottom-height,
-            calc(var(--editor-hit) + var(--editor-dock-safe-bottom) + 2px)
-          ) -
-          16px
+        var(--editor-menu-free-height) - var(--editor-menu-bottom-gap) - var(--editor-menu-top-gap)
       )
     );
     overflow: auto;

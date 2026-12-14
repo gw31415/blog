@@ -189,27 +189,32 @@ test("keyboard keeps the focused item visible in a short insert panel", async ({
   const first = menu.getByRole("button", { name: "表を挿入" });
   const last = menu.getByRole("button", { name: "リンクを挿入" });
   const viewport = page.locator("[data-virtual-keyboard-viewport]");
+  const dockHeight = () =>
+    viewport.evaluate((root) =>
+      parseFloat(root.style.getPropertyValue("--virtual-keyboard-bottom-height")),
+    );
+  await expect.poll(dockHeight).toBeGreaterThanOrEqual(46);
+  const beforeInset = await dockHeight();
   await page.locator(".editor-dock").evaluate((dock) => {
     dock.style.setProperty("--editor-dock-safe-bottom", "34px");
   });
-  await expect
-    .poll(() =>
-      viewport.evaluate((root) =>
-        parseFloat(root.style.getPropertyValue("--virtual-keyboard-bottom-height")),
-      ),
-    )
-    .toBeGreaterThanOrEqual(78);
+  await expect.poll(dockHeight).toBe(beforeInset + 34);
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(first).toBeFocused();
   const centerIsReachable = (locator: typeof first) =>
     locator.evaluate((element) => {
       const rect = element.getBoundingClientRect();
-      return element.contains(
-        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      const visual = window.visualViewport!;
+      return (
+        y >= visual.offsetTop &&
+        y <= visual.offsetTop + visual.height &&
+        element.contains(document.elementFromPoint(x, y))
       );
     });
-  expect(await centerIsReachable(first)).toBe(true);
+  await expect.poll(() => centerIsReachable(first)).toBe(true);
   expect(await menu.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   const before = await viewport.evaluate((element) => element.scrollTop);
   await page.keyboard.press("End");
@@ -227,6 +232,24 @@ test("keyboard keeps the focused item visible in a short insert panel", async ({
   await expect(first).toBeFocused();
   await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBe(0);
   expect(await viewport.evaluate((element) => element.scrollTop)).toBe(before);
+
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  // A two-row sticky alert may leave less vertical room than one touch target.
+  const sticky = viewport.locator("[data-scroll-header]");
+  await sticky.evaluate((header) => header.style.setProperty("padding-bottom", "44px"));
+  await expect
+    .poll(() =>
+      viewport.evaluate((root) =>
+        parseFloat(root.style.getPropertyValue("--scroll-header-height")),
+      ),
+    )
+    .toBeGreaterThanOrEqual(94);
+  await toggle.tap();
+  await expect(menu).toHaveAttribute("data-overlay-header", "");
+  await expect.poll(() => centerIsReachable(first)).toBe(true);
+  await first.tap();
+  await expect(page.getByRole("dialog", { name: "表を挿入" })).toBeVisible();
 });
 
 test("open link form follows a smaller shifted visual viewport without losing edits", async ({
