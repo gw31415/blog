@@ -357,7 +357,18 @@ test("a stale unlink keeps the prior link and unapplied form values", async ({ p
   await url.fill("/pending");
   // Simulate a second document transaction such as a background upload finishing.
   await body.evaluate((element) => {
-    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- Playwright serializes the callback into the browser.
+    const isEditorHost = (
+      node: HTMLElement | SVGElement,
+    ): node is HTMLElement & { editor: import("@tiptap/core").Editor } =>
+      node instanceof HTMLElement &&
+      "editor" in node &&
+      typeof node.editor === "object" &&
+      node.editor !== null &&
+      "state" in node.editor &&
+      "view" in node.editor;
+    if (!isEditorHost(element)) throw new Error("Expected Tiptap to own the editor DOM");
+    const { editor } = element;
     const { state } = editor;
     editor.view.dispatch(
       state.tr.insert(
