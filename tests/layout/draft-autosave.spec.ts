@@ -381,56 +381,68 @@ test("a local copy left by failed saves is chosen before editing, with a warning
   }
 });
 
-test("publication refuses a pending draft response that changes confirmation intent", async ({
-  page,
-  baseURL,
-}) => {
-  test.setTimeout(60_000);
-  test.skip(!baseURL || !["localhost", "127.0.0.1"].includes(new URL(baseURL).hostname));
-  await page.context().addCookies([{ name: "blog_dev_manager", value: "1", url: baseURL! }]);
-  const call = async (name: string, input: object) => {
-    const response = await page.request.post("/api/webmcp", {
-      headers: { Origin: baseURL! },
-      data: { name, input },
-    });
-    const payload = await response.json();
-    expect(payload.ok, JSON.stringify(payload)).toBe(true);
-    return payload.data;
-  };
-  const { id } = await call("create_draft", { requestId: `intent-race-${Date.now()}` });
-  const pending = deferred();
-  const release = deferred();
-  const intents: string[] = [];
-  try {
-    await page.goto(`/blog/${id}?edit=1`);
-    await page.route(`**/api/posts/${id}`, async (route) => {
-      const intent = route.request().postDataJSON()?.intent;
-      intents.push(intent);
-      if (intent !== "save") {
-        await route.abort();
-        return;
+for (const changed of [true, false]) {
+  test(`publication after a pending autosave with ${changed ? "changed visibility" : "identical content"}`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(60_000);
+    test.skip(!baseURL || !["localhost", "127.0.0.1"].includes(new URL(baseURL).hostname));
+    await page.context().addCookies([{ name: "blog_dev_manager", value: "1", url: baseURL! }]);
+    const call = async (name: string, input: object) => {
+      const response = await page.request.post("/api/webmcp", {
+        headers: { Origin: baseURL! },
+        data: { name, input },
+      });
+      const payload = await response.json();
+      expect(payload.ok, JSON.stringify(payload)).toBe(true);
+      return payload.data;
+    };
+    const { id } = await call("create_draft", { requestId: `intent-race-${Date.now()}` });
+    const pending = deferred();
+    const release = deferred();
+    const intents: string[] = [];
+    try {
+      await page.goto(`/blog/${id}?edit=1`);
+      await page.route(`**/api/posts/${id}`, async (route) => {
+        const intent = route.request().postDataJSON()?.intent;
+        intents.push(intent);
+        if (intent !== "save") {
+          if (changed) await route.abort();
+          else await route.continue();
+          return;
+        }
+        const response = await route.fetch();
+        const saved = await response.json();
+        pending.resolve();
+        await release.promise;
+        await route.fulfill({
+          response,
+          json: changed ? { ...saved, status: "published" } : saved,
+        });
+      });
+      const title = page.locator('[data-article-field="title"]');
+      await expect(title).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+      await title.fill("local pending draft");
+      await pending.promise;
+      await page.locator(".article-topbar [data-publish-post]").click();
+      const dialog = publicationDialog(page);
+      await dialog.getByRole("button", { name: "公開する", exact: true }).click();
+      await expect(dialog.getByRole("button", { name: "キャンセル" })).toBeDisabled();
+      release.resolve();
+      if (changed) {
+        await expect(dialog.getByRole("alert")).toContainText("公開状態が変わりました");
+        expect(intents).toEqual(["save"]);
+        expect((await call("get_post", { identifier: id })).status).toBe("draft");
+      } else {
+        await expect(dialog).toBeHidden();
+        expect(intents).toEqual(["save", "publish"]);
+        expect((await call("get_post", { identifier: id })).status).toBe("published");
       }
-      const response = await route.fetch();
-      const saved = await response.json();
-      pending.resolve();
-      await release.promise;
-      await route.fulfill({ response, json: { ...saved, status: "published" } });
-    });
-    const title = page.locator('[data-article-field="title"]');
-    await expect(title).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
-    await title.fill("local pending draft");
-    await pending.promise;
-    await page.locator(".article-topbar [data-publish-post]").click();
-    const dialog = publicationDialog(page);
-    await dialog.getByRole("button", { name: "公開する", exact: true }).click();
-    await expect(dialog.getByRole("button", { name: "キャンセル" })).toBeDisabled();
-    release.resolve();
-    await expect(dialog.getByRole("alert")).toContainText("公開状態が変わりました");
-    expect(intents).toEqual(["save"]);
-    expect((await call("get_post", { identifier: id })).status).toBe("draft");
-  } finally {
-    release.resolve();
-    const post = await call("get_post", { identifier: id });
-    await call("delete_post", { identifier: id, expectedVersion: post.version });
-  }
-});
+    } finally {
+      release.resolve();
+      const post = await call("get_post", { identifier: id });
+      await call("delete_post", { identifier: id, expectedVersion: post.version });
+    }
+  });
+}

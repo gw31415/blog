@@ -547,6 +547,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const publishError = useSignal("");
   const publishBusy = useSignal(false);
   const publishSession = useSignal(0);
+  const publishFingerprint = useSignal<string>();
   const publishIntent = useSignal<"draft" | "published">();
   const unpublishDialog = useSignal<HTMLDialogElement>();
   const unpublishError = useSignal("");
@@ -655,6 +656,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
     const dialog = publishDialog.value;
     if (!dialog || !canOpen() || ui.status !== intent || !trigger.isConnected) return;
+    const saver = autosaver.value;
+    if (!saver) {
+      ui.error = "保存の準備中です。もう一度お試しください。";
+      return;
+    }
+    publishFingerprint.value = saver.contentFingerprint();
     const session = ++publishSession.value;
     const viewport = trigger.closest("[data-virtual-keyboard-viewport]");
     const sticky = !!trigger.closest(".article-sticky-header");
@@ -664,6 +671,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       () =>
         requestAnimationFrame(() => {
           if (dialog.open || session !== publishSession.value) return;
+          publishFingerprint.value = undefined;
           const sameBar = viewport?.querySelector<HTMLButtonElement>(
             sticky ? ".article-sticky-edit" : ".article-header-edit",
           );
@@ -690,6 +698,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     if (publishBusy.value || ui.publishing || ui.mode === "loading" || !dialog?.open) return;
     const session = publishSession.value;
     const intent = publishIntent.value;
+    const confirmedContent = publishFingerprint.value;
     const requireCurrentConfirmation = () => {
       if (
         !dialog.open ||
@@ -700,6 +709,9 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       ) {
         throw new Error("公開状態が変わりました。キャンセルして、もう一度お試しください。");
       }
+      if (!confirmedContent || autosaver.value?.contentFingerprint() !== confirmedContent) {
+        throw new Error("下書きの内容が変わりました。キャンセルして、内容を確認してください。");
+      }
     };
     publishError.value = "";
     publishBusy.value = true;
@@ -707,7 +719,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     ui.publishing = true;
     try {
       requireCurrentConfirmation();
-      // A queued draft save can update the current status before this intent is dispatched.
+      // Recheck after queued saves: neither the confirmed content nor its visibility may change.
       await saveDraft$("publish", requireCurrentConfirmation);
       if (ui.error) publishError.value = ui.error;
       else dialog.close("published");

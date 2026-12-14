@@ -378,3 +378,67 @@ test("image reuse, original download and cleanup preserve originals", async ({ p
   expect((await call(page, "cleanup_unused_images")).ok).toBe(true);
   expect((await page.request.get(`/api/images/originals/${originalId}`)).status()).toBe(200);
 });
+
+test("an open UI confirmation does not publish a newer WebMCP draft", async ({ page, baseURL }) => {
+  test.setTimeout(60_000);
+  test.skip(!baseURL || !["localhost", "127.0.0.1"].includes(new URL(baseURL).hostname));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await install(page);
+  await manager(page);
+  await page.goto("/");
+  const created = await call(page, "create_draft", { requestId: `ui-confirmation-${Date.now()}` });
+  expect(created.ok, JSON.stringify(created)).toBe(true);
+  const id = String(created.data.id);
+  try {
+    await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit", {
+      timeout: 30_000,
+    });
+    const opener = page.locator(".article-topbar [data-publish-post]");
+    const dialog = page.getByRole("dialog", { name: "記事を公開しますか" });
+    const confirm = dialog.getByRole("button", { name: "公開する", exact: true });
+    await opener.click();
+    await expect(dialog).toBeVisible();
+    const state = await call(page, "get_editor_state");
+    const changed = await call(page, "update_draft", {
+      expectedState: state.data.stateToken,
+      title: "確認を開いた後に変わった題名",
+      body: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "確認後に変わった本文" }] }],
+      },
+    });
+    expect(changed.ok, JSON.stringify(changed)).toBe(true);
+    const publishRequests: string[] = [];
+    page.on("request", (request) => {
+      if (
+        new URL(request.url()).pathname === `/api/posts/${id}` &&
+        request.postDataJSON()?.intent === "publish"
+      ) {
+        publishRequests.push(request.method());
+      }
+    });
+    await confirm.click();
+    await expect(dialog.getByRole("alert")).toContainText("下書きの内容が変わりました");
+    expect(publishRequests).toHaveLength(0);
+    await dialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+    await expect(opener).toBeFocused();
+    await expect(page.locator("article")).toContainText("確認後に変わった本文");
+    await opener.click();
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    expect(publishRequests).toHaveLength(1);
+  } finally {
+    // Use the local request path so a dirty editor cannot block fixture cleanup.
+    const invoke = async (name: string, input: object) => {
+      const response = await page.request.post("/api/webmcp", {
+        headers: { Origin: baseURL! },
+        data: { name, input },
+      });
+      const result = await response.json();
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      return result.data;
+    };
+    const current = await invoke("get_post", { identifier: id });
+    await invoke("delete_post", { identifier: id, expectedVersion: current.version });
+  }
+});

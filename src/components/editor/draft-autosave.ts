@@ -91,6 +91,7 @@ export interface DraftAutosaver {
    * 隠すだけなら送信の間隔を守る。離れるときは間隔を待たず、実行中の保存の後に1回送る。
    */
   leave(kind?: "hidden" | "unload"): void;
+  contentFingerprint(): string;
   dirty(): boolean;
   dispose(): void;
 }
@@ -413,6 +414,7 @@ export function createDraftAutosaver(options: {
   };
   let manualQueue: Promise<unknown> = Promise.resolve();
   return {
+    contentFingerprint: () => fingerprint(options.read()),
     touch() {
       if (disposed) return;
       const at = now();
