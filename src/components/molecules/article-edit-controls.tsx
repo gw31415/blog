@@ -95,6 +95,7 @@ const styles = css`
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.5;
   & > .article-draft-action {
     position: relative;
     border: 0;

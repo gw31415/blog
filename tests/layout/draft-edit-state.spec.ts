@@ -48,6 +48,28 @@ function sameLayout(before: Awaited<ReturnType<typeof layout>>, after: typeof be
   );
 }
 
+async function expectTopbarTextAligned(page: Page, sticky: boolean) {
+  const topbar = page.locator(sticky ? "[data-site-header] .site-topbar" : ".article-topbar");
+  const positions = await topbar.evaluate((bar) => {
+    const center = (element: Element) => {
+      const range = bar.ownerDocument.createRange();
+      range.selectNodeContents(element);
+      const { y, height } = range.getBoundingClientRect();
+      return y + height / 2;
+    };
+    return {
+      site: center(bar.querySelector(".site-link")!),
+      controls: [...bar.querySelectorAll(".article-edit-controls > *")].map(
+        (control) => [control.textContent.trim(), center(control)] as const,
+      ),
+    };
+  });
+  const edit = positions.controls.at(-1)![1];
+  expect(Math.abs(edit - positions.site), "site name to edit label center").toBeLessThanOrEqual(1);
+  for (const [label, y] of positions.controls)
+    expect(Math.abs(y - edit), `${label} to edit label center`).toBeLessThan(1);
+}
+
 for (const width of [1280, 390]) {
   test(`fresh editor keeps saved state and original control geometry at ${width}px`, async ({
     page,
@@ -142,10 +164,8 @@ for (const width of [1280, 390]) {
       const alignment = await page.evaluate(() => {
         const button = document.querySelector(".article-header-edit")!;
         const range = document.createRange();
-        range.selectNodeContents(button.querySelector(".article-edit-line > span")!);
+        range.selectNodeContents(button);
         const text = range.getBoundingClientRect();
-        range.selectNodeContents(document.querySelector(".article-topbar .site-link")!);
-        const site = range.getBoundingClientRect();
         const inkSample = document.createElement("span");
         inkSample.hidden = true;
         inkSample.style.color = "var(--ink)";
@@ -154,7 +174,6 @@ for (const width of [1280, 390]) {
         inkSample.remove();
         return {
           right: text.right - document.querySelector("article")!.getBoundingClientRect().right,
-          bottom: text.bottom - site.bottom,
           padding: getComputedStyle(button).paddingRight,
           color: getComputedStyle(button).color,
           weight: getComputedStyle(button).fontWeight,
@@ -163,7 +182,6 @@ for (const width of [1280, 390]) {
         };
       });
       expect(Math.abs(alignment.right)).toBeLessThanOrEqual(1);
-      expect(Math.abs(alignment.bottom)).toBeLessThanOrEqual(1);
       expect(alignment.padding).toBe("6px");
       expect(alignment.color).toBe(alignment.ink);
       expect(alignment.color).not.toBe(alignment.muted);
@@ -175,6 +193,7 @@ for (const width of [1280, 390]) {
         if (scroll) await expect(page.locator("[data-site-header]")).toHaveCSS("opacity", "1");
         for (let cycle = 0; cycle < 2; cycle++) {
           const before = await layout(page);
+          await expectTopbarTextAligned(page, Boolean(scroll));
           await button.click();
           await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
           await expect(page.locator('[data-article-field="title"]')).toHaveAttribute(
@@ -190,6 +209,7 @@ for (const width of [1280, 390]) {
             });
           expect((await editorState(page)).dirty).toBe(false);
           sameLayout(before, await layout(page));
+          await expectTopbarTextAligned(page, Boolean(scroll));
           if (cycle === 0)
             await page.screenshot({
               path: `.cache/draft-fixed-${browserName}-${width}-edit-${scroll}.png`,
@@ -213,6 +233,7 @@ for (const width of [1280, 390]) {
           await expect(button).toHaveText("編集");
           await expect(page.locator("[data-internal-scroll]")).toHaveCount(0);
           sameLayout(before, await layout(page));
+          await expectTopbarTextAligned(page, Boolean(scroll));
           expect((await editorState(page)).dirty).toBe(false);
         }
       }
@@ -239,6 +260,7 @@ for (const width of [1280, 390]) {
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("保存失敗", {
         timeout: 15_000,
       });
+      await expectTopbarTextAligned(page, false);
       await page.unroute(`**/api/posts/${id}`);
       await page.locator(".article-topbar").getByRole("button", { name: "再試行" }).click();
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");

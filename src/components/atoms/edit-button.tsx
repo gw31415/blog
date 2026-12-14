@@ -25,9 +25,7 @@ export const ArticleEditButton = component$((props: ArticleEditButtonProps) => {
       onFocus$={props.editable ? undefined : props.onEditIntent$}
       onClick$={props.editable ? props.onDoneRequest$ : props.onEditRequest$}
     >
-      <span class="article-edit-line">
-        <span>{props.busy ? "…" : props.editable ? "完了" : "編集"}</span>
-      </span>
+      {props.busy ? "…" : props.editable ? "完了" : "編集"}
     </button>
   );
 });
@@ -53,14 +51,6 @@ const editButtonStyles = css`
     position: absolute;
     inset-block: min(0px, calc((100% - var(--edit-button-hit)) / 2));
     inset-inline: min(0px, calc((100% - var(--edit-button-hit)) / 2));
-  }
-  /* Center the same line box as the site name, with the smaller label on its baseline. */
-  & .article-edit-line {
-    font-size: var(--topbar-site-size, 16px);
-    line-height: 1.5;
-  }
-  & .article-edit-line > span {
-    font-size: 0.75em;
   }
   &.article-header-edit {
     justify-content: flex-end;
