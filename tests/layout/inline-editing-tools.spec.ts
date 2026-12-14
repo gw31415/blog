@@ -10,13 +10,18 @@ for (const width of [1280, 390]) {
     const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
     const names =
       width <= 600
-        ? ["元に戻す", "やり直す", "挿入"]
+        ? ["元に戻す", "やり直す", "太字", "書式", "挿入"]
         : ["元に戻す", "やり直す", "表を挿入", "画像をアップロード", "リンクを挿入"];
     await expect(toolbar.getByRole("button")).toHaveCount(names.length);
     for (const name of names) {
       const button = toolbar.getByRole("button", { name, exact: true });
-      if (name !== "挿入") await expect(button).toHaveAttribute("title", name);
-      await expect(button.locator("svg")).toHaveCount(1);
+      if (name === "太字" || name === "書式") {
+        await expect(button).toHaveText(name);
+        await expect(button.locator("svg")).toHaveCount(0);
+      } else {
+        if (name !== "挿入") await expect(button).toHaveAttribute("title", name);
+        await expect(button.locator("svg")).toHaveCount(1);
+      }
     }
     await expect(toolbar).not.toContainText("コマンド");
     const undo = toolbar.getByRole("button", { name: "元に戻す" });
