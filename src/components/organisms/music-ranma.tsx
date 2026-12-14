@@ -284,8 +284,12 @@ export const MusicRanma = component$(() => {
             <g stroke="currentColor" stroke-width="3" stroke-linecap="round">
               <path d="M0 237C101 235 179 257 254 214S360 182 422 256M538 256C600 182 631 172 706 214S859 235 960 237" />
             </g>
-            <use href="#ranma-leaf" transform="translate(292 198) rotate(22) scale(.58)" />
-            <use href="#ranma-leaf" transform="translate(668 198) rotate(-22) scale(.58)" />
+            <g transform="translate(292 198) rotate(22) scale(.58)">
+              <use class="ranma-motion ranma-branch-leaves" href="#ranma-leaf" />
+            </g>
+            <g transform="translate(668 198) rotate(-22) scale(.58)">
+              <use class="ranma-motion ranma-branch-leaves ranma-late-leaves" href="#ranma-leaf" />
+            </g>
 
             <g
               class="ranma-motion ranma-current"
@@ -395,11 +399,13 @@ export const MusicRanma = component$(() => {
               </g>
             </g>
           </g>
-          {[32, 65, 893, 934].map((x) => (
-            <g key={x} transform={`translate(${x} 173) scale(${x > 480 ? -0.65 : 0.65} .65)`}>
-              <use class="ranma-motion ranma-reed" href="#ranma-grass" />
-            </g>
-          ))}
+          <g class="ranma-reeds">
+            {[32, 65, 893, 934].map((x) => (
+              <g key={x} transform={`translate(${x} 173) scale(${x > 480 ? -0.65 : 0.65} .65)`}>
+                <use class="ranma-motion ranma-reed" href="#ranma-grass" />
+              </g>
+            ))}
+          </g>
           {[[258, 126]].map(([x, y]) => (
             <g key={x} transform={`translate(${x} ${y})`}>
               <path
@@ -471,10 +477,6 @@ const ranmaStyles = css`
     transform-origin: -3px 7px;
     animation-name: ranma-perched-tail;
   }
-  & .ranma-reed {
-    transform-origin: 0px 0px;
-    animation-name: ranma-reed;
-  }
   & .ranma-petal {
     animation-name: ranma-petal;
   }
@@ -489,16 +491,63 @@ const ranmaStyles = css`
   & .ranma-motion.ranma-far-wing,
   & .ranma-motion.ranma-flight-tail,
   & .ranma-motion.ranma-perched-head,
-  & .ranma-motion.ranma-perched-tail,
-  & .ranma-motion.ranma-reed {
+  & .ranma-motion.ranma-perched-tail {
     animation-timing-function: ease-in-out;
   }
-  @keyframes ranma-current {
-    from {
-      transform: translateX(0);
+  @media (prefers-reduced-motion: no-preference) {
+    & .ranma-motion.ranma-reed,
+    & .ranma-motion.ranma-branch-leaves {
+      transform-origin: 0px 0px;
+      animation-name: ranma-breeze;
+      animation-duration: calc(var(--ranma-breeze-length) * 1s);
+      animation-delay: calc((var(--ranma-breeze-arrival) - var(--ranma-progress)) * 1s);
+      animation-timing-function: ease-in-out;
     }
-    to {
-      transform: translateX(12px);
+  }
+  & .ranma-reeds > g:nth-child(1) {
+    --ranma-breeze-arrival: .14;
+    --ranma-breeze-length: .43;
+    --ranma-breeze-lean: -14deg;
+  }
+  & .ranma-reeds > g:nth-child(2) {
+    --ranma-breeze-arrival: .22;
+    --ranma-breeze-length: .50;
+    --ranma-breeze-lean: -10deg;
+  }
+  & .ranma-reeds > g:nth-child(3) {
+    /* The right-hand roots already mirror the SVG, not the direction of the wind. */
+    --ranma-breeze-arrival: .31;
+    --ranma-breeze-length: .52;
+    --ranma-breeze-lean: 11deg;
+  }
+  & .ranma-reeds > g:nth-child(4) {
+    --ranma-breeze-arrival: .39;
+    --ranma-breeze-length: .56;
+    --ranma-breeze-lean: 15deg;
+  }
+  & .ranma-branch-leaves {
+    --ranma-breeze-arrival: .26;
+    --ranma-breeze-length: .48;
+    --ranma-breeze-lean: -8deg;
+  }
+  & .ranma-branch-leaves.ranma-late-leaves {
+    --ranma-breeze-arrival: .36;
+    --ranma-breeze-length: .53;
+    --ranma-breeze-lean: -10deg;
+  }
+  @keyframes ranma-current {
+    0%,
+    12% {
+      transform: translate(0, 0);
+      animation-timing-function: cubic-bezier(.42, 0, .68, 1);
+    }
+    52% {
+      transform: translate(13px, -2px);
+      animation-timing-function: ease-in-out;
+    }
+    92%,
+    100% {
+      transform: translate(19px, -1px);
     }
   }
   /* Fold at the shoulder; a negative scale made both wings vanish edge-on at once. */
@@ -574,44 +623,56 @@ const ranmaStyles = css`
   }
   @keyframes ranma-perched-head {
     0%,
-    34%,
-    80%,
+    18%,
+    67%,
     100% {
       transform: rotate(0);
     }
-    51%,
-    63% {
-      transform: rotate(8deg);
+    33% {
+      transform: rotate(-8deg);
+    }
+    48% {
+      transform: rotate(-4deg);
     }
   }
   @keyframes ranma-perched-tail {
     0%,
-    43%,
-    88%,
+    28%,
+    79%,
     100% {
       transform: rotate(0);
     }
-    61%,
-    69% {
-      transform: rotate(-4deg);
+    48% {
+      transform: rotate(6deg);
+    }
+    65% {
+      transform: rotate(2deg);
     }
   }
-  @keyframes ranma-reed {
+  @keyframes ranma-breeze {
     0%,
-    48%,
     100% {
-      transform: rotate(0);
+      transform: skewX(0deg);
     }
-    73% {
-      transform: rotate(5deg);
+    39% {
+      transform: skewX(var(--ranma-breeze-lean));
+    }
+    76% {
+      transform: skewX(calc(-.15 * var(--ranma-breeze-lean)));
     }
   }
   @keyframes ranma-petal {
-    from {
+    0%,
+    17% {
       transform: translate(0, 0) rotate(0);
+      animation-timing-function: ease-in-out;
     }
-    to {
-      transform: translate(12px, 17px) rotate(28deg);
+    62% {
+      transform: translate(8px, 6px) rotate(11deg);
+      animation-timing-function: ease-in-out;
+    }
+    100% {
+      transform: translate(9px, 17px) rotate(22deg);
     }
   }
   @media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
