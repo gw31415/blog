@@ -131,8 +131,6 @@ const postListStyles = css`
   flex-direction: column;
   flex: 1 1 auto;
   overflow-x: clip;
-  /* The archive header must cover sticky labels as each month pushes the preceding one out. */
-  isolation: isolate;
   --archive-header-height: var(--site-header-height, 52px);
   --archive-month-top: calc(var(--archive-header-height) + 8px);
   --archive-day-offset: 38px;

@@ -12,7 +12,8 @@ export const MonthMarker = component$<{ month: string }>((props) => (
 const monthMarkerStyles = css`
   &.month-marker {
     position: sticky;
-    z-index: 4;
+    /* Match the day labels so the header covers this date during the month handoff. */
+    z-index: 3;
     align-self: start;
     box-sizing: border-box;
     margin: 0;
