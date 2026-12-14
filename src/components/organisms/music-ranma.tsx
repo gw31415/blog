@@ -32,8 +32,10 @@ const driftPose = (t: number, travel: number, lift: number) => {
 };
 
 const stagTorso = "M-74-74C-82-69-90-72-91-76L-81-78-75-83C-61-98-43-94-26-90-11-87 6-88 19-94 ";
-const stagHead = "30-102 36-113 46-123 39-125 32-129 28-138 37-137 47-134 54-127 61-132 68-131 75-128 79-125 82-122 87-121L97-118 99-114 94-109 86-108 76-110C70-110 65-108 61-103 57-97";
-const stagChinToHooves = " 55-85 51-78 48-71 47-64 46-57C48-49 48-38 48-27L48-12Q48-7 51-5L55-3V0H46Q43-1 43-6L43-25Q42-39 38-49L35-58C22-54 5-52-9-54-25-55-35-58-45-57L-58-46Q-66-36-73-30L-70-13Q-69-8-64-6L-59-4-58 0H-70Q-72-1-73-6L-81-28Q-83-32-80-36L-72-54C-77-63-79-69-74-74Z";
+const stagHead =
+  "30-102 36-113 46-123 39-125 32-129 28-138 37-137 47-134 54-127 61-132 68-131 75-128 79-125 82-122 87-121L97-118 99-114 94-109 86-108 76-110C70-110 65-108 61-103 57-97";
+const stagChinToHooves =
+  " 55-85 51-78 48-71 47-64 46-57C48-49 48-38 48-27L48-12Q48-7 51-5L55-3V0H46Q43-1 43-6L43-25Q42-39 38-49L35-58C22-54 5-52-9-54-25-55-35-58-45-57L-58-46Q-66-36-73-30L-70-13Q-69-8-64-6L-59-4-58 0H-70Q-72-1-73-6L-81-28Q-83-32-80-36L-72-54C-77-63-79-69-74-74Z";
 const stagLiftPivot = [47, -105] as const;
 
 // Bend the upper neck into the rigid skull, keeping one closed body contour.
@@ -48,10 +50,35 @@ const stagLiftContour = (angle: number) => {
     const dx = x - px;
     const dy = y - py;
     return `${(px + dx * Math.cos(a) - dy * Math.sin(a)).toFixed(3)} ${(
-      py + dx * Math.sin(a) + dy * Math.cos(a)
+      py +
+      dx * Math.sin(a) +
+      dy * Math.cos(a)
     ).toFixed(3)}`;
   });
   return stagTorso + head + stagChinToHooves;
+};
+
+const craneRestNeck = "M-16-82C-27-74-22-47-39-49S-47.13-53.45-63.13-44.45";
+const craneRestHead = "translate(-63.13 -44.45) rotate(-61.88)";
+
+const cranePose = (progress: number) => {
+  const reach =
+    easeThrough(phase(progress, 0.24, 0.42)) * (1 - easeThrough(phase(progress, 0.49, 0.59)));
+  if (reach === 0) return { neckPath: craneRestNeck, headTransform: craneRestHead };
+
+  const peck =
+    easeThrough(phase(progress, 0.438, 0.48)) * (1 - easeThrough(phase(progress, 0.493, 0.58)));
+  const x = -63.13 - 12 * reach - 5 * peck;
+  const y = -44.45 + 7 * reach + 11 * peck;
+  const tilt = -61.88 + 16 * reach + 13 * peck;
+  // The neck follows the bill; its start and tip stay welded to the two cutouts.
+  const bend = reach ** 2;
+  const shoulderX = -39 - 5 * bend;
+  const shoulderY = -49 + 8 * bend;
+  return {
+    neckPath: `M-16 -82 C-27 -74 -22 -47 ${shoulderX} ${shoulderY} S${x + 16} ${y - 9 - 4 * peck} ${x} ${y}`,
+    headTransform: `translate(${x} ${y}) rotate(${tilt})`,
+  };
 };
 
 /** Scroll scrubs the SVG; no timers or reactive renders run while the page rests. */
@@ -90,25 +117,23 @@ export const MusicRanma = component$(() => {
           driftPose(easeThrough(phase(progress, 0, 0.86)), 55, -8),
         );
         // The stag listens before the other gestures reach their peak.
-        const stagLift = -8 * easeThrough(phase(progress, 0.075, 0.19)) *
+        const stagLift =
+          -8 *
+          easeThrough(phase(progress, 0.075, 0.19)) *
           (1 - easeThrough(phase(progress, 0.225, 0.425)));
         if (stagLift !== previousLift) {
           previousLift = stagLift;
           stagBody?.setAttribute("d", stagLiftContour(stagLift));
           if (stagLift === 0) stagAntlers?.removeAttribute("transform");
-          else stagAntlers?.setAttribute("transform",
-            `rotate(${stagLift} ${stagLiftPivot.join(" ")})`);
+          else
+            stagAntlers?.setAttribute(
+              "transform",
+              `rotate(${stagLift} ${stagLiftPivot.join(" ")})`,
+            );
         }
-        // Start feeding; only a small neck and bill movement accompanies the scroll.
-        const feeding = phase(progress, 0.19, 0.51);
-        const dip = 0.91 + 0.09 * Math.sin(Math.PI * feeding) ** 2;
-        const hx = -24 - dip * 43;
-        const hy = -140 + dip * 105;
-        neck?.setAttribute(
-          "d",
-          `M-16 -82 C-27 -74 -22 -47 -39 -49 S${hx + 16} ${hy - 9} ${hx} ${hy}`,
-        );
-        head?.setAttribute("transform", `translate(${hx} ${hy}) rotate(${-dip * 68})`);
+        const crane = cranePose(progress);
+        neck?.setAttribute("d", crane.neckPath);
+        head?.setAttribute("transform", crane.headTransform);
       };
       const schedule = () => {
         if (!frame) frame = requestAnimationFrame(paint);
@@ -426,13 +451,13 @@ export const MusicRanma = component$(() => {
               </g>
               <path
                 class="ranma-peck-neck"
-                d="M-16-82C-27-74-22-47-39-49S-47.13-53.45-63.13-44.45"
+                d={craneRestNeck}
                 fill="none"
                 stroke="currentColor"
                 stroke-width="9"
                 stroke-linecap="round"
               />
-              <g class="ranma-peck-head" transform="translate(-63.13 -44.45) rotate(-61.88)">
+              <g class="ranma-peck-head" transform={craneRestHead}>
                 <path d="M-4-6C5-10 13-3 9 4Q5 9-5 5L-37 1Z" />
               </g>
             </g>
@@ -543,41 +568,41 @@ const ranmaStyles = css`
     }
   }
   & .ranma-reeds > g:nth-child(1) {
-    --ranma-breeze-arrival: .14;
-    --ranma-breeze-length: .43;
+    --ranma-breeze-arrival: 0.14;
+    --ranma-breeze-length: 0.43;
     --ranma-breeze-lean: -14deg;
   }
   & .ranma-reeds > g:nth-child(2) {
-    --ranma-breeze-arrival: .22;
-    --ranma-breeze-length: .50;
+    --ranma-breeze-arrival: 0.22;
+    --ranma-breeze-length: 0.5;
     --ranma-breeze-lean: -10deg;
   }
   & .ranma-reeds > g:nth-child(3) {
     /* The right-hand roots already mirror the SVG, not the direction of the wind. */
-    --ranma-breeze-arrival: .31;
-    --ranma-breeze-length: .52;
+    --ranma-breeze-arrival: 0.31;
+    --ranma-breeze-length: 0.52;
     --ranma-breeze-lean: 11deg;
   }
   & .ranma-reeds > g:nth-child(4) {
-    --ranma-breeze-arrival: .39;
-    --ranma-breeze-length: .56;
+    --ranma-breeze-arrival: 0.39;
+    --ranma-breeze-length: 0.56;
     --ranma-breeze-lean: 15deg;
   }
   & .ranma-branch-leaves {
-    --ranma-breeze-arrival: .26;
-    --ranma-breeze-length: .48;
+    --ranma-breeze-arrival: 0.26;
+    --ranma-breeze-length: 0.48;
     --ranma-breeze-lean: -8deg;
   }
   & .ranma-branch-leaves.ranma-late-leaves {
-    --ranma-breeze-arrival: .36;
-    --ranma-breeze-length: .53;
+    --ranma-breeze-arrival: 0.36;
+    --ranma-breeze-length: 0.53;
     --ranma-breeze-lean: -10deg;
   }
   @keyframes ranma-current {
     0%,
     12% {
       transform: translate(0, 0);
-      animation-timing-function: cubic-bezier(.42, 0, .68, 1);
+      animation-timing-function: cubic-bezier(0.42, 0, 0.68, 1);
     }
     52% {
       transform: translate(13px, -2px);
@@ -696,7 +721,7 @@ const ranmaStyles = css`
       transform: skewX(var(--ranma-breeze-lean));
     }
     76% {
-      transform: skewX(calc(-.15 * var(--ranma-breeze-lean)));
+      transform: skewX(calc(-0.15 * var(--ranma-breeze-lean)));
     }
   }
   @keyframes ranma-petal {
