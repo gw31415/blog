@@ -635,18 +635,23 @@ for (const width of [1280, 390, 320]) {
             const rect = el.getBoundingClientRect();
             const frame = container.getBoundingClientRect();
             const x = rect.left + rect.width / 2;
-            return (
-              container.scrollTop > 0 &&
-              frame.top >= 100 &&
-              frame.bottom <= 182 &&
-              rect.top >= frame.top + container.clientTop &&
-              rect.bottom <= frame.top + container.clientTop + container.clientHeight &&
-              [-21, 21].every((d) =>
+            return {
+              movedInsideStrip: container.scrollTop > 0,
+              frameInsideViewport: frame.top >= 100 && frame.bottom <= 182,
+              targetInsideFrame:
+                rect.top >= frame.top + container.clientTop &&
+                rect.bottom <= frame.top + container.clientTop + container.clientHeight,
+              hit: [-21, 21].every((d) =>
                 el.contains(el.ownerDocument.elementFromPoint(x, rect.top + rect.height / 2 + d)),
-              )
-            );
+              ),
+            };
           });
-        await expect.poll(reachRetry).toBe(true);
+        await expect.poll(reachRetry).toEqual({
+          movedInsideStrip: true,
+          frameInsideViewport: true,
+          targetInsideFrame: true,
+          hit: true,
+        });
         sameLayout(clippedLayout, await layout(page));
         await page.screenshot({ path: ".cache/draft-narrow-panned-keyboard.png" });
         failureStatus = 500;

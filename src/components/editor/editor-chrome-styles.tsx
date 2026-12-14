@@ -138,9 +138,15 @@ const editorChromeStyles = css`
   }
   & .editor-recovery-strip {
     /* Above the dock if there is room; otherwise keep one full recovery target. */
+    --editor-recovery-target: 44px;
+    --editor-recovery-border: 1px;
     --editor-recovery-dock-clearance: min(
       var(--virtual-keyboard-bottom-height, 0px),
-      max(0px, var(--visual-viewport-height, 100svh) - 44px - 8px)
+      max(
+        0px,
+        var(--visual-viewport-height, 100svh) - var(--editor-recovery-target) - 2 *
+          var(--editor-recovery-border) - 8px
+      )
     );
     display: none;
     position: absolute;
@@ -165,7 +171,7 @@ const editorChromeStyles = css`
         var(--editor-error-top)
     );
     background: var(--paper-bright);
-    border: 1px solid var(--link);
+    border: var(--editor-recovery-border) solid var(--link);
     color: var(--ink);
     font: 600 12px / 1.5 var(--sans);
     pointer-events: auto;
@@ -177,8 +183,8 @@ const editorChromeStyles = css`
   & .editor-recovery-strip > [data-viewport-recovery] {
     display: none;
     justify-content: center;
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--editor-recovery-target);
+    min-height: var(--editor-recovery-target);
     flex: 1 0 auto;
     padding: 0;
     white-space: nowrap;
