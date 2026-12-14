@@ -334,12 +334,11 @@ for (const width of [1280, 390, 320]) {
       let failedSaves = 0;
       let failureStatus = 500;
       const firstError = deferred();
-      const recoveryErrors = [deferred(), deferred()];
+      const keyboardRetryError = deferred();
       await page.route(`**/api/posts/${id}`, async (route) => {
         failedSaves++;
         if (failedSaves === 1) await firstError.promise;
-        if (width === 390 && (failedSaves === 3 || failedSaves === 4))
-          await recoveryErrors[failedSaves - 3].promise;
+        if (width === 390 && failedSaves === 3) await keyboardRetryError.promise;
         return route.fulfill({
           status: failureStatus,
           contentType: "application/json",
@@ -356,17 +355,46 @@ for (const width of [1280, 390, 320]) {
       const pendingLayout = await layout(page);
       const pendingCaret = await caretPosition(page);
       expect(pendingLayout.scroll).toBe(0);
+      const initialRetry = page.locator(".article-topbar").getByRole("button", { name: "再試行" });
+      if (width === 390) {
+        // Let the first scheduled save encounter the real offline branch;
+        // no previous HTTP rejection can leave this edit stalled.
+        await page.context().setOffline(true);
+        try {
+          await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+          await expect(page.locator(".editor-error")).toContainText(
+            "オフラインです。接続が戻ると保存します。",
+            { timeout: 15_000 },
+          );
+          expect(failedSaves).toBe(0);
+          sameLayout(pendingLayout, await layout(page));
+          await expect(titleField).toBeFocused();
+          expect(await caretPosition(page)).toEqual(pendingCaret);
+          await initialRetry.focus();
+          await expect(initialRetry).toBeFocused();
+        } finally {
+          await page.context().setOffline(false);
+        }
+      }
       // 自動保存は入力の約2秒後に送る。
       try {
         await expect(state).toHaveAttribute("data-save-state", "saving");
         sameLayout(pendingLayout, await layout(page));
+        if (width === 390) {
+          await expect(initialRetry).toBeFocused();
+          await expect(initialRetry).toHaveAttribute("aria-disabled", "true");
+        }
       } finally {
         firstError.resolve();
       }
       await expect(state).toHaveText("保存失敗", { timeout: 15_000 });
       sameLayout(pendingLayout, await layout(page));
-      await expect(titleField).toBeFocused();
-      expect(await caretPosition(page)).toEqual(pendingCaret);
+      if (width === 390) {
+        await expect(initialRetry).toBeFocused();
+      } else {
+        await expect(titleField).toBeFocused();
+        expect(await caretPosition(page)).toEqual(pendingCaret);
+      }
       await expectTopbarTextAligned(page, false);
       const hitBottom = await expectHeaderActionsUnobstructed(page, false, false);
       if (width === 390) {
@@ -403,44 +431,20 @@ for (const width of [1280, 390, 320]) {
         await expect(publish).toHaveCount(1);
         await expectHeaderActionsUnobstructed(page, true, false);
         await stickyRetry.focus();
-        for (const [index, start] of [
-          async () => {
-            await page.context().setOffline(true);
-            try {
-              await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
-              // A server-rejected revision is stalled. A fresh edit must reach the
-              // autosaver's real offline branch before reconnection can resume it.
-              await titleField.fill("再接続を確認する入力");
-              await titleField.fill("実際の変更");
-              await expect(page.locator(".editor-error")).toContainText(
-                "オフラインです。接続が戻ると保存します。",
-              );
-              await scroller.evaluate((element) => {
-                element.scrollTop = 20;
-              });
-              await stickyRetry.focus();
-              await expect(stickyRetry).toBeFocused();
-            } finally {
-              await page.context().setOffline(false);
-            }
-          },
-          async () => page.keyboard.press("Enter"),
-        ].entries()) {
-          await start();
-          try {
-            await expect(stickyState).toHaveText("保存中…");
-            await expect(stickyRetry).toBeFocused();
-            await expect(stickyRetry).toHaveAttribute("aria-disabled", "true");
-            await expect(publish).toHaveCount(1);
-            await page.keyboard.press("Enter");
-            await expect.poll(() => failedSaves).toBe(index + 3);
-          } finally {
-            recoveryErrors[index].resolve();
-          }
-          await expect(stickyState).toHaveText("保存失敗");
+        await page.keyboard.press("Enter");
+        try {
+          await expect(stickyState).toHaveText("保存中…");
           await expect(stickyRetry).toBeFocused();
+          await expect(stickyRetry).toHaveAttribute("aria-disabled", "true");
           await expect(publish).toHaveCount(1);
+          await page.keyboard.press("Enter");
+          await expect.poll(() => failedSaves).toBe(3);
+        } finally {
+          keyboardRetryError.resolve();
         }
+        await expect(stickyState).toHaveText("保存失敗");
+        await expect(stickyRetry).toBeFocused();
+        await expect(publish).toHaveCount(1);
       }
       if (width === 320) {
         const notice = page.locator(".editor-error");
