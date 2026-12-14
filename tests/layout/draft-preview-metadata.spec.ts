@@ -44,6 +44,7 @@ for (const width of [390, 1280]) {
         await article.evaluate((el) => getComputedStyle(el, "::before").content),
       ).not.toContain(misleading);
       await expect(page.getByText(misleading, { exact: true })).toHaveCount(0);
+      await expect(article).toHaveCSS("box-shadow", "none");
     };
     const capture = async (name: string) => {
       if (process.env.REI_CAPTURE_DRAFT_UI)

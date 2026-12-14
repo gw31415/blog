@@ -102,11 +102,6 @@ const articleShellStyles = css`
        Header
        ───────────────────────────── */
 
-  &:has(.article-topbar [data-save-status]):not(:has(.editor-dock)) .article-content {
-    position: relative;
-    box-shadow: 0 -1px 0 var(--line-soft);
-  }
-
   & .article-topbar {
     margin-bottom: 2lh;
     line-height: 1.5;
