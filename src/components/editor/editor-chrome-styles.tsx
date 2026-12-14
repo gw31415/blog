@@ -326,6 +326,15 @@ const editorChromeStyles = css`
     gap: 4px;
   }
 
+  & .document-insert-popover .document-command-actions {
+    flex-wrap: wrap;
+  }
+
+  & .document-insert-popover .document-command-actions button {
+    min-width: min(80px, 100%);
+    max-width: 100%;
+  }
+
   & .document-table-summary {
     margin: 0 10px 6px;
     color: var(--muted);

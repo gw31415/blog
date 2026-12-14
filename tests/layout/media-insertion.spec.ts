@@ -126,6 +126,34 @@ for (const width of [1280, 390]) {
         })
         .toBe(true);
       await expect(retry).toBeVisible();
+      const insertToggle = page
+        .getByRole("toolbar", { name: "本文の書式" })
+        .getByRole("button", { name: "挿入", exact: true });
+      const pannedMenu = page.getByRole("group", { name: "挿入", exact: true });
+      await insertToggle.click();
+      await expect(pannedMenu).toBeVisible();
+      await expect
+        .poll(async () => {
+          const panel = (await pannedMenu.boundingBox())!;
+          const recovery = (await notice.boundingBox())!;
+          return (
+            panel.x >= 127 &&
+            panel.x + panel.width <= 333 &&
+            panel.y >= 97 &&
+            panel.x < recovery.x + recovery.width &&
+            panel.y + panel.height <= recovery.y - 7
+          );
+        })
+        .toBe(true);
+      for (const choice of [...(await pannedMenu.getByRole("button").all()), retry]) {
+        const pannedHit = await choice.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+          );
+        });
+        expect(pannedHit).toBe(true);
+      }
       const pannedChooser = page.waitForEvent("filechooser");
       await retry.click();
       await (await pannedChooser).setFiles([]);

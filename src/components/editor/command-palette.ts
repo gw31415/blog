@@ -1,4 +1,4 @@
-import { EDITOR_PALETTE_OPEN } from "./editor-events";
+import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
 import { formatCommands } from "./inline-format-contract";
@@ -557,6 +557,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     releaseUploadPosition?.();
     releaseUploadPosition = undefined;
     uploadNotice.remove();
+    editingViewport?.dispatchEvent(new Event(EDITOR_UPLOAD_POSITION));
   };
   const showUploadNotice = () => {
     if (uploadNotice.isConnected) return;
@@ -580,6 +581,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         : (document.documentElement.clientWidth - width) / 2;
       uploadNotice.style.left = `${Math.max(left, Math.min(right - width, preferredLeft))}px`;
       uploadNotice.style.top = `${Math.max(top, Math.min(bottom, dockTop - gap) - height)}px`;
+      editingViewport?.dispatchEvent(new Event(EDITOR_UPLOAD_POSITION));
     };
     let frame = 0;
     const schedule = () => {

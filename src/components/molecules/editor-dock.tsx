@@ -9,7 +9,7 @@ import {
 import { css } from "@qstyle/qwik";
 import { EditorIcon } from "../atoms/editor-icon";
 import type { EditorCommand } from "../editor/editor-controller";
-import { EDITOR_PALETTE_OPEN } from "../editor/editor-events";
+import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "../editor/editor-events";
 
 const HISTORY_TOOLS = [
   { icon: "undo", label: "元に戻す", unavailable: "元に戻せる変更はありません" },
@@ -83,14 +83,58 @@ export const EditorDock = component$(
         const items = Array.from(insert.querySelectorAll<HTMLButtonElement>("button"));
         const viewport = dock.closest<HTMLElement>("[data-virtual-keyboard-viewport]");
         const sticky = viewport?.querySelector<HTMLElement>("[data-scroll-header]");
+        const article = dock.closest("[data-qstyle-boundary]");
+        const visual = window.visualViewport;
         const fitMenu = () => {
-          if (insert.hidden || !viewport || !sticky) return;
-          const headerHeight = viewport.hasAttribute("data-scrolled") ? sticky.offsetHeight : 0;
-          const space = viewport.clientHeight - dock.offsetHeight - headerHeight;
-          const firstRow = items[0];
-          if (!firstRow) return;
-          const minPane = firstRow.offsetHeight + insert.offsetHeight - insert.clientHeight;
+          if (insert.hidden || !viewport) return true;
+          const gap = 8;
+          const root = dock.getBoundingClientRect();
+          const top = visual?.offsetTop ?? 0;
+          const bottom = top + (visual?.height ?? window.innerHeight);
+          const left = visual?.offsetLeft ?? 0;
+          const right = left + (visual?.width ?? window.innerWidth);
+          const headerHeight = viewport.hasAttribute("data-scrolled")
+            ? (sticky?.offsetHeight ?? 0)
+            : 0;
+          const row = items[0];
+          if (!row) return false;
+          const minPane = row.offsetHeight + insert.offsetHeight - insert.clientHeight;
+          const recovery = article?.querySelector<HTMLElement>(".document-upload-status");
+          const notice = recovery?.getBoundingClientRect();
+          const panned =
+            left > 0 || right < window.innerWidth - 1 || top > 0 || bottom < window.innerHeight - 1;
+          if (panned) {
+            const menuRight = Math.min(root.right - gap, right - gap);
+            insert.style.right = `${Math.max(gap, root.right - menuRight)}px`;
+            insert.style.maxInlineSize = `${Math.max(0, menuRight - Math.max(root.left, left + gap))}px`;
+          } else {
+            insert.style.removeProperty("right");
+            insert.style.removeProperty("max-inline-size");
+          }
+          const panel = insert.getBoundingClientRect();
+          const overlapsNoticeX =
+            !!notice && panel.left < notice.right + gap && panel.right > notice.left - gap;
+          const limit = Math.min(root.top, bottom, overlapsNoticeX ? notice.top : bottom);
+          const lift = Math.max(0, root.top - limit);
+          insert.style.setProperty("--editor-menu-lift", `${lift}px`);
+          if (panned || lift) {
+            const available = limit - top - 2 * gap;
+            if (available < minPane && overlapsNoticeX) {
+              const keyboard = insert.contains(document.activeElement);
+              close();
+              toggle.setAttribute("aria-description", "画像の通知を閉じると挿入できます");
+              if (keyboard) recovery?.querySelector("button")?.focus({ preventScroll: true });
+              return false;
+            }
+            insert.style.setProperty("--editor-menu-visible-cap", `${Math.max(0, available)}px`);
+          } else {
+            insert.style.removeProperty("--editor-menu-visible-cap");
+          }
+          toggle.removeAttribute("aria-description");
+          const space =
+            Math.min(viewport.clientHeight - dock.offsetHeight, limit - top) - headerHeight;
           insert.toggleAttribute("data-overlay-header", headerHeight > 0 && space < minPane);
+          return true;
         };
         const fitObserver = new ResizeObserver(fitMenu);
         if (viewport) fitObserver.observe(viewport);
@@ -115,10 +159,8 @@ export const EditorDock = component$(
         const open = (focusFirst: boolean) => {
           insert.hidden = false;
           toggle.setAttribute("aria-expanded", "true");
-          fitMenu();
-          if (focusFirst) focusItem(items[0]);
+          if (fitMenu() && focusFirst) focusItem(items[0]);
         };
-        const article = dock.closest("[data-qstyle-boundary]");
         const inside = (target: EventTarget | null) =>
           target instanceof Node &&
           (insert.contains(target) ||
@@ -214,11 +256,21 @@ export const EditorDock = component$(
         dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
+        const recoveryMoved = () => {
+          if (insert.hidden) toggle.removeAttribute("aria-description");
+          else fitMenu();
+        };
         viewport?.addEventListener(EDITOR_PALETTE_OPEN, paletteOpening);
+        viewport?.addEventListener(EDITOR_UPLOAD_POSITION, recoveryMoved);
         viewport?.addEventListener("scroll", fitMenu, { passive: true });
+        visual?.addEventListener("resize", fitMenu);
+        visual?.addEventListener("scroll", fitMenu);
         cleanup(() => {
           fitObserver.disconnect();
           viewport?.removeEventListener("scroll", fitMenu);
+          viewport?.removeEventListener(EDITOR_UPLOAD_POSITION, recoveryMoved);
+          visual?.removeEventListener("resize", fitMenu);
+          visual?.removeEventListener("scroll", fitMenu);
           toggle.removeEventListener("click", clickToggle);
           insert.removeEventListener("click", clickItem);
           insert.removeEventListener("mousedown", preserveSelection);
@@ -462,15 +514,19 @@ const editorDockStyles = css`
       calc(var(--editor-menu-free-height) - 46px - var(--editor-menu-bottom-gap)),
       8px
     );
-    inset-block-end: calc(100% + var(--editor-menu-bottom-gap));
+    inset-block-end: calc(100% + var(--editor-menu-bottom-gap) + var(--editor-menu-lift, 0px));
     inset-inline-end: var(--paper-inset);
     inline-size: var(--compact-insert-menu-size);
     max-inline-size: calc(100% - 2 * var(--paper-inset));
     box-sizing: border-box;
-    max-block-size: max(
-      0px,
-      calc(
-        var(--editor-menu-free-height) - var(--editor-menu-bottom-gap) - var(--editor-menu-top-gap)
+    max-block-size: min(
+      var(--editor-menu-visible-cap, 100svh),
+      max(
+        0px,
+        calc(
+          var(--editor-menu-free-height) - var(--editor-menu-bottom-gap) -
+            var(--editor-menu-top-gap)
+        )
       )
     );
     overflow: auto;

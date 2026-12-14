@@ -314,6 +314,39 @@ test("open link form follows a smaller shifted visual viewport without losing ed
   await expect(form).toBeHidden();
   await expect(body.locator('a[href="https://example.com/not-applied"]')).toHaveCount(0);
   await expect(body).toBeFocused();
+
+  await page.evaluate(() => {
+    const visual = window.visualViewport!;
+    Object.defineProperties(visual, {
+      width: { value: 130, configurable: true },
+      offsetLeft: { value: 170, configurable: true },
+      height: { value: 320, configurable: true },
+      offsetTop: { value: 140, configurable: true },
+    });
+    visual.dispatchEvent(new Event("resize"));
+  });
+  // The synthetic hit coordinates remain in the full layout viewport.
+  await page.getByRole("button", { name: "挿入", exact: true }).tap();
+  await page.getByRole("button", { name: "リンクを挿入", exact: true }).tap();
+  await expect(form).toBeVisible();
+  await url.focus();
+  await page.keyboard.press("Tab");
+  const cancel = form.getByRole("button", { name: "キャンセル", exact: true });
+  const apply = form.getByRole("button", { name: "適用", exact: true });
+  await expect(cancel).toBeFocused();
+  const [panel, dismiss, confirm] = await Promise.all([
+    form.boundingBox(),
+    cancel.boundingBox(),
+    apply.boundingBox(),
+  ]);
+  expect(panel!.width).toBeLessThanOrEqual(115);
+  expect(dismiss!.height).toBeGreaterThanOrEqual(44);
+  expect(dismiss!.x).toBeGreaterThanOrEqual(panel!.x);
+  expect(dismiss!.x + dismiss!.width).toBeLessThanOrEqual(panel!.x + panel!.width);
+  expect(confirm!.y).toBeGreaterThanOrEqual(dismiss!.y + dismiss!.height - 1);
+  await cancel.tap();
+  await expect(form).toBeHidden();
+  await expect(body).toBeFocused();
 });
 
 test("a stale link form keeps its draft fields instead of editing a different passage", async ({
