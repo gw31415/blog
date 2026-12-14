@@ -114,8 +114,15 @@ const postCardStyles = css`
     --muted: #514335;
   }
 
+  &:not([data-layout="grid"]) .letter {
+    /* Open toward the reader without folding the flap back over the date track. */
+    --flap-open-angle: -74deg;
+    --flap-open-inset: 5.5px;
+  }
+
   & .letter {
     --flap-width: 30px;
+    --flap-open-angle: -138deg;
     --flap-edge: rgb(83 66 40 / 27%);
     --flap-highlight: rgb(255 255 248 / 57%);
     --stock-size: var(--paper-stock-size);
@@ -595,11 +602,12 @@ const postCardStyles = css`
   }
   & .letter:has(.letter-link:focus-visible) .letter-sheet::before {
     transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0.48, 0.3, 0.001, 0, 2.9, 1.5, 0, 1)
-      rotateY(-138deg);
+      rotateY(var(--flap-open-angle));
     opacity: 0.47;
   }
   & .letter:has(.letter-link:focus-visible) .letter-mouth {
-    transform: translateX(0.5px) translateZ(5px) rotateY(-138deg);
+    transform: translateX(var(--flap-open-inset, 0.5px)) translateZ(5px)
+      rotateY(var(--flap-open-angle));
   }
   & .letter:has(.letter-link:focus-visible) .letter-mouth::after {
     opacity: 0.95;
@@ -743,11 +751,12 @@ const postCardStyles = css`
       .letter:has(.letter-link:hover)
       .letter-sheet::before {
       transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0.48, 0.3, 0.001, 0, 2.9, 1.5, 0, 1)
-        rotateY(-138deg);
+        rotateY(var(--flap-open-angle));
       opacity: 0.47;
     }
     &:not(:where(.post-stream[data-scrolling] *)) .letter:has(.letter-link:hover) .letter-mouth {
-      transform: translateX(0.5px) translateZ(5px) rotateY(-138deg);
+      transform: translateX(var(--flap-open-inset, 0.5px)) translateZ(5px)
+        rotateY(var(--flap-open-angle));
     }
     &:not(:where(.post-stream[data-scrolling] *))
       .letter:has(.letter-link:hover)

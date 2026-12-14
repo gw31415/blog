@@ -2,6 +2,7 @@ import { component$ } from "@qwik.dev/core";
 import { useHttpStatus } from "@qwik.dev/router";
 import { css } from "@qstyle/qwik";
 import { ArchiveColumn, ArchiveLayout } from "~/components/templates/archive-layout";
+import { JOURNAL_HREF } from "~/components/atoms/site-link";
 import { InkStamp } from "~/components/atoms/ink-stamp";
 import { JournalHeading } from "~/components/organisms/journal-heading";
 import { SiteFooter } from "~/components/molecules/footer";
@@ -29,7 +30,7 @@ export const HttpErrorPage = component$<{ kind: HttpErrorKind }>((props) => {
               {copy.detail && <p class="detail">{copy.detail}</p>}
               {!copy.stamp && <p class="status">{copy.statusLine}</p>}
               <div class="actions">
-                <a href="/">記事一覧へ</a>
+                <a href={JOURNAL_HREF}>記事一覧へ</a>
               </div>
               {copy.stamp && (
                 <div class="return-note">
