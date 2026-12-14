@@ -201,7 +201,7 @@ const postListStyles = css`
     position: relative;
     background: transparent;
   }
-  @media (width <= 600px) {
+  @media (max-width: 600px) {
     /* Keep the dates in separate tracks: sticky offsets don't reserve space for one another. */
     --month-track: minmax(3rem, max-content);
     --day-track: minmax(1.5rem, max-content);
@@ -224,7 +224,7 @@ const postListStyles = css`
       background: Canvas;
     }
   }
-  @media (width > 600px) {
+  @media not all and (max-width: 600px) {
     & .letter-day {
       top: calc(var(--archive-month-top) + var(--archive-day-offset));
     }

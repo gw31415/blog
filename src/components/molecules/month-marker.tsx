@@ -39,7 +39,7 @@ const monthMarkerStyles = css`
   & .month-number {
     display: block;
   }
-  @media (width <= 600px) {
+  @media (max-width: 600px) {
     &.month-marker {
       top: var(--archive-month-top);
       padding: 4px 6px 8px 8px;
@@ -48,7 +48,7 @@ const monthMarkerStyles = css`
       font-size: 20px;
     }
   }
-  @media (width > 600px) {
+  @media not all and (max-width: 600px) {
     &.month-marker {
       top: var(--archive-month-top);
       width: 100%;
