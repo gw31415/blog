@@ -44,7 +44,7 @@ export const BlogTopbar = component$<{
 ));
 
 const blogTopbarStyles = css`
-  --topbar-site-size: 16px;
+  --topbar-site-size: var(--article-topbar-site-size, 16px);
   --topbar-inset: var(--site-chrome-inset);
   --topbar-action-inset: var(--site-chrome-inset);
   --topbar-action-border: 1px;

@@ -49,8 +49,8 @@ const editButtonStyles = css`
   &::after {
     content: "";
     position: absolute;
-    inset-block: min(0px, calc((100% - var(--edit-button-hit)) / 2));
-    inset-inline: min(0px, calc((100% - var(--edit-button-hit)) / 2));
+    inset-block: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
+    inset-inline: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
   }
   &.article-header-edit {
     justify-content: flex-end;
@@ -70,12 +70,6 @@ const editButtonStyles = css`
       color: var(--link);
       background: var(--highlight);
     }
-  }
-  @media (pointer: fine), (pointer: none) {
-    --edit-button-hit: 32px;
-  }
-  @media (pointer: coarse) {
-    --edit-button-hit: 44px;
   }
   /* 押下中（hoverの無いタッチでも見える）。hoverの指定より優先する。 */
   &:not(:disabled):active {

@@ -87,22 +87,33 @@ async function expectHeaderActionsUnobstructed(page: Page, sticky: boolean, stac
           button.contains(row.ownerDocument.elementFromPoint(x + delta, y)) &&
           button.contains(row.ownerDocument.elementFromPoint(x, y + delta)),
       );
-      return { x, reachable };
+      return { x, reachable, bottom: Math.max(rect.bottom, y + 22) };
     });
     return {
       brand: { right: brand.right, bottom: brand.bottom },
       status: { left: status.left, top: status.top },
       targets,
+      coarse: row.ownerDocument.defaultView!.matchMedia("(pointer: coarse)").matches,
+      bottom: row.getBoundingClientRect().bottom,
     };
   });
+  if (geometry.coarse) expect(geometry.targets.every((target) => target.reachable)).toBe(true);
   if (stacked) {
     expect(geometry.status.top).toBeGreaterThanOrEqual(geometry.brand.bottom);
-    expect(geometry.targets.every((target) => target.reachable)).toBe(true);
     for (let i = 1; i < geometry.targets.length; i++)
       expect(geometry.targets[i].x - geometry.targets[i - 1].x).toBeGreaterThanOrEqual(44);
   } else {
     expect(geometry.status.left).toBeGreaterThanOrEqual(geometry.brand.right);
   }
+  return Math.max(geometry.bottom, ...geometry.targets.map((target) => target.bottom));
+}
+
+async function expectAlertJustBelowInlineTargets(page: Page, hitBottom: number) {
+  const notice = page.locator(".editor-error");
+  await expect(notice).toBeVisible();
+  const gap = (await notice.boundingBox())!.y - hitBottom;
+  expect(gap).toBeGreaterThanOrEqual(4);
+  expect(gap).toBeLessThanOrEqual(8);
 }
 
 const touchTest = playwrightTest.extend({ hasTouch: true });
@@ -300,7 +311,10 @@ for (const width of [1280, 390, 320]) {
         return route.fulfill({
           status: 500,
           contentType: "application/json",
-          body: JSON.stringify({ message: "test retry" }),
+          body: JSON.stringify({
+            message:
+              "保存できませんでした。通信状況を確認してから、もう一度お試しください。入力した内容はこの画面に残っています。",
+          }),
         });
       });
       await page.locator('[data-article-field="title"]').fill("実際の変更");
@@ -310,13 +324,23 @@ for (const width of [1280, 390, 320]) {
         timeout: 15_000,
       });
       await expectTopbarTextAligned(page, false, width !== 320);
-      await expectHeaderActionsUnobstructed(page, false, width === 320);
+      const hitBottom = await expectHeaderActionsUnobstructed(page, false, width === 320);
+      if (width === 390) {
+        await expectAlertJustBelowInlineTargets(page, hitBottom);
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "200%";
+        });
+        for (const viewportWidth of [390, 360]) {
+          await page.setViewportSize({ width: viewportWidth, height: 900 });
+          await expectTopbarTextAligned(page, false);
+          const enlargedHitBottom = await expectHeaderActionsUnobstructed(page, false, false);
+          await expectAlertJustBelowInlineTargets(page, enlargedHitBottom);
+          await page.screenshot({ path: `.cache/draft-inline-long-error-${viewportWidth}.png` });
+        }
+      }
       if (width === 320) {
         const notice = page.locator(".editor-error");
-        await expect(notice).toBeVisible();
-        const noticeTop = (await notice.boundingBox())!.y;
-        const inline = (await page.locator(".article-topbar").boundingBox())!;
-        expect(noticeTop).toBeGreaterThanOrEqual(inline.y + inline.height);
+        await expectAlertJustBelowInlineTargets(page, hitBottom);
         await page.screenshot({ path: ".cache/draft-narrow-save-error-inline.png" });
         const scroller = page.locator("[data-virtual-keyboard-viewport][data-internal-scroll]");
         await scroller.evaluate((element) => {
@@ -344,7 +368,11 @@ for (const width of [1280, 390, 320]) {
       }
       await page.unroute(`**/api/posts/${id}`);
       const retry = page.locator(".article-topbar").getByRole("button", { name: "再試行" });
-      if (width === 320) await retry.tap();
+      if (width === 390) {
+        // Exercise the lower edge of the actual touch target while the long error is visible.
+        const box = (await retry.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2 + 21);
+      } else if (width === 320) await retry.tap();
       else await retry.click();
       await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");
       expect((await editorState(page)).dirty).toBe(false);

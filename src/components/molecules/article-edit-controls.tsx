@@ -116,8 +116,8 @@ const styles = css`
   & > .article-draft-action::after {
     content: "";
     position: absolute;
-    inset-block: min(0px, calc((100% - var(--edit-control-hit)) / 2));
-    inset-inline: min(0px, calc((100% - var(--edit-control-hit)) / 2));
+    inset-block: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
+    inset-inline: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
   }
   /* 押下中はツールバーと同じく色を付ける。型セレクターでhoverの指定より優先する。 */
   & > button.article-draft-action:not(:disabled):active {
@@ -163,11 +163,9 @@ const styles = css`
   }
   /* タッチでは間隔を広げ、広げた当たり判定どうしを重ねない。 */
   @media (pointer: fine), (pointer: none) {
-    --edit-control-hit: 32px;
     gap: var(--article-topbar-action-gap, 0.7em);
   }
   @media (pointer: coarse) {
-    --edit-control-hit: 44px;
     gap: var(--article-topbar-action-gap, 1.1em);
   }
 `;

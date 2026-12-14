@@ -101,7 +101,7 @@ const editorChromeStyles = css`
     top: calc(
       max(
           var(--site-header-height) + var(--article-topbar-second-row, 0px),
-          var(--article-mobile-paper-top, 0px) + 2 * var(--article-topbar-second-row, 0px)
+          var(--article-mobile-paper-top, 0px) + var(--article-topbar-inline-hit-end, 0px)
         ) +
         6px
     );

@@ -102,9 +102,29 @@ const articleShellStyles = css`
        Header
        ───────────────────────────── */
 
+  --article-topbar-site-size: 16px;
+  --article-topbar-leading: 1.5;
+  --article-topbar-single-row: calc(
+    var(--article-topbar-site-size) * var(--article-topbar-leading)
+  );
+  --article-topbar-touch-size: 32px;
+  --article-topbar-paper-block-size: max(
+    var(--article-topbar-single-row),
+    2 * var(--article-topbar-second-row, 0px)
+  );
+  /* In one row the centered target can extend below the visible paper chrome. */
+  --article-topbar-inline-hit-end: max(
+    var(--article-topbar-paper-block-size),
+    (var(--article-topbar-single-row) + var(--article-topbar-touch-size)) / 2
+  );
+  @media (pointer: coarse) {
+    --article-topbar-touch-size: 44px;
+  }
+
   & .article-topbar {
+    min-block-size: var(--article-topbar-paper-block-size);
     margin-bottom: 2lh;
-    line-height: 1.5;
+    line-height: var(--article-topbar-leading);
   }
 
   /* Extra controls get a second row only when the site name no longer fits
@@ -1382,6 +1402,23 @@ const articleShellStyles = css`
   @media (max-width: 600px) {
     --article-mobile-paper-inset: calc(1.5 * var(--body-size));
     --article-mobile-paper-top: calc(env(safe-area-inset-top) + var(--article-mobile-paper-inset));
+
+    /* An enlarged page can inset its prose without squeezing the fixed-size editing chrome. */
+    & .article-topbar:has(.article-edit-controls) {
+      --article-topbar-gutter: min(
+        var(--article-mobile-paper-inset),
+        1.5 * var(--article-topbar-site-size)
+      );
+      width: auto;
+      margin-left: calc(
+        max(env(safe-area-inset-left), var(--article-topbar-gutter)) -
+          max(env(safe-area-inset-left), var(--article-mobile-paper-inset))
+      );
+      margin-right: calc(
+        max(env(safe-area-inset-right), var(--article-topbar-gutter)) -
+          max(env(safe-area-inset-right), var(--article-mobile-paper-inset))
+      );
+    }
 
     /* Keep space for empty inputs in both modes while bringing the text into view sooner. */
     & .paper:has(.article-header-edit) {
