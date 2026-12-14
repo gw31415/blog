@@ -187,8 +187,47 @@ const articleSurfaceStyles = css`
     margin: 0;
   }
 
-  & pre[data-blog-surface="code"] {
+  & pre[data-blog-surface="code"][data-blog-role="source-code"] {
     padding-block-start: 2.5em;
+  }
+
+  & pre[data-blog-surface="code"]:not([data-blog-role="source-code"]) {
+    padding-block-start: 0.35em;
+    overflow: hidden;
+  }
+
+  &
+    pre[data-blog-surface="code"]:not([data-blog-role="source-code"])
+    > [data-blog-role="language-control"] {
+    position: relative;
+    inset: auto;
+    display: flex;
+    margin-inline-start: auto;
+    margin-block-end: 0.35em;
+    min-inline-size: max(44px, 5em);
+    max-inline-size: 100%;
+    block-size: max(44px, 1.8em);
+    border: 0;
+  }
+
+  &
+    pre[data-blog-surface="code"]:not([data-blog-role="source-code"])
+    > [data-blog-role="language-control"]
+    > [data-blog-role="language-label"] {
+    border: 1px solid transparent;
+  }
+
+  &
+    [data-editor-mode="edit"]
+    pre[data-blog-surface="code"]:not([data-blog-role="source-code"])
+    > [data-blog-role="language-control"]
+    > [data-blog-role="language-label"] {
+    border-color: var(--line-soft);
+  }
+
+  & pre[data-blog-surface="code"]:not([data-blog-role="source-code"]) > code {
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
 
   & pre[data-blog-surface="code"] code,

@@ -8,6 +8,7 @@ export const CODE_LANGUAGES = [
   "json",
   "bash",
   "markdown",
+  "vim",
 ] as const;
 
 export function codeLanguage(languageInfo: string | null | undefined): string {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { parseArticleMarkdown } from "./markdown";
+import { highlightCode } from "./editor-syntax-highlighting";
 import { renderPost } from "~/server/render-post";
 
 import { renderMathContentHTML } from "./editor-extensions";
@@ -22,6 +23,18 @@ describe("editor rendering regressions", () => {
 
   it("keeps syntax-highlight spans in rendered article HTML", () => {
     expect(renderedHtml).toMatch(/class="hljs-[^"]+"/);
+  });
+
+  it("highlights existing Vim blocks without changing their source", () => {
+    const source = 'let g:sample = "墨"\nset number';
+    const vim = highlightCode("vim", source);
+    expect(vim.map(({ text }) => text).join("")).toBe(source);
+    expect(vim.some(({ classes }) => classes.includes("hljs-string"))).toBe(true);
+
+    const html = renderPost(parseArticleMarkdown("```vim\n" + source + "\n```")).html;
+    expect(html).toMatch(/data-code-language="vim"/);
+    expect(html).toMatch(/<option value="vim" selected="">vim<\/option>/);
+    expect(html).toMatch(/class="hljs-string">&quot;墨&quot;<\/span>/);
   });
 
   it("ships MathJax SVG in the server-rendered article HTML", () => {

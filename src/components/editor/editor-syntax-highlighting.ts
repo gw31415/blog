@@ -5,6 +5,7 @@ import javascript from "highlight.js/lib/languages/javascript";
 import json from "highlight.js/lib/languages/json";
 import markdown from "highlight.js/lib/languages/markdown";
 import typescript from "highlight.js/lib/languages/typescript";
+import vim from "highlight.js/lib/languages/vim";
 import xml from "highlight.js/lib/languages/xml";
 import { createLowlight } from "lowlight";
 
@@ -30,6 +31,7 @@ const lowlight = createLowlight({
   json,
   markdown,
   typescript,
+  vim,
 });
 
 export interface HighlightSpan {
