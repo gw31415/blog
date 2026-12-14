@@ -194,7 +194,22 @@ for (const width of [1280, 390]) {
             await page.screenshot({
               path: `.cache/draft-fixed-${browserName}-${width}-edit-${scroll}.png`,
             });
-          await button.click();
+          if (scroll) {
+            // Locator.click scrolls the sticky control's inner scroller before
+            // clicking it, even when the visible control is already under the pointer.
+            const box = (await button.boundingBox())!;
+            const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            expect(
+              await button.evaluate(
+                (element, { x, y }) =>
+                  element.contains(element.ownerDocument.elementFromPoint(x, y)),
+                point,
+              ),
+            ).toBe(true);
+            await page.mouse.click(point.x, point.y);
+          } else {
+            await button.click();
+          }
           await expect(button).toHaveText("編集");
           await expect(page.locator("[data-internal-scroll]")).toHaveCount(0);
           sameLayout(before, await layout(page));
