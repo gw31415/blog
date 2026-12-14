@@ -66,6 +66,47 @@ const virtualKeyboardViewportStyles = css`
   }
 `;
 
+const px = (value: string) => Number.parseFloat(value) || 0;
+
+function syncNoticeRoom(root: HTMLElement) {
+  const space = root.querySelector<HTMLElement>(".editor-error-space");
+  const notice = space?.querySelector<HTMLElement>(".editor-error");
+  const details = notice?.querySelector("p");
+  const footer = notice?.querySelector<HTMLElement>(".editor-error-actions");
+  const button = footer?.querySelector("button");
+  if (!space || !notice || !details || !footer || !button) {
+    root.removeAttribute("data-save-notice-too-small");
+    return;
+  }
+
+  // The button's computed minimum remains measurable when the notice is hidden.
+  // Keep a complete line of detail above the actual, nonshrinking footer.
+  const frame = getComputedStyle(notice);
+  const control = getComputedStyle(button);
+  const footerHeight = Math.max(footer.offsetHeight, px(control.minHeight), px(control.lineHeight));
+  const minHeight =
+    footerHeight +
+    px(getComputedStyle(footer).marginTop) +
+    px(frame.paddingTop) +
+    px(frame.paddingBottom) +
+    px(frame.borderTopWidth) +
+    px(frame.borderBottomWidth) +
+    px(getComputedStyle(details).lineHeight);
+  // The three full-width glyphs in 閉じる must fit without breaking the footer.
+  const minWidth =
+    3 * px(control.fontSize) +
+    px(control.paddingLeft) +
+    px(control.paddingRight) +
+    px(frame.paddingLeft) +
+    px(frame.paddingRight) +
+    px(frame.borderLeftWidth) +
+    px(frame.borderRightWidth);
+  root.toggleAttribute(
+    "data-save-notice-too-small",
+    space.clientHeight < minHeight || space.clientWidth < minWidth,
+  );
+}
+
 function syncPannedRecovery(root: HTMLElement, viewport: VisualViewport) {
   const cropped =
     viewport.offsetLeft !== 0 ||
@@ -248,6 +289,7 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
           }
 
           syncPannedRecovery(root, visualViewport);
+          syncNoticeRoom(root);
           if (
             notice &&
             root.contains(notice) &&
@@ -266,13 +308,7 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
         });
       };
 
-      const recoveryObserver = new MutationObserver(() => {
-        if (
-          visualViewport.scale !== 1 ||
-          root.matches("[data-retry-offscreen], [data-login-offscreen]")
-        )
-          syncVisualViewport();
-      });
+      const recoveryObserver = new MutationObserver(() => syncVisualViewport());
       for (const row of root.querySelectorAll("[data-scroll-actions]"))
         recoveryObserver.observe(row, { subtree: true, childList: true, characterData: true });
       const syncPannedScroll = () => {

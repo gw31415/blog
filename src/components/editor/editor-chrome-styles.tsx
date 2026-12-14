@@ -124,7 +124,6 @@ const editorChromeStyles = css`
     display: flex;
     align-items: flex-start;
     justify-content: flex-end;
-    container: save-notice / size;
     font: var(--small-size) / 1.5 var(--sans);
     pointer-events: none;
   }
@@ -182,12 +181,8 @@ const editorChromeStyles = css`
     text-align: start;
   }
 
-  /* Below one reachable footer, leave the status and recovery actions in the header. */
-  @container save-notice (block-size < calc(max(44px, 1.5em) + 24px)) or
-    (inline-size < calc(3em + 48px)) {
-    & .editor-error {
-      display: none;
-    }
+  & [data-save-notice-too-small] .editor-error {
+    display: none;
   }
 
   & .editor-error > p {

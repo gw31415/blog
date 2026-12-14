@@ -406,9 +406,23 @@ for (const width of [1280, 390, 320]) {
         for (const [index, start] of [
           async () => {
             await page.context().setOffline(true);
-            await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
-            await expect(stickyRetry).toBeFocused();
-            await page.context().setOffline(false);
+            try {
+              await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+              // A server-rejected revision is stalled. A fresh edit must reach the
+              // autosaver's real offline branch before reconnection can resume it.
+              await titleField.fill("再接続を確認する入力");
+              await titleField.fill("実際の変更");
+              await expect(page.locator(".editor-error")).toContainText(
+                "オフラインです。接続が戻ると保存します。",
+              );
+              await scroller.evaluate((element) => {
+                element.scrollTop = 20;
+              });
+              await stickyRetry.focus();
+              await expect(stickyRetry).toBeFocused();
+            } finally {
+              await page.context().setOffline(false);
+            }
           },
           async () => page.keyboard.press("Enter"),
         ].entries()) {
