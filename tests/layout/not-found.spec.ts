@@ -24,7 +24,7 @@ async function expectErrorPage(page: Page, title: string, description?: string) 
   await expect(crumb.getByRole("link", { name: "amas.dev" })).toHaveAttribute("href", "/");
   await expect(
     page.locator("#journal .actions").getByRole("link", { name: "記事一覧へ" }),
-  ).toHaveAttribute("href", "/");
+  ).toHaveAttribute("href", "/#journal");
   // The error page answers for whatever URL failed: no canonical link, no social card.
   await expect(page.locator('link[rel="canonical"], meta[property^="og:"]')).toHaveCount(0);
   // One way on: the admin entrance is not advertised to readers.
@@ -413,6 +413,9 @@ test("keyboard: skip link, then the way on, with a visible focus ring", async ({
   });
   expect(ring).toMatchObject({ style: "solid", width: "2px", offset: "4px" });
   expect(ring.color).toBe(ring.red);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/#journal$/);
+  await expect(page.locator("#journal")).toBeFocused();
 });
 
 for (const [width, height, inset] of [
