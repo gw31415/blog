@@ -96,12 +96,111 @@ const editorChromeStyles = css`
        エラー通知
        ───────────────────────────── */
 
-  & .editor-error {
-    position: fixed;
+  & .editor-error-space {
     z-index: 45;
-    top: calc(var(--site-header-height) + 6px);
-    right: max(14px, env(safe-area-inset-right));
-    max-width: min(360px, calc(100vw - 28px));
+    --editor-error-clearance: calc(
+      max(
+          var(--site-header-height) + var(--article-topbar-second-row, 0px),
+          var(--article-mobile-paper-top, 0px) + var(--article-topbar-inline-hit-end, 0px)
+        ) +
+        6px
+    );
+    --editor-error-top: max(
+      var(--visual-viewport-notice-top, 0px) + 6px,
+      var(--virtual-keyboard-origin, 0px) + var(--editor-error-clearance)
+    );
+    --editor-error-gutter: clamp(4px, calc((var(--visual-viewport-width, 100vw) - 72px) / 2), 14px);
+    position: fixed;
+    top: var(--editor-error-top);
+    left: max(
+      env(safe-area-inset-left),
+      var(--visual-viewport-offset-left, 0px) + var(--editor-error-gutter)
+    );
+    right: max(
+      env(safe-area-inset-right),
+      100vw - var(--visual-viewport-offset-left, 0px) - var(--visual-viewport-width, 100vw) +
+        var(--editor-error-gutter)
+    );
+    block-size: max(
+      0px,
+      var(--visual-viewport-notice-top, 0px) + var(--visual-viewport-height, 100svh) -
+        var(--editor-error-top) - var(--virtual-keyboard-bottom-height, 0px) -
+        var(--editor-recovery-strip-size, 0px) - 6px
+    );
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+    font: var(--small-size) / 1.5 var(--sans);
+    pointer-events: none;
+  }
+  & [data-retry-offscreen] [data-scroll-actions] [data-scroll-action="retry"],
+  & [data-login-offscreen] [data-scroll-actions] [data-scroll-action="login"] {
+    visibility: hidden;
+  }
+  & .editor-recovery-strip {
+    /* Above the dock if there is room; otherwise keep one full recovery target. */
+    --editor-recovery-target: 44px;
+    --editor-recovery-border: 1px;
+    --editor-recovery-dock-clearance: min(
+      var(--virtual-keyboard-bottom-height, 0px),
+      max(
+        0px,
+        var(--visual-viewport-height, 100svh) - var(--editor-recovery-target) - 2 *
+          var(--editor-recovery-border) - 8px
+      )
+    );
+    display: none;
+    position: absolute;
+    inset-inline-end: 0;
+    max-inline-size: 100%;
+    max-block-size: max(
+      0px,
+      var(--visual-viewport-height, 100svh) - var(--editor-recovery-dock-clearance) - 8px
+    );
+    flex-wrap: wrap;
+    align-content: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    top: calc(
+      var(--visual-viewport-notice-top, 0px) +
+        max(
+          0px,
+          var(--visual-viewport-height, 100svh) - var(--editor-recovery-dock-clearance) -
+            var(--editor-recovery-strip-size, 0px)
+        ) -
+        var(--editor-error-top)
+    );
+    background: var(--paper-bright);
+    border: var(--editor-recovery-border) solid var(--link);
+    color: var(--ink);
+    font: 600 12px / 1.5 var(--sans);
+    pointer-events: auto;
+  }
+  & [data-retry-offscreen] .editor-recovery-strip,
+  & [data-login-offscreen] .editor-recovery-strip {
+    display: flex;
+  }
+  & .editor-recovery-strip > [data-viewport-recovery] {
+    display: none;
+    justify-content: center;
+    min-width: var(--editor-recovery-target);
+    min-height: var(--editor-recovery-target);
+    flex: 1 0 auto;
+    padding: 0;
+    white-space: nowrap;
+  }
+  & [data-retry-offscreen] .editor-recovery-strip > [data-viewport-recovery="retry"],
+  & [data-login-offscreen] .editor-recovery-strip > [data-viewport-recovery="login"] {
+    display: inline-flex;
+  }
+
+  & .editor-error {
+    display: flex;
+    flex-direction: column;
+    max-block-size: 100%;
+    max-inline-size: min(360px, 100%);
+    pointer-events: auto;
     margin: 0;
     padding: 9px 12px;
     color: var(--ink);
@@ -113,25 +212,40 @@ const editorChromeStyles = css`
     text-align: start;
   }
 
+  & [data-save-notice-too-small] .editor-error {
+    display: none;
+  }
+
   & .editor-error > p {
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
     margin: 0;
+  }
+  & .editor-error > p:focus-visible {
+    outline: 1px solid var(--red);
+    outline-offset: -1px;
   }
 
   /* 閉じれば本文を覆わない（WCAG 2.2 2.4.11）。状態は見出しの「保存失敗」等に残る。 */
+  & .editor-error-actions > button {
+    display: inline-flex;
+    min-height: var(--chrome-control);
+    padding: 0 10px;
+  }
   & .editor-error-actions {
     display: flex;
+    flex: none;
     justify-content: flex-end;
     gap: 4px;
     margin-top: 4px;
   }
 
-  & .editor-error-actions > a,
-  & .editor-error-actions > button {
-    display: inline-flex;
+  & .editor-error-actions > button,
+  & .editor-recovery-strip > [data-viewport-recovery] {
     align-items: center;
-    min-height: var(--chrome-control);
     margin: 0;
-    padding: 0 10px;
     color: var(--link);
     -webkit-text-fill-color: currentcolor;
     border: 0;
@@ -143,7 +257,13 @@ const editorChromeStyles = css`
     touch-action: manipulation;
   }
 
-  & .editor-error-actions > :focus-visible {
+  & .editor-recovery-strip > [aria-disabled="true"] {
+    cursor: wait;
+    opacity: 0.58;
+  }
+
+  & .editor-error-actions > button:focus-visible,
+  & .editor-recovery-strip > [data-viewport-recovery]:focus-visible {
     outline: 2px solid var(--red);
     outline-offset: -2px;
   }

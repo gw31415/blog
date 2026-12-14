@@ -44,12 +44,13 @@ export const BlogTopbar = component$<{
 ));
 
 const blogTopbarStyles = css`
-  --topbar-site-size: 16px;
+  --topbar-site-size: var(--article-topbar-site-size, 16px);
   --topbar-inset: var(--site-chrome-inset);
   --topbar-action-inset: var(--site-chrome-inset);
   --topbar-action-border: 1px;
   display: flex;
   align-items: stretch;
+  flex-wrap: var(--article-topbar-wrap, nowrap);
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -66,7 +67,7 @@ const blogTopbarStyles = css`
   & .site-breadcrumbs {
     display: flex;
     align-items: center;
-    flex: 1 1 0;
+    flex: 1 1 var(--article-topbar-brand-basis, 0px);
     min-width: 0;
     padding-inline: var(--topbar-inset);
   }
@@ -79,6 +80,10 @@ const blogTopbarStyles = css`
     margin: 0;
     padding: 0;
   }
+  /* Enlarged article titles cannot set the vertical center of the author's controls. */
+  &:has(.article-edit-controls) .site-breadcrumbs ol {
+    align-items: center;
+  }
   & .site-breadcrumb-home {
     display: flex;
     flex: none;
@@ -89,6 +94,7 @@ const blogTopbarStyles = css`
     color: var(--ink);
     -webkit-text-fill-color: var(--ink);
     font-size: var(--topbar-site-size);
+    min-block-size: var(--article-topbar-second-row, 0px);
     letter-spacing: 0.02em;
     text-decoration: none;
   }
@@ -121,6 +127,7 @@ const blogTopbarStyles = css`
   }
   & .site-topbar-actions {
     display: flex;
+    margin-inline-start: auto;
     flex: none;
     align-items: center;
   }

@@ -82,11 +82,29 @@ export function canSwitchToView(mode: EditorUiState["mode"]): boolean {
   return mode !== "loading";
 }
 
+function focusedRetry(viewport: HTMLElement | null) {
+  const active = viewport?.ownerDocument.activeElement;
+  return active?.matches('[data-scroll-action="retry"]') && viewport?.contains(active)
+    ? active
+    : null;
+}
+
+function handOffRetryFocus(viewport: HTMLElement | null) {
+  const active = focusedRetry(viewport);
+  if (!active) return;
+  const next = active
+    .closest("[data-scroll-actions]")
+    ?.querySelector<HTMLButtonElement>('[data-scroll-action="edit"]:not(:disabled)');
+  (next ?? viewport)?.focus({ preventScroll: true });
+}
+
 interface EditorUiState {
   mode: "view" | "loading" | "edit";
   saving: boolean;
   publishing: boolean;
   saveState: AutosaveState;
+  retrying: boolean;
+  retainedRetry: boolean;
   hasDraft: boolean;
   error: string;
   publishedAt: string;
@@ -238,6 +256,8 @@ const ArticleEditorLifecycle = component$(
           (editorMount.value ?? document.querySelector("[data-editor-mount]"))?.closest(
             "main.paper",
           ) ?? null;
+        const viewport =
+          metadataRoot?.closest<HTMLElement>("[data-virtual-keyboard-viewport]") ?? null;
         const read = (): DraftSnapshot => ({
           ...readArticleMetadata(ui, metadataRoot),
           publishedAt: ui.publishedAt,
@@ -263,6 +283,12 @@ const ArticleEditorLifecycle = component$(
           online: () => navigator.onLine,
           save: (request) => props.onSave$!(request),
           state: (state, message) => {
+            if (state === "saving" || state === "pending") {
+              ui.retainedRetry ||= !!focusedRetry(viewport);
+            } else {
+              if (state === "saved" || state === "blocked") handOffRetryFocus(viewport);
+              ui.retainedRetry = false;
+            }
             ui.saveState = state;
             ui.saving = state === "saving";
             ui.error = message ?? "";
@@ -560,6 +586,8 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     saving: false,
     publishing: false,
     saveState: "saved",
+    retrying: false,
+    retainedRetry: false,
     hasDraft: props.hasDraft ?? false,
     error: "",
     publishedAt: article.publishedAt,
@@ -643,6 +671,17 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
     } catch (error) {
       ui.error = error instanceof Error ? error.message : "保存できませんでした。";
       if (beforeCapture) throw error;
+    }
+  });
+  const retrySave$ = $(async (trigger: HTMLButtonElement) => {
+    if (ui.retrying || (ui.saveState !== "error" && ui.saveState !== "auth")) return;
+    const viewport = trigger.closest<HTMLElement>("[data-virtual-keyboard-viewport]");
+    ui.retrying = true;
+    try {
+      await saveDraft$();
+    } finally {
+      if (ui.saveState !== "error" && ui.saveState !== "auth") handOffRetryFocus(viewport);
+      ui.retrying = false;
     }
   });
   const openPublish$ = $(async (trigger: HTMLButtonElement) => {
@@ -798,9 +837,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               published={ui.status === "published"}
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
+              retrying={ui.retrying || ui.retainedRetry}
               restorable={ui.restorable}
               onPublish$={openPublish$}
-              onRetry$={$(() => saveDraft$())}
+              onRetry$={retrySave$}
               onRestore$={openRestore$}
               onEditIntent$={preloadEditor$}
               onEditRequest$={enterEdit$}
@@ -826,9 +866,10 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 published={ui.status === "published"}
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
+                retrying={ui.retrying || ui.retainedRetry}
                 restorable={ui.restorable}
                 onPublish$={openPublish$}
-                onRetry$={$(() => saveDraft$())}
+                onRetry$={retrySave$}
                 onRestore$={openRestore$}
                 onEditIntent$={preloadEditor$}
                 onEditRequest$={enterEdit$}
@@ -904,29 +945,51 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             onCommand$={command$}
           />
         )}
-      </VirtualKeyboardViewport>
-
-      {ui.error && ui.error !== ui.dismissedError && (
-        <div class="editor-error" role="alert">
-          <p>{ui.error}</p>
-          <div class="editor-error-actions">
-            {ui.saveState === "auth" && (
-              // 入力を残したまま別のタブでログインし、戻って「再試行」を押す。
-              <a href="/auth/login" target="_blank" rel="noopener">
-                ログイン
-              </a>
+        {(ui.error ||
+          ui.saveState === "error" ||
+          ui.saveState === "auth" ||
+          ui.retrying ||
+          ui.retainedRetry) && (
+          <div q:slot="overlay" class="editor-error-space">
+            {ui.error && ui.error !== ui.dismissedError && (
+              <div class="editor-error" role="alert">
+                <p tabIndex={0}>{ui.error}</p>
+                <div class="editor-error-actions">
+                  <button
+                    type="button"
+                    onClick$={() => {
+                      ui.dismissedError = ui.error;
+                    }}
+                  >
+                    閉じる
+                  </button>
+                </div>
+              </div>
             )}
-            <button
-              type="button"
-              onClick$={() => {
-                ui.dismissedError = ui.error;
-              }}
-            >
-              閉じる
-            </button>
+            <div class="editor-recovery-strip" role="group" aria-label="保存の操作">
+              {ui.saveState === "auth" && (
+                <a data-viewport-recovery="login" href="/auth/login" target="_blank" rel="noopener">
+                  ログイン
+                </a>
+              )}
+              {(ui.saveState === "error" ||
+                ui.saveState === "auth" ||
+                ui.retrying ||
+                ui.retainedRetry) && (
+                <button
+                  type="button"
+                  data-viewport-recovery="retry"
+                  data-scroll-action="retry"
+                  aria-disabled={ui.retrying || ui.retainedRetry ? "true" : undefined}
+                  onClick$={(_, trigger) => retrySave$(trigger)}
+                >
+                  再試行
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </VirtualKeyboardViewport>
       {props.canEdit !== false && (
         <ConfirmationDialog
           id="restore-backup"

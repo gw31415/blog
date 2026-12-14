@@ -102,9 +102,53 @@ const articleShellStyles = css`
        Header
        ───────────────────────────── */
 
+  --article-topbar-site-size: 16px;
+  --article-topbar-leading: 1.5;
+  --article-topbar-single-row: calc(
+    var(--article-topbar-site-size) * var(--article-topbar-leading)
+  );
+  --article-topbar-paper-block-size: max(
+    var(--article-topbar-single-row),
+    2 * var(--article-topbar-second-row, 0px)
+  );
+  /* In one row the centered target can extend below the visible paper chrome. */
+  --article-topbar-inline-hit-end: max(
+    var(--article-topbar-paper-block-size),
+    (var(--article-topbar-single-row) + var(--article-topbar-touch-size)) / 2
+  );
+  @media (pointer: fine), (pointer: none) {
+    --article-topbar-touch-size: 32px;
+  }
+  @media (pointer: coarse) {
+    --article-topbar-touch-size: 44px;
+  }
+
   & .article-topbar {
+    min-block-size: var(--article-topbar-paper-block-size);
     margin-bottom: 2lh;
-    line-height: 1.5;
+    line-height: var(--article-topbar-leading);
+  }
+
+  /* Extra controls get a second row only when the site name no longer fits
+     alongside them. The sticky bar still occupies zero document height. */
+  &:has(.article-save-retry) {
+    --article-topbar-inactive-actions: hidden;
+    --article-topbar-active-actions: visible;
+  }
+  @media (max-width: 420px) {
+    &:has(.article-edit-controls) {
+      --article-topbar-inactive-actions: hidden;
+      --article-topbar-active-actions: visible;
+    }
+    &:has([data-save-login]):not(:has([data-restore-backup] ~ .article-save-state)) {
+      --article-topbar-action-gap: 0.75em;
+    }
+    &:has([data-restore-backup] ~ .article-save-state) {
+      --article-topbar-wrap: wrap;
+      --article-topbar-brand-basis: 100%;
+      --article-topbar-second-row: 44px;
+      --article-topbar-action-gap: 0.35em;
+    }
   }
 
   & [data-layout-key="header"] {
@@ -133,6 +177,14 @@ const articleShellStyles = css`
     max-inline-size: 100%;
     margin-inline-start: auto;
     text-align: end;
+  }
+
+  & [data-virtual-keyboard-viewport][data-scrolled] [data-scroll-actions="inline"],
+  & [data-virtual-keyboard-viewport]:not([data-scrolled]) [data-scroll-actions="sticky"] {
+    visibility: var(--article-topbar-inactive-actions, inherit);
+  }
+  & [data-virtual-keyboard-viewport][data-scrolled] [data-scroll-actions="sticky"] {
+    visibility: var(--article-topbar-active-actions, inherit);
   }
 
   & [data-virtual-keyboard-viewport][data-scrolled] .article-header-edit {
@@ -1361,6 +1413,26 @@ const articleShellStyles = css`
        ───────────────────────────── */
 
   @media (max-width: 600px) {
+    --article-mobile-paper-inset: calc(1.5 * var(--body-size));
+    --article-mobile-paper-top: calc(env(safe-area-inset-top) + var(--article-mobile-paper-inset));
+
+    /* An enlarged page can inset its prose without squeezing the fixed-size editing chrome. */
+    & .article-topbar:has(.article-edit-controls) {
+      --article-topbar-gutter: min(
+        var(--article-mobile-paper-inset),
+        1.5 * var(--article-topbar-site-size)
+      );
+      width: auto;
+      margin-left: calc(
+        max(env(safe-area-inset-left), var(--article-topbar-gutter)) -
+          max(env(safe-area-inset-left), var(--article-mobile-paper-inset))
+      );
+      margin-right: calc(
+        max(env(safe-area-inset-right), var(--article-topbar-gutter)) -
+          max(env(safe-area-inset-right), var(--article-mobile-paper-inset))
+      );
+    }
+
     /* Keep space for empty inputs in both modes while bringing the text into view sooner. */
     & .paper:has(.article-header-edit) {
       --article-detail-gap: 0.25lh;
@@ -1372,10 +1444,9 @@ const articleShellStyles = css`
     }
 
     & .paper {
-      --paper-inset: 1.5em;
+      --paper-inset: var(--article-mobile-paper-inset);
 
-      padding: calc(env(safe-area-inset-top) + var(--paper-inset))
-        max(var(--paper-inset), env(safe-area-inset-right))
+      padding: var(--article-mobile-paper-top) max(var(--paper-inset), env(safe-area-inset-right))
         calc(env(safe-area-inset-bottom) + var(--paper-inset))
         max(var(--paper-inset), env(safe-area-inset-left));
 

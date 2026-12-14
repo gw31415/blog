@@ -17,6 +17,7 @@ export const ArticleEditButton = component$((props: ArticleEditButtonProps) => {
       // Keep busy/ready DOM distinct so a resumed control cannot retain disabled attributes.
       key={props.busy ? "busy" : "ready"}
       type="button"
+      data-scroll-action="edit"
       css={editButtonStyles}
       class={`article-${props.placement}-edit`}
       aria-busy={props.busy ? "true" : "false"}
@@ -49,18 +50,18 @@ const editButtonStyles = css`
   &::after {
     content: "";
     position: absolute;
-    inset-block: min(0px, calc((100% - var(--edit-button-hit)) / 2));
-    inset-inline: min(0px, calc((100% - var(--edit-button-hit)) / 2));
+    inset-block: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
+    inset-inline: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
   }
   &.article-header-edit {
     justify-content: flex-end;
-    min-width: 2.5em;
+    min-width: max(2.5em, var(--article-topbar-second-row, 0px));
     min-height: 2em;
     margin: 0;
     padding: 0;
   }
   &.article-sticky-edit {
-    min-width: 3em;
+    min-width: max(3em, var(--article-topbar-second-row, 0px));
     min-height: 1lh;
     margin-inline-start: auto;
     padding: 0;
@@ -70,12 +71,6 @@ const editButtonStyles = css`
       color: var(--link);
       background: var(--highlight);
     }
-  }
-  @media (pointer: fine), (pointer: none) {
-    --edit-button-hit: 32px;
-  }
-  @media (pointer: coarse) {
-    --edit-button-hit: 44px;
   }
   /* 押下中（hoverの無いタッチでも見える）。hoverの指定より優先する。 */
   &:not(:disabled):active {
