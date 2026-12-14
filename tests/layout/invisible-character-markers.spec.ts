@@ -11,6 +11,7 @@ for (const viewport of [
     page,
     baseURL,
   }) => {
+    test.setTimeout(70_000);
     await page.setViewportSize(viewport);
     const wrapped = "紙に文字を組むときは行の終わりと次の行の始まりを確かめます。".repeat(5);
 
@@ -39,7 +40,7 @@ for (const viewport of [
     const editor = page.locator("article .ProseMirror[contenteditable=true]");
     const gutter = page.locator("article .editor-invisible-characters");
     const viewportRoot = page.locator("[data-virtual-keyboard-viewport][data-internal-scroll]");
-    await expect(editor).toBeVisible();
+    await expect(editor).toBeVisible({ timeout: 35_000 });
     await expect(viewportRoot).toBeVisible();
     await expect(gutter.locator('[data-glyph*="↵"]')).toHaveCount(1);
     await expect(gutter.locator('[data-glyph*="↩"]')).toHaveCount(1);
@@ -117,10 +118,37 @@ for (const viewport of [
     expect(positions.visibleGlyph).toContain("¶");
     expect(positions.editorContainsMarkers).toBe(false);
 
-    const finish = page.locator(".article-sticky-header").getByRole("button", { name: "完了" });
-    await finish.click();
-    await expect(gutter.locator("span")).toHaveCount(0);
-    await expect(wrappedParagraph).not.toBeVisible();
-    await expect(page.locator("article li > p").filter({ hasText: wrapped })).toBeVisible();
+    const liveParagraph = page.locator("article li > p").filter({ hasText: wrapped });
+    const placement = () =>
+      liveParagraph.evaluate((element) => {
+        const articleBounds = element.closest("article")!.getBoundingClientRect();
+        const { x, y, width, height } = element.getBoundingClientRect();
+        const scroller = element.closest<HTMLElement>("[data-internal-scroll]");
+        return [
+          x - articleBounds.x,
+          y - articleBounds.y,
+          width,
+          height,
+          scroller?.scrollTop ?? window.scrollY,
+        ];
+      });
+    const header = page.locator(".article-sticky-header");
+    for (let cycle = 0; cycle < 2; cycle++) {
+      if (cycle > 0) {
+        await header.getByRole("button", { name: "編集" }).click();
+        await expect(wrappedParagraph).toBeVisible({ timeout: 35_000 });
+        await expect(gutter.locator('[data-glyph*="¶"]')).toHaveCount(27);
+      }
+      const editing = await placement();
+      await header.getByRole("button", { name: "完了" }).click();
+      await expect(gutter.locator("span")).toHaveCount(0);
+      await expect(wrappedParagraph).not.toBeVisible();
+      await expect(liveParagraph).toBeVisible();
+      await expect
+        .poll(async () =>
+          Math.max(...(await placement()).map((value, index) => Math.abs(value - editing[index]))),
+        )
+        .toBeLessThanOrEqual(1);
+    }
   });
 }
