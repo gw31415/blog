@@ -48,7 +48,7 @@ test("explicit image and figure commands preserve the surrounding authored callo
     const source = dialog.locator('input[name="src"]');
     await expect(source).toHaveValue("");
     await source.fill(`/synthetic-media-target-${query}.svg`);
-    if (query === "figure") await dialog.locator('textarea[name="caption"]').fill("図の説明");
+    if (query === "figure") await dialog.locator('[name="caption"]').fill("図の説明");
     await dialog.locator('button[type="submit"]').click();
     await expect(dialog).toHaveCount(0);
     await expect(callout).toContainText("残す補足");
