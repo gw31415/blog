@@ -17,7 +17,7 @@ export const ArticleEditControls = component$(
     onEditIntent$: QRL<() => void>;
     onEditRequest$: QRL<() => void>;
     onDoneRequest$: QRL<() => void>;
-    onPublish$: QRL<() => void>;
+    onPublish$: QRL<(trigger: HTMLButtonElement) => void>;
     onRetry$: QRL<() => void>;
     /** 写しの復元・破棄を選ぶダイアログを開く。 */
     onRestore$?: QRL<() => void>;
@@ -66,10 +66,12 @@ export const ArticleEditControls = component$(
               type="button"
               class="article-draft-action"
               data-publish-post
+              aria-haspopup="dialog"
+              aria-label={props.published ? "公開に反映する前に確認" : "公開する前に確認"}
               disabled={props.busy || props.publishing}
-              onClick$={props.onPublish$}
+              onClick$={(_, trigger) => props.onPublish$(trigger)}
             >
-              {props.publishing ? "…" : props.published ? "更新" : "公開"}
+              {props.publishing ? "…" : props.published ? "反映…" : "公開…"}
             </button>
           </>
         )}
@@ -103,6 +105,9 @@ const styles = css`
     padding: 0.2em;
     text-decoration: none;
     touch-action: manipulation;
+  }
+  & > [data-publish-post] {
+    color: var(--muted);
   }
   /* 文字ボタンではなく当たり判定を広げ、隣の要素を動かさない。 */
   & > .article-draft-action::after {

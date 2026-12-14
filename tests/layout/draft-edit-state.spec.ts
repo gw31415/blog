@@ -146,18 +146,28 @@ for (const width of [1280, 390]) {
         const text = range.getBoundingClientRect();
         range.selectNodeContents(document.querySelector(".article-topbar .site-link")!);
         const site = range.getBoundingClientRect();
+        const inkSample = document.createElement("span");
+        inkSample.hidden = true;
+        inkSample.style.color = "var(--ink)";
+        button.appendChild(inkSample);
+        const ink = getComputedStyle(inkSample).color;
+        inkSample.remove();
         return {
           right: text.right - document.querySelector("article")!.getBoundingClientRect().right,
           bottom: text.bottom - site.bottom,
           padding: getComputedStyle(button).paddingRight,
           color: getComputedStyle(button).color,
+          weight: getComputedStyle(button).fontWeight,
+          ink,
           muted: getComputedStyle(button.parentElement!).color,
         };
       });
       expect(Math.abs(alignment.right)).toBeLessThanOrEqual(1);
       expect(Math.abs(alignment.bottom)).toBeLessThanOrEqual(1);
       expect(alignment.padding).toBe("6px");
-      expect(alignment.color).toBe(alignment.muted);
+      expect(alignment.color).toBe(alignment.ink);
+      expect(alignment.color).not.toBe(alignment.muted);
+      expect(alignment.weight).toBe("600");
       await page.screenshot({ path: `.cache/draft-fixed-${browserName}-${width}-view.png` });
       for (const scroll of [0, 400]) {
         await page.evaluate((y) => window.scrollTo(0, y), scroll);

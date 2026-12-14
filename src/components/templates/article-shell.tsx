@@ -543,6 +543,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const editorMount = useSignal<HTMLElement>();
   const formattingToolbar = useSignal<HTMLElement>();
   const history = useSignal({ undo: false, redo: false });
+  const publishDialog = useSignal<HTMLDialogElement>();
+  const publishError = useSignal("");
+  const publishBusy = useSignal(false);
+  const publishSession = useSignal(0);
+  const publishFingerprint = useSignal<string>();
+  const publishIntent = useSignal<"draft" | "published">();
   const unpublishDialog = useSignal<HTMLDialogElement>();
   const unpublishError = useSignal("");
   const restoreDialog = useSignal<HTMLDialogElement>();
@@ -639,12 +645,92 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       if (beforeCapture) throw error;
     }
   });
+  const openPublish$ = $(async (trigger: HTMLButtonElement) => {
+    const canOpen = () =>
+      !publishBusy.value && !ui.publishing && ui.mode !== "loading" && !publishDialog.value?.open;
+    if (!canOpen()) return;
+    const intent = ui.status;
+    publishIntent.value = intent;
+    publishError.value = "";
+    // showModal immediately announces the name; render the intent-specific copy first.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    const dialog = publishDialog.value;
+    if (!dialog || !canOpen() || ui.status !== intent || !trigger.isConnected) return;
+    const saver = autosaver.value;
+    if (!saver) {
+      ui.error = "保存の準備中です。もう一度お試しください。";
+      return;
+    }
+    publishFingerprint.value = saver.contentFingerprint();
+    const session = ++publishSession.value;
+    const viewport = trigger.closest("[data-virtual-keyboard-viewport]");
+    const sticky = !!trigger.closest(".article-sticky-header");
+    dialog.returnValue = "";
+    dialog.addEventListener(
+      "close",
+      () =>
+        requestAnimationFrame(() => {
+          if (dialog.open || session !== publishSession.value) return;
+          publishFingerprint.value = undefined;
+          const sameBar = viewport?.querySelector<HTMLButtonElement>(
+            sticky ? ".article-sticky-edit" : ".article-header-edit",
+          );
+          const otherBar = viewport?.querySelector<HTMLButtonElement>(
+            sticky ? ".article-header-edit" : ".article-sticky-edit",
+          );
+          const candidates =
+            dialog.returnValue === "published" ? [sameBar, otherBar] : [trigger, sameBar, otherBar];
+          const target = candidates.find(
+            (button) =>
+              button?.isConnected &&
+              !button.disabled &&
+              button.getClientRects().length &&
+              getComputedStyle(button).visibility === "visible",
+          );
+          target?.focus({ preventScroll: true });
+        }),
+      { once: true },
+    );
+    dialog.showModal();
+  });
   const publish$ = $(async () => {
-    if (ui.publishing || ui.mode === "loading") return;
+    const dialog = publishDialog.value;
+    if (publishBusy.value || ui.publishing || ui.mode === "loading" || !dialog?.open) return;
+    const session = publishSession.value;
+    const intent = publishIntent.value;
+    const confirmedContent = publishFingerprint.value;
+    const requireCurrentConfirmation = () => {
+      if (
+        !dialog.open ||
+        publishDialog.value !== dialog ||
+        publishSession.value !== session ||
+        publishIntent.value !== intent ||
+        ui.status !== intent
+      ) {
+        throw new Error("公開状態が変わりました。キャンセルして、もう一度お試しください。");
+      }
+      if (!confirmedContent || autosaver.value?.contentFingerprint() !== confirmedContent) {
+        throw new Error("下書きの内容が変わりました。キャンセルして、内容を確認してください。");
+      }
+    };
+    publishError.value = "";
+    publishBusy.value = true;
+    dialog.setAttribute("data-confirmation-busy", "");
     ui.publishing = true;
     try {
-      await saveDraft$("publish");
+      requireCurrentConfirmation();
+      // Recheck after queued saves: neither the confirmed content nor its visibility may change.
+      await saveDraft$("publish", requireCurrentConfirmation);
+      if (ui.error) publishError.value = ui.error;
+      else dialog.close("published");
+    } catch (error) {
+      if (dialog.open && publishSession.value === session) {
+        publishError.value = error instanceof Error ? error.message : "公開できませんでした。";
+        if (ui.error === publishError.value) ui.error = "";
+      }
     } finally {
+      dialog.removeAttribute("data-confirmation-busy");
+      publishBusy.value = false;
       ui.publishing = false;
     }
   });
@@ -713,7 +799,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
               restorable={ui.restorable}
-              onPublish$={publish$}
+              onPublish$={openPublish$}
               onRetry$={$(() => saveDraft$())}
               onRestore$={openRestore$}
               onEditIntent$={preloadEditor$}
@@ -741,7 +827,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
                 restorable={ui.restorable}
-                onPublish$={publish$}
+                onPublish$={openPublish$}
                 onRetry$={$(() => saveDraft$())}
                 onRestore$={openRestore$}
                 onEditIntent$={preloadEditor$}
@@ -762,12 +848,12 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
             initialTags={initialHeader.tags}
             subtitle={ui.subtitle}
             editable={ui.mode === "edit"}
-            onPublicationToggle$={$(async () => {
+            onPublicationToggle$={$(async (trigger: HTMLButtonElement) => {
               if (ui.publishing || ui.mode !== "edit") return;
               if (ui.status === "published") {
                 unpublishError.value = "";
                 unpublishDialog.value?.showModal();
-              } else if (ui.status === "draft") await publish$();
+              } else if (ui.status === "draft") await openPublish$(trigger);
             })}
             onDateInput$={$((value) => {
               if (value) ui.publishedAt = value;
@@ -858,6 +944,26 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           error=""
           onConfirm$={restoreBackup$}
           onSecondary$={discardBackup$}
+        />
+      )}
+      {props.canEdit !== false && (
+        <ConfirmationDialog
+          id="publish"
+          dialog={publishDialog}
+          title={
+            publishIntent.value === "published" ? "変更を公開に反映しますか" : "記事を公開しますか"
+          }
+          subject={ui.title || "無題"}
+          description={
+            publishIntent.value === "published"
+              ? "読者に見える記事を、現在の編集内容に置き換えます。"
+              : "記事が読者から見えるようになります。"
+          }
+          confirmLabel={publishIntent.value === "published" ? "公開に反映する" : "公開する"}
+          busyStatus={publishIntent.value === "published" ? "更新処理中" : "公開処理中"}
+          busy={publishBusy.value}
+          error={publishError.value}
+          onConfirm$={publish$}
         />
       )}
       {props.canEdit !== false && (
