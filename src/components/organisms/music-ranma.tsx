@@ -325,7 +325,7 @@ export const MusicRanma = component$(() => {
               </g>
             </g>
           </g>
-          <g transform="translate(612 38) scale(.57)">
+          <g transform="translate(612 62) scale(.57)">
             <g class="ranma-motion ranma-bird-flight">
               <g id="ranma-flying-bird" fill="currentColor">
                 <g class="ranma-motion ranma-far-wing">
@@ -448,11 +448,11 @@ const ranmaStyles = css`
     animation-name: ranma-current;
   }
   & .ranma-wing {
-    transform-origin: 0px 5px;
+    transform-origin: -10px 5px;
     animation-name: ranma-wing;
   }
   & .ranma-far-wing {
-    transform-origin: 0px 3px;
+    transform-origin: -1px 4px;
     animation-name: ranma-far-wing;
   }
   & .ranma-flight-tail {
@@ -524,10 +524,10 @@ const ranmaStyles = css`
     9% {
       transform: rotate(0) scaleY(1);
     }
-    23% {
-      transform: rotate(-69deg) scaleY(0.83);
+    19% {
+      transform: rotate(-87deg) scaleY(0.83);
     }
-    44%,
+    34%,
     100% {
       transform: rotate(-18deg) scaleY(0.9);
     }
@@ -537,10 +537,10 @@ const ranmaStyles = css`
     12% {
       transform: rotate(0) scaleY(1);
     }
-    25% {
-      transform: rotate(79deg) scaleY(0.76);
+    21% {
+      transform: rotate(68deg) scaleY(0.76);
     }
-    47%,
+    37%,
     100% {
       transform: rotate(18deg) scaleY(0.86);
     }
