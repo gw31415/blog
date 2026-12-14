@@ -1,5 +1,6 @@
 /** Stable semantic hooks for surfaces rendered by Qwik, Tiptap, and the static renderer. */
 import type { DOMOutputSpec } from "@tiptap/pm/model";
+import { articleImageAttributes } from "./article-image";
 
 export const articleSurface = {
   code: "code",
@@ -25,6 +26,15 @@ export function figureFieldAttributes() {
 
 export function figureFieldDOMSpec(content: DOMOutputSpec): DOMOutputSpec {
   return ["div", figureFieldAttributes(), content];
+}
+
+export function articleFigureDOMSpec(src: string, alt: string | null): DOMOutputSpec {
+  return [
+    "figure",
+    { "data-article-node": "figure" },
+    figureFieldDOMSpec(["img", articleImageAttributes(src, alt)]),
+    ["figcaption", {}, 0],
+  ];
 }
 
 export function createFigureField(ownerDocument: Document): HTMLDivElement {

@@ -23,6 +23,7 @@ import type { SaveIntent } from "~/server/posts";
 import { StickyHeader } from "~/components/molecules/sticky-header";
 import { BlogTopbar } from "~/components/molecules/topbar";
 import { ConfirmationDialog } from "~/components/molecules/confirmation-dialog";
+import { ReaderFigureViewer } from "~/components/organisms/reader-figure-viewer";
 import { EditorDock } from "~/components/molecules/editor-dock";
 import {
   $,
@@ -135,6 +136,7 @@ interface ArticleShellProps {
   version?: string;
   article: Omit<ArticleDraft, "body">;
   initialHtml: string;
+  hasReaderFigureViewer?: boolean;
   /** Present only for managers. */
   initialContent?: JSONContent;
   publicationStatus?: "draft" | "published";
@@ -920,6 +922,14 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               html={props.initialHtml}
               elementRef={editorMount}
             />
+          ) : props.hasReaderFigureViewer ? (
+            <ReaderFigureViewer>
+              <ReaderArticleBody
+                key="article-body"
+                html={props.initialHtml}
+                elementRef={editorMount}
+              />
+            </ReaderFigureViewer>
           ) : (
             <ReaderArticleBody
               key="article-body"

@@ -2,7 +2,7 @@ import { articleImageAttributes } from "./article-image";
 import { Node, Extension, type MarkdownToken } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
 import Link from "@tiptap/extension-link";
-import { createFigureField, figureFieldDOMSpec } from "./article-surface-contract";
+import { articleFigureDOMSpec, createFigureField } from "./article-surface-contract";
 
 // Code wraps Link (priority 1000) in both ProseMirror and the static renderer.
 export const ArticleCode = Code.extend({ priority: 1100, excludes: "" });
@@ -100,12 +100,7 @@ function directive(name: "callout" | "details" | "figure") {
           ],
           ["div", { class: "details-body" }, 0],
         ];
-      return [
-        "figure",
-        { "data-article-node": name },
-        figureFieldDOMSpec(["img", articleImageAttributes(node.attrs.src, node.attrs.alt)]),
-        ["figcaption", {}, 0],
-      ];
+      return articleFigureDOMSpec(node.attrs.src, node.attrs.alt);
     },
     addNodeView() {
       if (name === "figure") {

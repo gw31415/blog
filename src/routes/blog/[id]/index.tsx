@@ -63,8 +63,13 @@ export const usePost = routeLoader$(async (event) => {
   const rendered = await renderDocument(post.body, event, post.id, !!post.has_draft);
   timing(event, "media", started);
   const canManage = await canManagePosts(event);
-  const presentation = renderPost(post.body, rendered.diagrams, rendered.math);
   const dimensions = new Map(rendered.images.map((image) => [image.id, image]));
+  // Keep the affordance out of the editor's shared DOM and all draft presentation.
+  const reader =
+    !canManage && post.status === "published" && !post.has_draft
+      ? { origin: event.url.origin, variants: dimensions }
+      : undefined;
+  const presentation = renderPost(post.body, rendered.diagrams, rendered.math, reader);
   // The stored fold result decides which rasters may start loading at once; the first
   // of them is the likely largest paint and is fetched ahead of other images.
   let prioritized = false;
@@ -95,6 +100,7 @@ export const usePost = routeLoader$(async (event) => {
     post: { ...summary, editing_state: canManage ? post.editing_state : null },
     canManage,
     html: presentation.html,
+    hasReaderFigureViewer: presentation.readerFigureCount > 0,
     // Readers already have the rendered HTML; only the editor needs the document tree.
     content: canManage ? presentation.content : null,
   };
@@ -125,6 +131,7 @@ export default component$(() => {
         tags: post.tags,
       }}
       initialHtml={data.value.html}
+      hasReaderFigureViewer={data.value.hasReaderFigureViewer}
       initialContent={data.value.content ?? undefined}
       publicationStatus={post.status}
       hasDraft={!!post.has_draft}

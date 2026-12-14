@@ -1232,6 +1232,25 @@ const articleShellStyles = css`
     background: var(--paper);
   }
 
+  & figure:has(+ [data-blog-role="figure-enlarge"]) {
+    margin-block-end: 0;
+  }
+
+  & [data-blog-role="figure-enlarge"] {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    width: max-content;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    margin-inline-start: auto;
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: var(--small-size);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   & figcaption > p {
     flex: 1 1 12em;
     margin: 0;

@@ -17,6 +17,10 @@ export interface RasterSize {
   width: number;
   height: number;
   upper: number;
+  kind: string;
+  state: string;
+  mime: string;
+  object_key: string;
 }
 /** UTF-8 bytes of SVG that one page may carry inline as data URLs. */
 export const EMBED_BUDGET = 32 * 1024;
@@ -44,7 +48,7 @@ export async function renderDocument(
         .bind(postId),
       db
         .prepare(
-          `SELECT v.id, v.width, v.height, MAX(p.embed_initial) AS upper FROM media_variants v JOIN ${table} p ON p.variant_id=v.id WHERE p.post_id=? GROUP BY v.id`,
+          `SELECT v.id, v.width, v.height, v.kind, v.state, v.mime, v.object_key, MAX(p.embed_initial) AS upper FROM media_variants v JOIN ${table} p ON p.variant_id=v.id WHERE p.post_id=? GROUP BY v.id`,
         )
         .bind(postId),
     ]);

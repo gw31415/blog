@@ -1,0 +1,22 @@
+<svg width="1600" height="2400" viewBox="0 0 1600 2400" xmlns="http://www.w3.org/2000/svg">
+  <!-- Synthetic diagram for local reader-size fixtures. Convert with: magick reader-diagram.svg -depth 8 -quality 65 reader-diagram.avif -->
+  <rect width="1600" height="2400" fill="#f5f0e4"/>
+  <g fill="none" stroke="#384549">
+    <path stroke-width="3" d="M80 80h1440v2240H80z M80 480h1440m-1440 480h1440m-1440 480h1440m-1440 480h1440M560 80v2240m480-2240v2240"/>
+    <path stroke-width="2" d="M140 310h1250m-30-12 30 12-30 12M210 310v222l250 200v340l-130 180v170m0 0 144-266h170l250 266v174m0 0 230-274h190m-190 0v-390l181-190v-244l-200-166"/>
+    <path stroke-width="1" d="M170 160h1260m-1260 12h1260m-1260 12h1260m-1260 12h1260m-1260 12h1260m-1260 12h1260m-1260 12h1260m-1260 12h1260 M130 2095h1350m-1350 9h1350m-1350 9h1350m-1350 9h1350m-1350 9h1350m-1350 9h1350"/>
+  </g>
+  <g fill="#86331d">
+    <circle cx="210" cy="532" r="26"/><circle cx="460" cy="1072" r="26"/>
+    <circle cx="330" cy="1422" r="26"/><circle cx="894" cy="1422" r="26"/>
+    <circle cx="1118" cy="1322" r="26"/><circle cx="1299" cy="488" r="26"/>
+  </g>
+  <g font-family="DejaVu Sans" font-size="25" fill="#1f2426">
+    <text x="165" y="286">A01 — Reader diagram / 1600 × 2400</text>
+    <text x="250" y="520">B02: narrow annotation at source resolution</text>
+    <text x="505" y="1090">C03: dependent trace</text>
+    <text x="390" y="1480">D04: reading order</text>
+    <text x="950" y="1660">E05: return path</text>
+    <text x="185" y="2220">F06: low-contrast calibration lines</text>
+  </g>
+</svg>
