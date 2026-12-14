@@ -17,6 +17,7 @@ export const ArticleEditButton = component$((props: ArticleEditButtonProps) => {
       // Keep busy/ready DOM distinct so a resumed control cannot retain disabled attributes.
       key={props.busy ? "busy" : "ready"}
       type="button"
+      data-scroll-action="edit"
       css={editButtonStyles}
       class={`article-${props.placement}-edit`}
       aria-busy={props.busy ? "true" : "false"}

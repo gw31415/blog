@@ -129,6 +129,12 @@ for (const width of [1280, 390, 320]) {
     page.setDefaultNavigationTimeout(15000);
     await page.setViewportSize({ width, height: 900 });
     await page.context().addCookies([{ name: "blog_dev_manager", value: "1", url: baseURL! }]);
+    if (width === 320) {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" });
+        Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, get: () => 5 });
+      });
+    }
     await page.addInitScript(() => {
       window.webMcpTestTools = new Map<string, RegisteredTool>();
       Object.defineProperty(document, "modelContext", {
@@ -343,14 +349,63 @@ for (const width of [1280, 390, 320]) {
         await expectAlertJustBelowInlineTargets(page, hitBottom);
         await page.screenshot({ path: ".cache/draft-narrow-save-error-inline.png" });
         const scroller = page.locator("[data-virtual-keyboard-viewport][data-internal-scroll]");
+        const sticky = page.locator("[data-site-header]");
+        const inline = page.locator(".article-topbar");
+        const inlineRetry = inline.getByRole("button", { name: "再試行" });
+        const stickyRetry = sticky.getByRole("button", { name: "再試行" });
+        await inlineRetry.focus();
+        const bodyTop = (await page.locator("main.paper header").boundingBox())!.y;
+        for (const offset of [1, 20, 40, 20, 0]) {
+          await scroller.evaluate((element, y) => {
+            element.scrollTop = y;
+          }, offset);
+          await expect(sticky).toHaveCSS("opacity", offset ? "1" : "0");
+          await expect(page.getByRole("button", { name: "再試行" })).toHaveCount(1);
+          await expect(offset ? stickyRetry : inlineRetry).toBeFocused();
+          await expectHeaderActionsUnobstructed(page, offset > 0, true);
+          const scrollAndBody = await scroller.evaluate((element) => ({
+            scroll: element.scrollTop,
+            body: element.querySelector("main.paper header")!.getBoundingClientRect().top,
+          }));
+          expect(scrollAndBody.scroll).toBe(offset);
+          expect(Math.abs(scrollAndBody.body + offset - bodyTop)).toBeLessThanOrEqual(1);
+          await expect(notice).toBeVisible();
+        }
         await scroller.evaluate((element) => {
           element.scrollTop = 400;
         });
-        const sticky = page.locator("[data-site-header]");
         await expect(sticky).toHaveCSS("opacity", "1");
         await expectTopbarTextAligned(page, true, false);
         await expectHeaderActionsUnobstructed(page, true, true);
         await expect(notice).toBeVisible();
+        const ordinaryNoticeTop = (await notice.boundingBox())!.y;
+        const viewportSize = await page.evaluate(() => window.visualViewport!.height);
+        const field = page.locator('[data-article-field="title"]');
+        await field.evaluate((element) => element.focus({ preventScroll: true }));
+        const setViewport = async (height: number, top: number) => {
+          await page.evaluate(
+            ([viewportHeight, viewportTop]) => {
+              const viewport = window.visualViewport!;
+              Object.defineProperties(viewport, {
+                height: { configurable: true, get: () => viewportHeight },
+                offsetTop: { configurable: true, get: () => viewportTop },
+              });
+              viewport.dispatchEvent(new Event("resize"));
+            },
+            [height, top],
+          );
+        };
+        await setViewport(500, 100);
+        await expect(scroller).toHaveAttribute("data-virtual-keyboard-open", "");
+        await expect
+          .poll(async () => (await notice.boundingBox())!.y)
+          .toBe(ordinaryNoticeTop + 100);
+        await expectHeaderActionsUnobstructed(page, true, true);
+        await expect(field).toBeFocused();
+        await page.screenshot({ path: ".cache/draft-narrow-save-error-keyboard.png" });
+        await setViewport(viewportSize, 0);
+        await expect(scroller).not.toHaveAttribute("data-virtual-keyboard-open");
+        await expect.poll(async () => (await notice.boundingBox())!.y).toBe(ordinaryNoticeTop);
         await page.screenshot({ path: ".cache/draft-narrow-save-error-sticky.png" });
         const retry = sticky.getByRole("button", { name: "再試行" });
         const box = (await retry.boundingBox())!;

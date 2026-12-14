@@ -137,6 +137,8 @@ const articleShellStyles = css`
       --article-topbar-brand-basis: 100%;
       --article-topbar-second-row: 44px;
       --article-topbar-action-gap: 0.35em;
+      --article-topbar-inactive-actions: hidden;
+      --article-topbar-active-actions: visible;
     }
   }
   @media (max-width: 420px) {
@@ -145,6 +147,8 @@ const articleShellStyles = css`
       --article-topbar-brand-basis: 100%;
       --article-topbar-second-row: 44px;
       --article-topbar-action-gap: 0.35em;
+      --article-topbar-inactive-actions: hidden;
+      --article-topbar-active-actions: visible;
     }
   }
 
@@ -174,6 +178,14 @@ const articleShellStyles = css`
     max-inline-size: 100%;
     margin-inline-start: auto;
     text-align: end;
+  }
+
+  & [data-virtual-keyboard-viewport][data-scrolled] [data-scroll-actions="inline"],
+  & [data-virtual-keyboard-viewport]:not([data-scrolled]) [data-scroll-actions="sticky"] {
+    visibility: var(--article-topbar-inactive-actions, inherit);
+  }
+  & [data-virtual-keyboard-viewport][data-scrolled] [data-scroll-actions="sticky"] {
+    visibility: var(--article-topbar-active-actions, inherit);
   }
 
   & [data-virtual-keyboard-viewport][data-scrolled] .article-header-edit {

@@ -99,7 +99,8 @@ const editorChromeStyles = css`
     position: fixed;
     z-index: 45;
     top: calc(
-      max(
+      var(--virtual-keyboard-origin, 0px) +
+        max(
           var(--site-header-height) + var(--article-topbar-second-row, 0px),
           var(--article-mobile-paper-top, 0px) + var(--article-topbar-inline-hit-end, 0px)
         ) +

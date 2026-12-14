@@ -17,7 +17,8 @@ const virtualKeyboardViewportStyles = css`
   }
 
   &[data-internal-scroll][data-virtual-keyboard-open] {
-    margin-top: var(--visual-viewport-offset-top, 0px);
+    --virtual-keyboard-origin: var(--visual-viewport-offset-top, 0px);
+    margin-top: var(--virtual-keyboard-origin);
   }
 
   & > [data-virtual-keyboard-region="top"] {
@@ -121,10 +122,29 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
       if (bottom) resizeObserver.observe(bottom, { box: "border-box" });
 
       const syncScroll = () => {
-        root.toggleAttribute(
-          "data-scrolled",
-          (internalScroll ? root.scrollTop : window.scrollY) > 0,
-        );
+        const scrolled = (internalScroll ? root.scrollTop : window.scrollY) > 0;
+        if (scrolled === root.hasAttribute("data-scrolled")) return;
+        const currentPlacement = scrolled ? "inline" : "sticky";
+        const nextPlacement = scrolled ? "sticky" : "inline";
+        const focused = root.ownerDocument.activeElement;
+        const action =
+          focused &&
+          root.contains(focused) &&
+          focused.closest(`[data-scroll-actions="${currentPlacement}"]`)
+            ? focused.getAttribute("data-scroll-action")
+            : null;
+        // When these rows replace each other, keep keyboard focus on the
+        // equivalent control without pulling the scroller toward it.
+        const target =
+          action &&
+          getComputedStyle(root).getPropertyValue("--article-topbar-inactive-actions").trim() ===
+            "hidden"
+            ? root.querySelector<HTMLButtonElement>(
+                `[data-scroll-actions="${nextPlacement}"] [data-scroll-action="${CSS.escape(action)}"]`,
+              )
+            : null;
+        root.toggleAttribute("data-scrolled", scrolled);
+        if (target && !target.disabled) target.focus({ preventScroll: true });
       };
       const scroller = internalScroll ? root : window;
       syncScroll();
@@ -200,6 +220,7 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
       <div data-virtual-keyboard-region="bottom">
         <Slot name="bottom" />
       </div>
+      <Slot name="overlay" />
     </div>
   );
 });

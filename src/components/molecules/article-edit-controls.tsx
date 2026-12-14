@@ -23,13 +23,18 @@ export const ArticleEditControls = component$(
     onRestore$?: QRL<() => void>;
   }) => {
     return (
-      <div css={styles} class="article-edit-controls">
+      <div
+        css={styles}
+        class="article-edit-controls"
+        data-scroll-actions={props.placement === "header" ? "inline" : "sticky"}
+      >
         {props.restorable && (
           // 復元・破棄は確認ダイアログで選ぶ。狭い画面でもヘッダーの行に収まるよう1つにまとめる。
           <button
             type="button"
             class="article-draft-action"
             data-restore-backup
+            data-scroll-action="restore"
             aria-haspopup="dialog"
             title="この端末に残っている未保存の編集を復元または破棄する"
             onClick$={props.onRestore$}
@@ -58,7 +63,12 @@ export const ArticleEditControls = component$(
                         : "下書き保存済み"}
             </span>
             {(props.saveState === "error" || props.saveState === "auth") && (
-              <button type="button" class="article-draft-action" onClick$={props.onRetry$}>
+              <button
+                type="button"
+                class="article-draft-action"
+                data-scroll-action="retry"
+                onClick$={props.onRetry$}
+              >
                 再試行
               </button>
             )}
@@ -66,6 +76,7 @@ export const ArticleEditControls = component$(
               type="button"
               class="article-draft-action"
               data-publish-post
+              data-scroll-action="publish"
               aria-haspopup="dialog"
               aria-label={props.published ? "公開に反映する前に確認" : "公開する前に確認"}
               disabled={props.busy || props.publishing}
