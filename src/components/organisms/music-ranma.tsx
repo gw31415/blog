@@ -327,7 +327,7 @@ export const MusicRanma = component$(() => {
               </g>
             </g>
           </g>
-          <g class="ranma-flight-origin" transform="translate(612 62) scale(.57)">
+          <g class="ranma-motion ranma-flight-origin" transform="translate(612 38) scale(.57)">
             <g class="ranma-motion ranma-bird-flight">
               <g id="ranma-flying-bird" fill="currentColor">
                 <g class="ranma-motion ranma-far-wing">
@@ -469,6 +469,9 @@ const ranmaStyles = css`
     transform-origin: -3px 7px;
     animation-name: ranma-perched-tail;
   }
+  & .ranma-flight-origin {
+    animation-name: ranma-flight-swoop;
+  }
   & .ranma-bird-flight {
     animation-name: ranma-bird-flight;
   }
@@ -609,6 +612,17 @@ const ranmaStyles = css`
       transform: rotate(-4deg);
     }
   }
+  /* Descend into the visible opening without changing the carved resting pose. */
+  @keyframes ranma-flight-swoop {
+    0% {
+      translate: 0 0;
+      animation-timing-function: ease-in-out;
+    }
+    13%,
+    100% {
+      translate: 0 var(--ranma-flight-depth, 24px);
+    }
+  }
   @keyframes ranma-bird-flight {
     0% {
       transform: translate(0, 0);
@@ -688,9 +702,7 @@ const ranmaStyles = css`
     }
   }
   @media (max-width: 600px) {
-    & .ranma-flight-origin {
-      translate: 0 6px;
-    }
+    --ranma-flight-depth: 30px;
   }
   @media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
     /* With less sky below the header, settle into a low glide instead of raising the wings again. */
