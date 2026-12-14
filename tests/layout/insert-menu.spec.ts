@@ -514,3 +514,43 @@ test("phone tools preserve text focus and separate formatting from insertion", a
   await expect(saved.locator("b")).toContainText("Mobile bold");
   await expect(saved.locator("b")).not.toContainText("plain");
 });
+
+test("phone caption explains the unavailable heading without changing the document", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(75_000);
+  await page.setViewportSize({ width: 320, height: 670 });
+  const src = "https://example.com/synthetic-toolkit-caption.png";
+  await page.route(src, (route) => route.abort());
+  await openEditorFixture(page, baseURL, {
+    type: "doc",
+    content: [
+      {
+        type: "figure",
+        attrs: { src, alt: "Synthetic example" },
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Caption text" }] }],
+      },
+    ],
+  });
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const caption = body.locator("figure figcaption");
+  await caption.tap();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  const dock = page.getByRole("toolbar", { name: "本文の書式" });
+  const toggle = dock.getByRole("button", { name: "書式", exact: true });
+  const group = page.getByRole("group", { name: "書式", exact: true });
+  const heading = group.getByRole("button", { name: "見出し H2", exact: true });
+  await toggle.tap();
+  await expect(heading).toHaveAttribute("aria-disabled", "true");
+  await heading.tap({ force: true });
+  await expect(heading.getByText("図の説明は段落のまま編集してください")).toBeVisible();
+  await expect(body).toBeFocused();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Caption text");
+  await expect(body.locator("figure img")).toHaveAttribute("src", src);
+  await expect(body.locator("h2")).toHaveCount(0);
+  await group.getByRole("button", { name: "斜体", exact: true }).tap();
+  await expect(caption.locator("i")).toHaveText("Caption text");
+});
