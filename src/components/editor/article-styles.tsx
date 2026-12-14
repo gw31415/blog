@@ -107,24 +107,6 @@ const articleShellStyles = css`
     box-shadow: 0 -1px 0 var(--line-soft);
   }
 
-  &:has(.article-topbar [data-save-status]):not(
-      :has(
-        .editor-dock,
-        [data-article-field="subtitle"]:not(:empty),
-        [data-article-field="description"]:not(:empty),
-        [data-article-field="tags"]:not(:empty)
-      )
-    )
-    .article-content::before {
-    content: "副題・説明・タグなし";
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-end: calc(100% + 0.4em);
-    color: var(--muted);
-    font: var(--small-size) / 1.2 var(--sans);
-    pointer-events: none;
-  }
-
   & .article-topbar {
     margin-bottom: 2lh;
     line-height: 1.5;
