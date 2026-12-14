@@ -1336,10 +1336,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     range?: { from: number; to: number },
     direct?: string,
     initial: Record<string, string> = {},
-  ) => {
+  ): boolean => {
     if (uploading) {
       uploadStatus.textContent = "画像を処理中です。完了後にもう一度お試しください";
-      return;
+      return false;
     }
     slash = range ?? null;
     saved = editor.state.selection;
@@ -1357,7 +1357,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         }
         input?.dispatchEvent(new Event("input"));
       }
-      return;
+      return true;
     }
     const panel = document.createElement("div");
     suggestions = panel;
@@ -1538,6 +1538,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       render(true);
       input.focus();
     } else update();
+    return true;
   };
   const toolbarInsert = (event: Event) => {
     if (!editor.isEditable || !(event.target instanceof Element)) return;
@@ -1618,19 +1619,12 @@ export function paletteExtension(
     addKeyboardShortcuts() {
       const editor = this.editor;
       return {
-        "Mod-/": () => {
-          getPalette()?.open();
-          return true;
-        },
+        "Mod-/": () => getPalette()?.open() ?? false,
         "Mod-k": () => {
           if (editor.isActive("codeBlock")) return true;
-          getPalette()?.open(undefined, "link");
-          return true;
+          return getPalette()?.open(undefined, "link") ?? false;
         },
-        "Mod-Enter": () => {
-          getPalette()?.open(undefined, "exit-block");
-          return true;
-        },
+        "Mod-Enter": () => getPalette()?.open(undefined, "exit-block") ?? false,
         Tab: () =>
           editor.isActive("codeBlock") &&
           editor.commands.insertContent({ type: "text", text: "  " }),
@@ -1658,20 +1652,14 @@ export function paletteExtension(
               .run();
           if (raw === "---") return editor.chain().deleteRange(range).setHorizontalRule().run();
           const code = /^```([^\s`~]*)$/.exec(raw);
-          if (code?.[1] === "mermaid") {
-            getPalette()?.open(range, "mermaid");
-            return true;
-          }
+          if (code?.[1] === "mermaid") return getPalette()?.open(range, "mermaid") ?? false;
           if (code)
             return editor
               .chain()
               .deleteRange(range)
               .setCodeBlock(code[1] ? { language: code[1] } : undefined)
               .run();
-          if (raw === "$$") {
-            getPalette()?.open(range, "math-block");
-            return true;
-          }
+          if (raw === "$$") return getPalette()?.open(range, "math-block") ?? false;
           const directive = /^:::\{(note|warning|dropdown|figure)\}(?: (.*))?$/.exec(raw);
           if (directive) {
             const command = directive[1],
@@ -1684,8 +1672,11 @@ export function paletteExtension(
                 .run();
             if (command === "dropdown" && arg)
               return editor.chain().deleteRange(range).wrapIn("details", { title: arg }).run();
-            getPalette()?.open(range, command, { [command === "figure" ? "src" : "title"]: arg });
-            return true;
+            return (
+              getPalette()?.open(range, command, {
+                [command === "figure" ? "src" : "title"]: arg,
+              }) ?? false
+            );
           }
           return false;
         },

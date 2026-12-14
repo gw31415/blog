@@ -249,6 +249,17 @@ test("a pending image upload does not take over a later command or keyboard focu
     await body.locator("p").first().click();
     await page.keyboard.press("End");
     await page.keyboard.press("Enter");
+    const pendingDirectives = ["```mermaid", "$$", ":::{dropdown}", ":::{figure}"];
+    for (const [index, directive] of pendingDirectives.entries()) {
+      await page.keyboard.type(directive);
+      await page.keyboard.press("Enter");
+      const next = `Separate paragraph ${index + 1}`;
+      await page.keyboard.type(next);
+      const paragraphs = await body.locator("p").allTextContents();
+      expect(paragraphs).toEqual(expect.arrayContaining([directive, next]));
+      await page.keyboard.press("Enter");
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.keyboard.type("/heading-3");
     await expect(page.getByRole("listbox", { name: "本文コマンド" })).toHaveCount(0);
     await expect(body).toContainText("/heading-3");
