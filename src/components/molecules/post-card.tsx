@@ -8,9 +8,17 @@ import { PostActions } from "../atoms/action-surface";
 import { InkStamp } from "../atoms/ink-stamp";
 import { PaperMaterial } from "../atoms/paper-material";
 
+const archivePosture = [
+  ["-1.1deg", "-2px"],
+  ["1deg", "3px"],
+  ["-0.5deg", "1px"],
+  ["0.65deg", "-3px"],
+] as const;
+
 export const PostCard = component$<{
   post: PostSummary;
   layout?: "list" | "grid";
+  archiveVariant?: number;
   canManage?: boolean;
   onDeleteRequest$?: QRL<(post: PostSummary) => void>;
 }>((props) => {
@@ -18,6 +26,8 @@ export const PostCard = component$<{
   let stockSeed = 2166136261;
   for (const character of post.id)
     stockSeed = Math.imul(stockSeed ^ character.charCodeAt(0), 16777619);
+  const posture =
+    props.archiveVariant === undefined ? undefined : archivePosture[props.archiveVariant];
   return (
     <li
       class="dated-letter"
@@ -25,6 +35,7 @@ export const PostCard = component$<{
       data-layout={props.layout}
       data-status={post.status}
       style={{
+        ...(posture && { "--angle": posture[0], "--shift": posture[1] }),
         "--stock-x": `${(stockSeed >>> 0) % 512}px`,
         "--stock-y": `${(stockSeed >>> 9) % 512}px`,
       }}
@@ -74,6 +85,7 @@ export const PostCard = component$<{
               )}
             </div>
           </Link>
+          <span class="letter-focus-ring" aria-hidden="true" />
           {props.canManage && (
             <div class="management">
               <button
@@ -114,15 +126,11 @@ const postCardStyles = css`
     --muted: #514335;
   }
 
-  &:not([data-layout="grid"]) .letter {
-    /* Open toward the reader without folding the flap back over the date track. */
-    --flap-open-angle: -74deg;
-    --flap-open-inset: 5.5px;
-  }
-
   & .letter {
     --flap-width: 30px;
     --flap-open-angle: -138deg;
+    --flap-hinge-offset: 0.5px;
+    --flap-open-depth: 5px;
     --flap-edge: rgb(83 66 40 / 27%);
     --flap-highlight: rgb(255 255 248 / 57%);
     --stock-size: var(--paper-stock-size);
@@ -577,6 +585,9 @@ const postCardStyles = css`
     text-align: right;
     white-space: nowrap;
   }
+  & .letter-focus-ring {
+    display: none;
+  }
   & .letter-link:focus-visible {
     outline: 2px solid var(--red);
     outline-offset: 5px;
@@ -606,7 +617,7 @@ const postCardStyles = css`
     opacity: 0.47;
   }
   & .letter:has(.letter-link:focus-visible) .letter-mouth {
-    transform: translateX(var(--flap-open-inset, 0.5px)) translateZ(5px)
+    transform: translateX(var(--flap-hinge-offset)) translateZ(var(--flap-open-depth))
       rotateY(var(--flap-open-angle));
   }
   & .letter:has(.letter-link:focus-visible) .letter-mouth::after {
@@ -755,7 +766,7 @@ const postCardStyles = css`
       opacity: 0.47;
     }
     &:not(:where(.post-stream[data-scrolling] *)) .letter:has(.letter-link:hover) .letter-mouth {
-      transform: translateX(var(--flap-open-inset, 0.5px)) translateZ(5px)
+      transform: translateX(var(--flap-hinge-offset)) translateZ(var(--flap-open-depth))
         rotateY(var(--flap-open-angle));
     }
     &:not(:where(.post-stream[data-scrolling] *))
@@ -778,6 +789,28 @@ const postCardStyles = css`
     &:not(:where(.post-stream[data-scrolling] *)) .management button:hover .delete-label {
       opacity: 1;
       transform: translate(0, 0);
+    }
+  }
+  @media (max-width: 600px) {
+    &:not([data-layout="grid"]) .letter {
+      /* Keep the full fold, but use a narrower strip of paper on the pocket-sized letter. */
+      --flap-width: 14px;
+      --paper-left: 24px;
+      --paper-right: 13px;
+    }
+    &:not([data-layout="grid"]) .letter-link:focus-visible {
+      outline: none;
+    }
+    &:not([data-layout="grid"]) .letter-link:focus-visible + .letter-focus-ring {
+      /* The description sheet can cover the link's own inset outline. */
+      display: block;
+      position: absolute;
+      box-sizing: border-box;
+      inset: 3px;
+      z-index: 3;
+      transform: translateZ(0.5px);
+      border: 2px solid var(--letter-focus-ink, var(--red));
+      pointer-events: none;
     }
   }
   @media (max-width: 760px) {
@@ -844,6 +877,9 @@ const postCardStyles = css`
     }
   }
   @media (forced-colors: active) {
+    & .letter {
+      --letter-focus-ink: CanvasText;
+    }
     & .letter-sheet {
       border: 1px solid CanvasText;
       background: Canvas;

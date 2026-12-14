@@ -69,6 +69,8 @@ export const PostList = component$<{
       busy.value = false;
     }
   });
+  // Continue the original rotation rhythm across day-group boundaries.
+  const archiveOrder = new Map(props.posts.map((post, i) => [post.id, i % 4]));
   return (
     <div class="post-stream" css={postListStyles} ref={stream}>
       <div class="post-desk" data-layout={props.layout ?? "list"}>
@@ -92,6 +94,9 @@ export const PostList = component$<{
                         key={post.id}
                         post={post}
                         layout={props.layout}
+                        archiveVariant={
+                          props.layout === "grid" ? undefined : archiveOrder.get(post.id)
+                        }
                         canManage={props.canManage}
                         onDeleteRequest$={(selectedPost) => {
                           selected.value = selectedPost;
@@ -163,11 +168,16 @@ const postListStyles = css`
     min-width: 0;
     padding: 0 24px 8px 0;
   }
+  /* The opened flap, tilt and hover scale can reach back past the letter.
+     Leave that movement intact and reserve its reach beside the date ink. */
   & .post-day {
     position: relative;
     display: grid;
-    grid-template-columns: var(--day-track, 36px) minmax(0, 1fr);
+    grid-template-columns: var(--day-track, 68px) minmax(0, 1fr);
     align-items: start;
+  }
+  & .post-desk[data-layout="grid"] .post-day {
+    grid-template-columns: var(--grid-day-track, 36px) minmax(0, 1fr);
   }
   & .letter-day {
     position: sticky;
@@ -204,13 +214,17 @@ const postListStyles = css`
   @media (max-width: 600px) {
     /* Keep the dates in separate tracks: sticky offsets don't reserve space for one another. */
     --month-track: minmax(3rem, max-content);
-    --day-track: minmax(1.5rem, max-content);
+    --day-track: 2.65rem;
+    --grid-day-track: minmax(1.5rem, max-content);
 
     & .post-month {
       padding: 0 0 4px;
     }
     & .month-days {
       padding: 0 6px 4px 0;
+    }
+    & .post-desk[data-layout="list"] .month-days {
+      padding-right: 10px;
     }
     & .letter-day {
       top: var(--archive-month-top);
