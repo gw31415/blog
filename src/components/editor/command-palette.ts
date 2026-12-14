@@ -998,11 +998,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       );
     }
     const mediaTarget = id === "edit-element" ? ancestor(editor, ["image", "figure"]) : null;
-    if (
-      id === "image" ||
-      id === "figure" ||
-      mediaTarget
-    ) {
+    if (id === "image" || id === "figure" || mediaTarget) {
       const figure = id === "figure" || mediaTarget?.node.type.name === "figure";
       fields(
         figure ? "図" : "画像",
@@ -1032,7 +1028,8 @@ export function createCommandPalette(editor: Editor, postId?: string) {
                 {
                   name: "href",
                   label: "外側リンクURL",
-                  value: mediaTarget?.node.marks.find((m) => m.type.name === "link")?.attrs.href ?? "",
+                  value:
+                    mediaTarget?.node.marks.find((m) => m.type.name === "link")?.attrs.href ?? "",
                 },
                 {
                   name: "linkTitle",
