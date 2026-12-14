@@ -38,18 +38,16 @@ const monthMarkerStyles = css`
   & .month-number {
     display: block;
   }
-  @media (max-width: 600px) {
+  @media (width <= 600px) {
     &.month-marker {
-      top: var(--archive-header-height);
-      width: var(--mobile-calendar-rail);
-      height: var(--mobile-calendar-height);
-      padding: var(--mobile-calendar-inset) 0 0 var(--mobile-calendar-inset);
+      top: var(--archive-month-top);
+      padding: 4px 6px 8px 8px;
     }
     & .month-number {
       font-size: 20px;
     }
   }
-  @media (min-width: 601px) {
+  @media (width > 600px) {
     &.month-marker {
       top: var(--archive-month-top);
       width: 100%;

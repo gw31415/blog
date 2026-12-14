@@ -146,7 +146,7 @@ test("letter archive is SSR rendered and its corner peel opens deletion controls
   await expect(link).toBeVisible();
 });
 
-test("mobile envelopes keep desktop spacing while year, month and day share the left column", async ({
+test("mobile envelopes keep their spacing beside separate month and day tracks", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
@@ -161,20 +161,14 @@ test("mobile envelopes keep desktop spacing while year, month and day share the 
   const firstItemBox = (await first.boundingBox())!;
   const secondItemBox = (await second.boundingBox())!;
   expect(secondItemBox.y - (firstItemBox.y + firstItemBox.height)).toBeCloseTo(20, 0);
-  expect(firstBox.x).toBeGreaterThanOrEqual(46);
-  expect(firstBox.x).toBeLessThanOrEqual(56);
   expect(375 - (firstBox.x + firstBox.width)).toBeLessThanOrEqual(8);
   await expect(cards.first()).not.toHaveCSS("transform", "none");
   const marker = (await page.locator(".month-marker").first().boundingBox())!;
   const title = (await cards.first().locator(".letter-title").boundingBox())!;
-  expect(marker.width).toBeCloseTo(52, 0);
-  expect(marker.x + marker.width).toBeLessThan(title.x);
-  const leftEdges = await page.evaluate(() =>
-    [".month-year", ".month-number", ".post-day > .letter-day"].map(
-      (selector) => document.querySelector(selector)!.getBoundingClientRect().left,
-    ),
-  );
-  expect(Math.max(...leftEdges) - Math.min(...leftEdges)).toBeLessThanOrEqual(1);
+  const day = (await page.locator(".post-day > .letter-day").first().boundingBox())!;
+  expect(marker.x + marker.width).toBeLessThanOrEqual(day.x);
+  expect(day.x + day.width).toBeLessThanOrEqual(firstBox.x + 1);
+  expect(title.width).toBeGreaterThan(225);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   const draftWithoutTags = page
     .locator('.dated-letter[data-status="draft"]')
@@ -443,8 +437,9 @@ for (const width of [1280, 390]) {
         const heading = document.querySelector("#articles-title")!.getBoundingClientRect();
         return {
           marker: marker.top,
-          markerBottom: marker.bottom,
+          markerRight: marker.right,
           day: day.top,
+          dayLeft: day.left,
           dayBottom: day.bottom,
           yearTop: year.top,
           yearLeft: year.left,
@@ -495,12 +490,12 @@ for (const width of [1280, 390]) {
     expect(b.header).toBe(start.header);
     expect(b.marker).toBeGreaterThanOrEqual(b.header);
     expect(b.day).toBeGreaterThanOrEqual(b.marker);
+    expect(b.markerRight).toBeLessThanOrEqual(b.dayLeft);
     if (width > 600) {
       expect(Math.abs(b.yearTop - b.header - (b.yearLeft - b.streamLeft))).toBeLessThan(1);
       expect(Math.abs(b.dayBottom - b.monthNumberBottom)).toBeLessThan(1);
     } else {
-      expect(Math.abs(b.yearTop - b.header - (b.yearLeft - b.streamLeft))).toBeLessThan(1);
-      expect(Math.abs(b.day - b.markerBottom)).toBeLessThan(1);
+      expect(Math.abs(b.day - b.marker)).toBeLessThan(1);
     }
     expect(b.streamY).toBe(0);
     expect(b.overflow).toBe(false);

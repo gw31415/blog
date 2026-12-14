@@ -131,6 +131,8 @@ const postListStyles = css`
   flex-direction: column;
   flex: 1 1 auto;
   overflow-x: clip;
+  /* The archive header must cover sticky labels as each month pushes the preceding one out. */
+  isolation: isolate;
   --archive-header-height: var(--site-header-height, 52px);
   --archive-month-top: calc(var(--archive-header-height) + 8px);
   --archive-day-offset: 38px;
@@ -152,8 +154,12 @@ const postListStyles = css`
   & .post-month {
     position: relative;
     display: grid;
-    grid-template-columns: 68px minmax(0, 1fr);
+    grid-template-columns: var(--month-track, 68px) minmax(0, 1fr);
     align-items: start;
+  }
+  & .post-desk[data-layout="list"] .post-month:first-of-type {
+    /* Reserve room for the first envelope's entrance, independent of calendar labels. */
+    margin-top: 80px;
   }
   & .month-days {
     min-width: 0;
@@ -162,7 +168,7 @@ const postListStyles = css`
   & .post-day {
     position: relative;
     display: grid;
-    grid-template-columns: 36px minmax(0, 1fr);
+    grid-template-columns: var(--day-track, 36px) minmax(0, 1fr);
     align-items: start;
   }
   & .letter-day {
@@ -197,26 +203,19 @@ const postListStyles = css`
     position: relative;
     background: transparent;
   }
-  @media (max-width: 600px) {
-    --mobile-calendar-inset: 12px;
-    --mobile-calendar-rail: 52px;
-    --mobile-calendar-height: 4.75rem;
+  @media (width <= 600px) {
+    /* Keep the dates in separate tracks: sticky offsets don't reserve space for one another. */
+    --month-track: minmax(3rem, max-content);
+    --day-track: minmax(1.5rem, max-content);
 
     & .post-month {
-      display: grid;
-      grid-template-columns: var(--mobile-calendar-rail) minmax(0, 1fr);
       padding: 0 0 4px;
     }
     & .month-days {
-      grid-column: 1 / -1;
       padding: 0 6px 4px 0;
     }
-    & .post-day {
-      grid-template-columns: var(--mobile-calendar-rail) minmax(0, 1fr);
-    }
     & .letter-day {
-      top: calc(var(--archive-header-height) + var(--mobile-calendar-height));
-      margin-left: var(--mobile-calendar-inset);
+      top: var(--archive-month-top);
     }
     & .post-desk[data-layout="grid"] .letters {
       grid-template-columns: 1fr;
@@ -227,10 +226,7 @@ const postListStyles = css`
       background: Canvas;
     }
   }
-  @media (min-width: 601px) {
-    & .post-desk[data-layout="list"] .post-month:first-of-type {
-      margin-top: 80px;
-    }
+  @media (width > 600px) {
     & .letter-day {
       top: calc(var(--archive-month-top) + var(--archive-day-offset));
     }
