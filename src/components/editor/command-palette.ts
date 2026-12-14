@@ -1,3 +1,4 @@
+import { EDITOR_PALETTE_OPEN, EDITOR_UPLOAD_POSITION } from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
 import { formatCommands } from "./inline-format-contract";
@@ -5,7 +6,7 @@ import { createRenderSourceDialog } from "./render-source-dialog";
 import { closeHistory } from "@tiptap/pm/history";
 import { documentMarkdown } from "./document-markdown";
 import { parseArticleMarkdown } from "./markdown";
-import { Extension, type Editor, type JSONContent } from "@tiptap/core";
+import { Extension, getMarkRange, type Editor, type JSONContent } from "@tiptap/core";
 import { Plugin, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { CONTENT_SCHEMA_VERSION, normalizeDocument, safeUrl } from "../../content/document";
 
@@ -191,6 +192,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   let saved = editor.state.selection;
   let slash: { from: number; to: number } | null = null;
   const dialogHost = editor.view.dom.closest("[data-qstyle-boundary]") ?? document.body;
+  const editingViewport = editor.view.dom.closest("[data-virtual-keyboard-viewport]");
   let suggestions: HTMLDivElement | null = null;
   let releaseSuggestions: (() => void) | undefined;
   let releasePopover: (() => void) | undefined;
@@ -208,12 +210,17 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     dialog = null;
   };
   const restore = () => {
-    editor.view.dispatch(editor.state.tr.setSelection(saved));
+    if (editor.state.doc !== saved.$from.doc) return false;
+    // Dispatching an identical selection still clears ProseMirror's pending typing marks.
+    if (!editor.state.selection.eq(saved))
+      editor.view.dispatch(editor.state.tr.setSelection(saved));
+    return true;
   };
   const commit = (operation: () => boolean) => {
-    restore();
     const original = editor.state;
     try {
+      if (!restore())
+        throw new Error("本文が変わりました。入力を控えてからフォームを開き直してください");
       if (!choosingSlash) editor.view.dispatch(closeHistory(editor.state.tr));
       if (slash) editor.commands.deleteRange(slash);
       if (!operation()) throw new Error("この位置では実行できません");
@@ -257,9 +264,9 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       close();
       editor.view.focus();
     } catch (error) {
-      editor.view.updateState(original);
+      if (editor.state !== original) editor.view.updateState(original);
       const message = dialog?.querySelector("[role=alert]");
-      if (message) message.textContent = String(error);
+      if (message) message.textContent = error instanceof Error ? error.message : String(error);
     }
   };
   const form = (
@@ -448,42 +455,82 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         }
       }
       const popup = dialog;
-      const anchor = dialogHost.querySelector(
-        currentCommand === "table" ? "[data-insert-table]" : "[data-insert-link]",
-      );
+      const visibleAnchor = () =>
+        [
+          ...dialogHost.querySelectorAll<HTMLElement>(
+            `.editor-formatting [data-toolbar-insert="${currentCommand}"], [data-toolbar-insert-anchor]`,
+          ),
+        ].find((control) => control.getClientRects().length);
+      const visualViewport = window.visualViewport;
       const position = () => {
-        const rect = anchor?.getBoundingClientRect() ?? editor.view.dom.getBoundingClientRect();
-        popup.style.left = `${Math.max(8, Math.min(window.innerWidth - popup.offsetWidth - 8, rect.left + rect.width / 2 - popup.offsetWidth / 2))}px`;
-        popup.style.top = `${Math.max(8, rect.top - popup.offsetHeight - 8)}px`;
+        const gap = 8;
+        const viewLeft = (visualViewport?.offsetLeft ?? 0) + gap;
+        const viewTop = (visualViewport?.offsetTop ?? 0) + gap;
+        const viewRight = viewLeft + (visualViewport?.width ?? window.innerWidth) - gap * 2;
+        const viewBottom = viewTop + (visualViewport?.height ?? window.innerHeight) - gap * 2;
+        const rect =
+          visibleAnchor()?.getBoundingClientRect() ?? editor.view.dom.getBoundingClientRect();
+        popup.style.maxWidth = `${Math.max(0, viewRight - viewLeft)}px`;
+        popup.style.maxHeight = `${Math.max(0, viewBottom - viewTop)}px`;
+        // Keep the original anchor when it fits; a short keyboard viewport may need the entire pane.
+        const height = popup.getBoundingClientRect().height;
+        const width = popup.getBoundingClientRect().width;
+        popup.style.left = `${Math.max(viewLeft, Math.min(viewRight - width, rect.left + (rect.width - width) / 2))}px`;
+        popup.style.top = `${Math.max(viewTop, Math.min(viewBottom, rect.top - gap) - height)}px`;
+      };
+      let frame = 0;
+      const schedulePosition = () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          position();
+        });
       };
       const dismiss = (event: Event) => {
         if (
           event.target instanceof Node &&
           !popup.contains(event.target) &&
-          !anchor?.contains(event.target)
+          !visibleAnchor()?.contains(event.target)
+        )
+          close();
+      };
+      const dismissForInsertMenu = (event: MouseEvent) => {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          dialogHost.contains(target) &&
+          target.closest("[data-toolbar-insert-anchor]")
         )
           close();
       };
       const escape = (event: KeyboardEvent) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !event.isComposing) {
           close();
           editor.view.focus();
         }
       };
       popup.show();
       position();
-      const resize = new ResizeObserver(position);
+      const resize = new ResizeObserver(schedulePosition);
       resize.observe(popup);
+      if (editingViewport) resize.observe(editingViewport);
+      visualViewport?.addEventListener("resize", schedulePosition);
+      visualViewport?.addEventListener("scroll", schedulePosition);
       document.addEventListener("pointerdown", dismiss);
+      document.addEventListener("click", dismissForInsertMenu, true);
       document.addEventListener("keydown", escape);
-      window.addEventListener("resize", position);
-      window.addEventListener("scroll", position, true);
+      window.addEventListener("resize", schedulePosition);
+      window.addEventListener("scroll", schedulePosition, true);
       releasePopover = () => {
+        cancelAnimationFrame(frame);
         resize.disconnect();
+        visualViewport?.removeEventListener("resize", schedulePosition);
+        visualViewport?.removeEventListener("scroll", schedulePosition);
         document.removeEventListener("pointerdown", dismiss);
+        document.removeEventListener("click", dismissForInsertMenu, true);
         document.removeEventListener("keydown", escape);
-        window.removeEventListener("resize", position);
-        window.removeEventListener("scroll", position, true);
+        window.removeEventListener("resize", schedulePosition);
+        window.removeEventListener("scroll", schedulePosition, true);
       };
       const text = fieldGroup.querySelector<HTMLInputElement>('input[name="text"]');
       const first =
@@ -505,37 +552,117 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   };
   const uploadNotice = document.createElement("div");
   uploadNotice.className = "document-upload-status";
+  let releaseUploadPosition: (() => void) | undefined;
+  const clearUploadNotice = () => {
+    releaseUploadPosition?.();
+    releaseUploadPosition = undefined;
+    uploadNotice.remove();
+    editingViewport?.dispatchEvent(new Event(EDITOR_UPLOAD_POSITION));
+  };
+  const showUploadNotice = () => {
+    if (uploadNotice.isConnected) return;
+    dialogHost.appendChild(uploadNotice);
+    const visual = window.visualViewport;
+    const dock = editingViewport?.querySelector(".editor-dock");
+    const place = () => {
+      const gap = 8;
+      const top = (visual?.offsetTop ?? 0) + gap;
+      const bottom = top + (visual?.height ?? window.innerHeight) - gap * 2;
+      const left = (visual?.offsetLeft ?? 0) + gap;
+      const right = left + (visual?.width ?? window.innerWidth) - gap * 2;
+      const dockTop = dock?.getBoundingClientRect().top ?? bottom;
+      uploadNotice.style.bottom = "auto";
+      uploadNotice.style.transform = "none";
+      uploadNotice.style.maxHeight = `${Math.max(0, bottom - top)}px`;
+      uploadNotice.style.setProperty("--upload-visible-width", `${Math.max(0, right - left)}px`);
+      const { height, width } = uploadNotice.getBoundingClientRect();
+      const preferredLeft = window.matchMedia("(max-width: 600px)").matches
+        ? gap
+        : (document.documentElement.clientWidth - width) / 2;
+      uploadNotice.style.left = `${Math.max(left, Math.min(right - width, preferredLeft))}px`;
+      uploadNotice.style.top = `${Math.max(top, Math.min(bottom, dockTop - gap) - height)}px`;
+      editingViewport?.dispatchEvent(new Event(EDITOR_UPLOAD_POSITION));
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
+    const resize = new ResizeObserver(schedule);
+    resize.observe(uploadNotice);
+    if (dock) resize.observe(dock);
+    if (editingViewport) resize.observe(editingViewport);
+    visual?.addEventListener("resize", schedule);
+    visual?.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    releaseUploadPosition = () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      visual?.removeEventListener("resize", schedule);
+      visual?.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+    place();
+  };
   const uploadStatus = document.createElement("span");
   uploadNotice.appendChild(uploadStatus);
   const uploadActions = document.createElement("div");
   uploadActions.className = "document-command-actions";
+  // As with the editor dock, keep pointer presses from moving focus and the layout
+  // between pointerdown and the trusted click that opens the native file picker.
+  uploadActions.addEventListener("mousedown", (event) => event.preventDefault());
   uploadNotice.appendChild(uploadActions);
   const retryUpload = document.createElement("button");
   retryUpload.type = "button";
   retryUpload.dataset.uploadPrimary = "";
   retryUpload.textContent = "画像を選び直す";
   let retrySelection: (() => void) | undefined;
-  retryUpload.addEventListener("click", () => retrySelection?.());
+  retryUpload.addEventListener("click", () => {
+    editingViewport?.dispatchEvent(new Event(EDITOR_PALETTE_OPEN));
+    retrySelection?.();
+  });
   const dismissUpload = document.createElement("button");
   dismissUpload.type = "button";
   dismissUpload.textContent = "閉じる";
   dismissUpload.addEventListener("click", () => {
-    uploadNotice.remove();
+    editingViewport?.dispatchEvent(new Event(EDITOR_PALETTE_OPEN));
+    clearUploadNotice();
     editor.view.dom.focus({ preventScroll: true });
   });
   uploadStatus.setAttribute("role", "status");
   let uploading = false;
-  const uploadImages = async (files: File[], position = saved.from, replace = false) => {
+  let editGeneration = 0;
+  const uploadImages = async (
+    files: File[],
+    position = saved.from,
+    replace = false,
+    requestedSlash: typeof slash = null,
+  ) => {
+    if (!editor.isEditable || editor.isDestroyed) return;
+    const generation = editGeneration;
     if (uploading) {
       uploadStatus.textContent = "別の画像を処理中です。完了後にもう一度追加してください";
       return;
     }
-    dialogHost.appendChild(uploadNotice);
+    showUploadNotice();
+    if (position < 0 || position > editor.state.doc.content.size) {
+      uploadStatus.textContent = "画像を入れる位置が変わりました。本文で位置を選び直してください";
+      uploadActions.appendChild(dismissUpload);
+      return;
+    }
     if (!postId) {
       uploadStatus.textContent = "記事を作成してから画像を追加してください";
       return;
     }
-    uploading = true;
+    // The upload owns only the slash already associated with its picker.
+    let uploadSlash = requestedSlash;
+    const uploadSlashText = requestedSlash
+      ? editor.state.doc.textBetween(requestedSlash.from, requestedSlash.to)
+      : null;
+    let resumeCursor: import("@tiptap/pm/state").SelectionBookmark | undefined;
     let replacementPosition = position;
     let replacementDeleted = false;
     const originalNode = replace ? editor.state.doc.nodeAt(position) : null;
@@ -550,6 +677,13 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       transaction: import("@tiptap/pm/state").Transaction;
     }) => {
       bookmark = bookmark.map(transaction.mapping);
+      resumeCursor = resumeCursor?.map(transaction.mapping);
+      if (uploadSlash && transaction.docChanged) {
+        const from = transaction.mapping.mapResult(uploadSlash.from, 1);
+        const to = transaction.mapping.mapResult(uploadSlash.to, -1);
+        uploadSlash =
+          from.deleted || to.deleted || from.pos >= to.pos ? null : { from: from.pos, to: to.pos };
+      }
       if (replace) {
         const mapped = transaction.mapping.mapResult(replacementPosition);
         replacementPosition = mapped.pos;
@@ -557,7 +691,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       }
     };
     editor.on("transaction", mapPosition);
-    dialogHost.appendChild(uploadNotice);
+    uploading = true;
     retryUpload.remove();
     dismissUpload.remove();
     retrySelection = undefined;
@@ -568,46 +702,70 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           uploadStatus.textContent = message;
         });
         if (editor.isDestroyed) return;
-        editor.view.dispatch(
-          closeHistory(editor.state.tr.setSelection(bookmark.resolve(editor.state.doc))),
-        );
-        if (replace) {
-          const node = editor.state.doc.nodeAt(replacementPosition);
-          if (
-            replacementDeleted ||
-            !node ||
-            node.type !== originalNode?.type ||
-            node.attrs.src !== originalNode.attrs.src
-          )
-            throw new Error("差し替え対象が変更されました。画像は管理画面から確認できます");
+        if (editor.view.composing) {
+          uploadStatus.textContent = "入力の確定後に画像を挿入します…";
+          const deadline = Date.now() + 15_000;
+          while (!editor.isDestroyed && editor.view.composing && Date.now() < deadline)
+            await new Promise<void>((resolve) => setTimeout(resolve, 50));
+          if (editor.isDestroyed) return;
+          if (editor.view.composing) throw new Error("変換を確定してから画像を選び直してください");
+        }
+        if (!editor.isEditable || generation !== editGeneration)
+          throw new Error("編集を終了したため、画像を本文には挿入しませんでした");
+        resumeCursor = editor.state.selection.getBookmark();
+        const storedMarks = editor.state.storedMarks;
+        try {
           editor.view.dispatch(
-            editor.state.tr.setNodeMarkup(
-              replacementPosition,
-              undefined,
-              { ...node.attrs, src: url },
-              node.marks,
-            ),
+            closeHistory(editor.state.tr.setSelection(bookmark.resolve(editor.state.doc))),
           );
+          if (replace) {
+            const node = editor.state.doc.nodeAt(replacementPosition);
+            if (
+              replacementDeleted ||
+              !node ||
+              node.type !== originalNode?.type ||
+              node.attrs.src !== originalNode.attrs.src
+            )
+              throw new Error("差し替え対象が変更されました。画像は管理画面から確認できます");
+            editor.view.dispatch(
+              editor.state.tr.setNodeMarkup(
+                replacementPosition,
+                undefined,
+                { ...node.attrs, src: url },
+                node.marks,
+              ),
+            );
+            editor.view.dispatch(closeHistory(editor.state.tr));
+            continue;
+          }
+          if (uploadSlash) {
+            const chosen = uploadSlash;
+            uploadSlash = null;
+            if (editor.state.doc.textBetween(chosen.from, chosen.to) === uploadSlashText)
+              editor.commands.deleteRange(chosen);
+          }
+          if (
+            !insert({
+              type: "figure",
+              attrs: { src: url, alt: "" },
+              content: [{ type: "paragraph" }],
+            })
+          )
+            throw new Error("この位置には画像を挿入できません");
           editor.view.dispatch(closeHistory(editor.state.tr));
-          continue;
+          bookmark = editor.state.selection.getBookmark();
+        } finally {
+          if (resumeCursor && !editor.isDestroyed) {
+            const selection = resumeCursor.resolve(editor.state.doc);
+            resumeCursor = undefined;
+            if (!selection.eq(editor.state.selection) || editor.state.storedMarks !== storedMarks)
+              editor.view.dispatch(
+                editor.state.tr.setSelection(selection).setStoredMarks(storedMarks),
+              );
+          }
         }
-        if (slash) {
-          editor.commands.deleteRange(slash);
-          slash = null;
-        }
-        if (
-          !insert({
-            type: "figure",
-            attrs: { src: url, alt: "" },
-            content: [{ type: "paragraph" }],
-          })
-        )
-          throw new Error("この位置には画像を挿入できません");
-        editor.view.dispatch(closeHistory(editor.state.tr));
-        bookmark = editor.state.selection.getBookmark();
       }
-      uploadNotice.remove();
-      editor.view.focus();
+      clearUploadNotice();
     } catch (error) {
       uploadStatus.textContent = error instanceof Error ? error.message : String(error);
       if (!replace && editor.isEditable && !editor.isDestroyed) {
@@ -650,7 +808,14 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     slash = null;
     void uploadImages(files, editor.state.selection.from);
   };
-  const chooseImage = (replacePosition?: number, insertionPosition = saved.from) => {
+  const chooseImage = (
+    replacePosition?: number,
+    insertionPosition = saved.from,
+    requestedSlash: typeof slash = null,
+  ) => {
+    const origin = editor.state.doc;
+    const generation = editGeneration;
+    slash = null;
     close();
     const input = document.createElement("input");
     input.type = "file";
@@ -658,12 +823,23 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     input.multiple = replacePosition === undefined;
     input.addEventListener("change", () => {
       const files = Array.from(input.files ?? []);
-      if (files.length)
-        void uploadImages(
-          files,
-          replacePosition ?? insertionPosition,
-          replacePosition !== undefined,
-        );
+      if (!files.length || editor.isDestroyed) return;
+      if (!editor.isEditable || generation !== editGeneration || editor.state.doc !== origin) {
+        showUploadNotice();
+        uploadStatus.textContent =
+          !editor.isEditable || generation !== editGeneration
+            ? "ファイル選択中に編集を終了しました。編集を開いて位置を決めて選び直してください"
+            : "ファイル選択中に本文が変わりました。本文で位置を決めて選び直してください";
+        retryUpload.remove();
+        uploadActions.appendChild(dismissUpload);
+        return;
+      }
+      void uploadImages(
+        files,
+        replacePosition ?? insertionPosition,
+        replacePosition !== undefined,
+        requestedSlash,
+      );
     });
     input.click();
   };
@@ -790,13 +966,16 @@ export function createCommandPalette(editor: Editor, postId?: string) {
               }),
       );
     if (id === "link") {
-      restore();
-      if (editor.state.selection.empty && editor.isActive("link")) {
-        editor.commands.extendMarkRange("link");
-        saved = editor.state.selection;
-      }
-      const originalText = editor.state.doc.textBetween(saved.from, saved.to, " ");
+      const { doc, schema } = editor.state;
+      if (saved.$from.doc !== doc) return;
       const existing = editor.getAttributes("link");
+      const markRange =
+        saved.empty && editor.isActive("link")
+          ? getMarkRange(saved.$from, schema.marks.link)
+          : undefined;
+      // Prefill the existing link without replacing the real caret on Cancel or Escape.
+      if (markRange) saved = TextSelection.create(doc, markRange.from, markRange.to);
+      const originalText = doc.textBetween(saved.from, saved.to, " ");
       return fields(
         "リンクを挿入",
         [
@@ -1040,7 +1219,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       return;
     }
     if (id === "upload-image") {
-      chooseImage();
+      chooseImage(undefined, saved.from, slash);
       return;
     }
     commit(() => {
@@ -1162,10 +1341,15 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     range?: { from: number; to: number },
     direct?: string,
     initial: Record<string, string> = {},
-  ) => {
+  ): boolean => {
+    if (uploading) {
+      uploadStatus.textContent = "画像を処理中です。完了後にもう一度お試しください";
+      return false;
+    }
     slash = range ?? null;
     saved = editor.state.selection;
     close();
+    editingViewport?.dispatchEvent(new Event(EDITOR_PALETTE_OPEN));
     if (direct) {
       run(direct);
       for (const [name, value] of Object.entries(initial)) {
@@ -1178,7 +1362,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         }
         input?.dispatchEvent(new Event("input"));
       }
-      return;
+      return true;
     }
     const panel = document.createElement("div");
     suggestions = panel;
@@ -1359,14 +1543,28 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       render(true);
       input.focus();
     } else update();
+    return true;
   };
+  const toolbarInsert = (event: Event) => {
+    if (!editor.isEditable || !(event.target instanceof Element)) return;
+    const control = event.target.closest<HTMLButtonElement>(".editor-dock [data-toolbar-insert]");
+    const command = control?.dataset.toolbarInsert;
+    if (command !== "table" && command !== "upload-image" && command !== "link") return;
+    // Open the file picker within the native click, before any lazy or asynchronous hop.
+    open(undefined, command);
+  };
+  editingViewport?.addEventListener("click", toolbarInsert);
   return {
     open,
     close,
     isUploading: () => uploading,
+    invalidateImagePicker() {
+      editGeneration++;
+    },
     destroy() {
+      editingViewport?.removeEventListener("click", toolbarInsert);
       close();
-      uploadNotice.remove();
+      clearUploadNotice();
       editor.view.dom.removeEventListener("paste", paste, true);
       editor.view.dom.removeEventListener("drop", drop, true);
       editor.view.dom.removeEventListener("dragover", dragover);
@@ -1426,19 +1624,12 @@ export function paletteExtension(
     addKeyboardShortcuts() {
       const editor = this.editor;
       return {
-        "Mod-/": () => {
-          getPalette()?.open();
-          return true;
-        },
+        "Mod-/": () => getPalette()?.open() ?? false,
         "Mod-k": () => {
           if (editor.isActive("codeBlock")) return true;
-          getPalette()?.open(undefined, "link");
-          return true;
+          return getPalette()?.open(undefined, "link") ?? false;
         },
-        "Mod-Enter": () => {
-          getPalette()?.open(undefined, "exit-block");
-          return true;
-        },
+        "Mod-Enter": () => getPalette()?.open(undefined, "exit-block") ?? false,
         Tab: () =>
           editor.isActive("codeBlock") &&
           editor.commands.insertContent({ type: "text", text: "  " }),
@@ -1466,20 +1657,14 @@ export function paletteExtension(
               .run();
           if (raw === "---") return editor.chain().deleteRange(range).setHorizontalRule().run();
           const code = /^```([^\s`~]*)$/.exec(raw);
-          if (code?.[1] === "mermaid") {
-            getPalette()?.open(range, "mermaid");
-            return true;
-          }
+          if (code?.[1] === "mermaid") return getPalette()?.open(range, "mermaid") ?? false;
           if (code)
             return editor
               .chain()
               .deleteRange(range)
               .setCodeBlock(code[1] ? { language: code[1] } : undefined)
               .run();
-          if (raw === "$$") {
-            getPalette()?.open(range, "math-block");
-            return true;
-          }
+          if (raw === "$$") return getPalette()?.open(range, "math-block") ?? false;
           const directive = /^:::\{(note|warning|dropdown|figure)\}(?: (.*))?$/.exec(raw);
           if (directive) {
             const command = directive[1],
@@ -1492,8 +1677,11 @@ export function paletteExtension(
                 .run();
             if (command === "dropdown" && arg)
               return editor.chain().deleteRange(range).wrapIn("details", { title: arg }).run();
-            getPalette()?.open(range, command, { [command === "figure" ? "src" : "title"]: arg });
-            return true;
+            return (
+              getPalette()?.open(range, command, {
+                [command === "figure" ? "src" : "title"]: arg,
+              }) ?? false
+            );
           }
           return false;
         },
@@ -1537,6 +1725,7 @@ export function paletteExtension(
             handleTextInput: (view, from, to, text) => {
               if (
                 text !== "/" ||
+                getPalette()?.isUploading() ||
                 view.composing ||
                 view.state.selection.$from.parent.type.name !== "paragraph"
               )

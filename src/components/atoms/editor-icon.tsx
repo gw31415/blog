@@ -1,7 +1,7 @@
 import { component$, type JSXOutput } from "@qwik.dev/core";
 import { css } from "@qstyle/qwik";
 
-export type EditorIconName = "undo" | "redo" | "table" | "image" | "link";
+export type EditorIconName = "undo" | "redo" | "table" | "image" | "link" | "plus";
 
 /*
  * 編集用のグリフはすべて同じ方眼で描く。
@@ -18,6 +18,7 @@ export type EditorIconName = "undo" | "redo" | "table" | "image" | "link";
  *   枠の中心に視覚的に揃える。
  */
 const ICONS: Record<EditorIconName, () => JSXOutput> = {
+  plus: () => <path d="M12.33 3.67v16.66M3.67 12.33h16.66" />,
   undo: () => (
     <>
       <path d="M9 4.67 4 9.67l5 5" />

@@ -63,6 +63,16 @@ const virtualKeyboardViewportStyles = css`
     z-index: 2;
     bottom: 0;
   }
+
+  &[data-scrolled] > [data-virtual-keyboard-region="bottom"] {
+    --editor-menu-top-clearance: var(--scroll-header-height, 0px);
+  }
+
+  /* With less than one usable row between bars, the temporary menu can cover the header. */
+  & > [data-virtual-keyboard-region="bottom"]:has(.editor-insert-menu[data-overlay-header]) {
+    --editor-menu-top-clearance: 0px;
+    z-index: 5;
+  }
 `;
 
 export const VirtualKeyboardViewport = component$((props: { internalScroll: boolean }) => {

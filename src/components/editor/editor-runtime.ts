@@ -302,6 +302,7 @@ export async function mountArticleEditor(
 
   return {
     setEditable(editable) {
+      if (editor.isEditable !== editable) palette?.invalidateImagePicker();
       editor.setEditable(editable, false);
       invisibleCharacters.update();
       options.element.dataset.editorMode = editable ? "edit" : "view";

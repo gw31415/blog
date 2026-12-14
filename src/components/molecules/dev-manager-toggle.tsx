@@ -47,6 +47,10 @@ const toggleStyles = css`
   &:is(body:has(.editor-formatting [data-unavailable-reason]:focus-visible) label) {
     visibility: hidden;
   }
+  &:is(body:has(.editor-insert-toggle[aria-expanded="true"]) label) {
+    visibility: hidden;
+    pointer-events: none;
+  }
   & input {
     margin: 0;
     accent-color: var(--red);

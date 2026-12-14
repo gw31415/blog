@@ -1,17 +1,21 @@
 import { test, expect } from "@playwright/test";
-import { openEditorFixture } from "./editor-fixture";
+import { insertControl, openEditorFixture } from "./editor-fixture";
 
-for (const width of [1280, 467]) {
+for (const width of [1280, 390]) {
   test(`inline editing tools at ${width}`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 800 });
     await openEditorFixture(page, baseURL);
     const body = page.locator("article .ProseMirror");
     await expect(body).toHaveAttribute("contenteditable", "true", { timeout: 45000 });
     const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
-    await expect(toolbar.getByRole("button")).toHaveCount(5);
-    for (const name of ["元に戻す", "やり直す", "表を挿入", "画像をアップロード", "リンクを挿入"]) {
+    const names =
+      width <= 600
+        ? ["元に戻す", "やり直す", "挿入"]
+        : ["元に戻す", "やり直す", "表を挿入", "画像をアップロード", "リンクを挿入"];
+    await expect(toolbar.getByRole("button")).toHaveCount(names.length);
+    for (const name of names) {
       const button = toolbar.getByRole("button", { name, exact: true });
-      await expect(button).toHaveAttribute("title", name);
+      if (name !== "挿入") await expect(button).toHaveAttribute("title", name);
       await expect(button.locator("svg")).toHaveCount(1);
     }
     await expect(toolbar).not.toContainText("コマンド");
@@ -45,7 +49,7 @@ for (const width of [1280, 467]) {
     await page.keyboard.press("ArrowLeft");
     for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
     const selected = await page.evaluate(() => window.getSelection()?.toString());
-    await toolbar.getByRole("button", { name: "リンクを挿入" }).click();
+    await (await insertControl(page, "リンクを挿入")).click();
     const link = page.getByRole("dialog", { name: "リンクを挿入" });
     await expect(link.getByLabel("文章")).toHaveValue(selected!);
     await expect(link.getByLabel("URL")).toBeFocused();
@@ -66,12 +70,21 @@ for (const width of [1280, 467]) {
     await link.getByRole("button", { name: "適用" }).click();
     await expect(body.locator('a[href="' + selectedHref + '"]')).toHaveText(selected!);
     await page.keyboard.press("ArrowRight");
-    await toolbar.getByRole("button", { name: "リンクを挿入" }).click();
+    await (await insertControl(page, "リンクを挿入")).click();
     await link.getByLabel("文章").fill("新しいリンク");
     const newHref = "https://example.com/new-" + width;
     await link.getByLabel("URL").fill(newHref);
     await link.getByRole("button", { name: "適用" }).click();
     await expect(body.locator('a[href="' + newHref + '"]')).toHaveText("新しいリンク");
+    await paragraph.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("ControlOrMeta+b");
+    await (await insertControl(page, "リンクを挿入")).click();
+    await page.keyboard.press("Escape");
+    await expect(link).toBeHidden();
+    await expect(body).toBeFocused();
+    await page.keyboard.type("Bold after closing link");
+    await expect(body.locator("b").filter({ hasText: "Bold after closing link" })).toHaveCount(1);
     const markers = page.locator(".editor-invisible-characters span");
     await expect(markers.first()).toBeVisible();
     const right = (await body.boundingBox())!.x + (await body.boundingBox())!.width;
@@ -88,3 +101,48 @@ for (const width of [1280, 467]) {
     await expect(page.getByText("未確定のまま下書き保存", { exact: true })).toHaveCount(0);
   });
 }
+
+test("canceling a link update leaves the caret inside the formatted link", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  await body.fill("abcdef");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("ControlOrMeta+b");
+  const form = page.getByRole("dialog", { name: "リンクを挿入" });
+  await (await insertControl(page, "リンクを挿入")).click();
+  const href = "https://example.com/caret-link";
+  await form.getByLabel("URL").fill(href);
+  await form.getByRole("button", { name: "適用", exact: true }).click();
+
+  const link = body.locator(`a[href="${href}"]`);
+  await expect(link).toHaveText("abcdef");
+  await expect(body.locator("b")).toHaveText("abcdef");
+  const setCaret = async (offset: number) => {
+    await page.keyboard.press("Home");
+    for (let i = 0; i < offset; i++) await page.keyboard.press("ArrowRight");
+  };
+  await setCaret(3);
+  await (await insertControl(page, "リンクを挿入")).click();
+  await expect(form.getByLabel("文章")).toHaveValue("abcdef");
+  await form.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText("X");
+  await expect(link).toHaveText("abcXdef");
+  await expect(body.locator("b")).toHaveText("abcXdef");
+
+  await setCaret(2);
+  await (await insertControl(page, "リンクを挿入")).click();
+  await expect(form.getByLabel("文章")).toHaveValue("abcXdef");
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText("Y");
+  await expect(link).toHaveText("abYcXdef");
+  await expect(body.locator("b")).toHaveText("abYcXdef");
+});

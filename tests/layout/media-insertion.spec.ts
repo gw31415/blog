@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
-import { openEditorFixture } from "./editor-fixture";
+import { insertControl, openEditorFixture } from "./editor-fixture";
 
-for (const width of [1280, 467]) {
+for (const width of [1280, 390]) {
   test(`compact table and direct image insertion at ${width}px`, async ({ page, baseURL }) => {
     test.setTimeout(90000);
     await page.setViewportSize({ width, height: 641 });
@@ -18,8 +18,11 @@ for (const width of [1280, 467]) {
     });
     await body.locator("p").first().click();
     const tables = await body.locator("table").count();
-    const trigger = page.getByRole("button", { name: "表を挿入", exact: true });
-    await trigger.click();
+    await (await insertControl(page, "表を挿入")).click();
+    const trigger = page.getByRole("toolbar", { name: "本文の書式" }).getByRole("button", {
+      name: width <= 600 ? "挿入" : "表を挿入",
+      exact: true,
+    });
     const popup = page.getByRole("dialog", { name: "表を挿入", exact: true });
     await expect(popup).toBeVisible();
     await popup.screenshot({ path: `.cache/table-popover-${width}.png` });
@@ -52,7 +55,7 @@ for (const width of [1280, 467]) {
       }),
     );
     const chooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "画像をアップロード", exact: true }).click();
+    await (await insertControl(page, "画像をアップロード")).click();
     const chooser = await chooserPromise;
     await expect(page.locator(".document-command-dialog")).toHaveCount(0);
     await chooser.setFiles({
@@ -99,8 +102,324 @@ for (const width of [1280, 467]) {
     await expect(page.getByRole("status").filter({ hasText: "画像の形式が不正です" })).toHaveText(
       "画像の形式が不正です",
     );
-    await expect(page.getByRole("button", { name: "画像を選び直す" })).toBeVisible();
+    const retry = page.getByRole("button", { name: "画像を選び直す" });
+    await expect(retry).toBeVisible();
+    if (width <= 600) {
+      const notice = page.locator(".document-upload-status");
+      const originalNotice = (await notice.boundingBox())!;
+      await page.evaluate(() => {
+        const visual = window.visualViewport!;
+        Object.defineProperties(visual, {
+          height: { value: 325, configurable: true },
+          offsetTop: { value: 90, configurable: true },
+          width: { value: 220, configurable: true },
+          offsetLeft: { value: 120, configurable: true },
+        });
+        visual.dispatchEvent(new Event("resize"));
+      });
+      await expect
+        .poll(async () => {
+          const current = (await notice.boundingBox())!;
+          return (
+            current.y >= 97 && current.y + current.height <= 408 && current.y < originalNotice.y
+          );
+        })
+        .toBe(true);
+      await expect(retry).toBeVisible();
+      const insertToggle = page
+        .getByRole("toolbar", { name: "本文の書式" })
+        .getByRole("button", { name: "挿入", exact: true });
+      const pannedMenu = page.getByRole("group", { name: "挿入", exact: true });
+      await insertToggle.click();
+      await expect(pannedMenu).toBeVisible();
+      await expect
+        .poll(async () => {
+          const panel = (await pannedMenu.boundingBox())!;
+          const recovery = (await notice.boundingBox())!;
+          return (
+            panel.x >= 127 &&
+            panel.x + panel.width <= 333 &&
+            panel.y >= 97 &&
+            panel.x < recovery.x + recovery.width &&
+            panel.y + panel.height <= recovery.y - 7
+          );
+        })
+        .toBe(true);
+      for (const choice of [...(await pannedMenu.getByRole("button").all()), retry]) {
+        const pannedHit = await choice.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+          );
+        });
+        expect(pannedHit).toBe(true);
+      }
+      const pannedChooser = page.waitForEvent("filechooser");
+      await retry.click();
+      await (await pannedChooser).setFiles([]);
+      await page.evaluate(() => {
+        const visual = window.visualViewport!;
+        Reflect.deleteProperty(visual, "height");
+        Reflect.deleteProperty(visual, "offsetTop");
+        Reflect.deleteProperty(visual, "width");
+        Reflect.deleteProperty(visual, "offsetLeft");
+        visual.dispatchEvent(new Event("scroll"));
+      });
+      await expect.poll(async () => (await notice.boundingBox())!.y).toBe(originalNotice.y);
+      const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+      await toolbar.getByRole("button", { name: "挿入", exact: true }).click();
+      const menu = page.getByRole("group", { name: "挿入", exact: true });
+      await expect(menu.getByRole("button")).toHaveCount(3);
+      const close = page.locator(".document-upload-status").getByRole("button", { name: "閉じる" });
+      for (const control of [...(await menu.getByRole("button").all()), retry, close]) {
+        const hit = await control.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+          );
+        });
+        expect(hit).toBe(true);
+      }
+      await retry.evaluate((button) => {
+        for (const type of ["pointerdown", "pointerup", "click"]) {
+          button.addEventListener(
+            type,
+            () => {
+              button.dataset.testPointerPath = [button.dataset.testPointerPath, type]
+                .filter(Boolean)
+                .join(" ");
+            },
+            { once: true },
+          );
+        }
+      });
+      const retryPicker = page.waitForEvent("filechooser");
+      await retry.click();
+      await (await retryPicker).setFiles([]);
+      await expect(retry).toHaveAttribute("data-test-pointer-path", "pointerdown pointerup click");
+      await expect(menu).toBeHidden();
+      await expect(close).toBeVisible();
+
+      await paragraph.click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("/heading-3");
+      await expect(page.getByRole("listbox", { name: "本文コマンド" })).toBeVisible();
+      await page.route("**/api/images", (route) =>
+        route.fulfill({ json: { url: "/test-retried.png" } }),
+      );
+      await page.route("**/test-retried.png", (route) =>
+        route.fulfill({ contentType: "image/png", body: Buffer.from(imageBase64, "base64") }),
+      );
+      const validRetry = page.waitForEvent("filechooser");
+      await retry.click();
+      await (
+        await validRetry
+      ).setFiles({
+        name: "retried.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(imageBase64, "base64"),
+      });
+      await expect(body.locator('img[src="/test-retried.png"]')).toHaveCount(1);
+      await expect(body).toContainText("/heading-3");
+      await expect(page.locator(".document-upload-status")).toHaveCount(0);
+    }
     await expect(figures).toHaveCount(2);
     await expect(page.locator(".document-command-dialog")).toHaveCount(0);
   });
 }
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test("a pending image upload does not take over a later command or keyboard focus", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(75_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  await body.fill("Pending upload anchor");
+  await expect(body.locator("p")).toHaveText("Pending upload anchor");
+  const imageBase64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 4;
+    canvas.height = 4;
+    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const pending = deferred();
+  const respond = deferred();
+  await page.route("**/api/images", async (route) => {
+    pending.resolve();
+    await respond.promise;
+    await route.fulfill({ json: { url: "/test-deferred.png" } });
+  });
+  await page.route("**/test-deferred.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from(imageBase64, "base64") }),
+  );
+  const chooser = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "pending.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(imageBase64, "base64"),
+  });
+  try {
+    await pending.promise;
+    await body.locator("p").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    const pendingDirectives = ["```mermaid", "$$", ":::{dropdown}", ":::{figure}"];
+    for (const [index, directive] of pendingDirectives.entries()) {
+      await page.keyboard.insertText(directive);
+      await expect(body.locator("p").last()).toHaveText(directive);
+      await page.keyboard.press("Enter");
+      const next = `Separate paragraph ${index + 1}`;
+      await page.keyboard.type(next);
+      const paragraphs = await body.locator("p").allTextContents();
+      expect(paragraphs).toEqual(expect.arrayContaining([directive, next]));
+      await page.keyboard.press("Enter");
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.keyboard.type("/heading-3");
+    await expect(page.getByRole("listbox", { name: "本文コマンド" })).toHaveCount(0);
+    await expect(body).toContainText("/heading-3");
+
+    await (await insertControl(page, "リンクを挿入")).click();
+    await expect(page.getByRole("dialog", { name: "リンクを挿入" })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "画像を処理中です" })).toBeVisible();
+
+    const undo = page.getByRole("button", { name: "元に戻す" });
+    await undo.focus();
+    respond.resolve();
+    await expect(body.locator('img[src="/test-deferred.png"]')).toHaveCount(1);
+    await expect(body).toContainText("/heading-3");
+    await expect(undo).toBeFocused();
+    await (await insertControl(page, "リンクを挿入")).click();
+    await expect(page.getByRole("dialog", { name: "リンクを挿入" })).toBeVisible();
+  } finally {
+    respond.resolve();
+  }
+});
+
+test("file selection cannot insert into a different draft revision", async ({ page, baseURL }) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 4;
+    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const data = { name: "stale.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };
+  let requests = 0;
+  await page.route("**/api/images", (route) => {
+    requests++;
+    return route.fulfill({ json: { url: "/test-fresh.png" } });
+  });
+  await page.route("**/test-fresh.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }),
+  );
+  await body.locator("p").last().click();
+  const stale = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  const stalePicker = await stale;
+  // Model an edit on the document while the browser's chooser is pending.
+  await body.fill("A shorter draft");
+  await stalePicker.setFiles(data);
+  await expect(
+    page.getByRole("status").filter({ hasText: "ファイル選択中に本文が変わりました" }),
+  ).toBeVisible();
+  await expect(body).toHaveText("A shorter draft");
+  expect(requests).toBe(0);
+
+  const oldEdit = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  const oldEditPicker = await oldEdit;
+  const modeButton = page
+    .locator(".article-header-edit:visible, .article-sticky-edit:visible")
+    .first();
+  await expect(modeButton).toHaveText("完了");
+  await modeButton.click();
+  await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "view");
+  await expect(modeButton).toHaveText("編集");
+  await modeButton.click();
+  await expect(body).toBeVisible();
+  await oldEditPicker.setFiles(data);
+  await expect(
+    page.getByRole("status").filter({ hasText: "ファイル選択中に編集を終了しました" }),
+  ).toBeVisible();
+  expect(requests).toBe(0);
+  await expect(body).toHaveText("A shorter draft");
+
+  const fresh = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  await (await fresh).setFiles(data);
+  await expect(body.locator('img[src="/test-fresh.png"]')).toHaveCount(1);
+  expect(requests).toBe(1);
+});
+
+test("late image insertion preserves the editor's active bold typing", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 4;
+    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const pending = deferred();
+  const respond = deferred();
+  await page.route("**/api/images", async (route) => {
+    pending.resolve();
+    await respond.promise;
+    await route.fulfill({ json: { url: "/test-bold.png" } });
+  });
+  await page.route("**/test-bold.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }),
+  );
+  await body.locator("p").first().click();
+  const chooser = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "bold-timing.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  try {
+    await pending.promise;
+    const paragraph = body.locator("p").nth(1);
+    await paragraph.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ControlOrMeta+b");
+    respond.resolve();
+    await expect(body.locator('img[src="/test-bold.png"]')).toHaveCount(1);
+    await expect(body).toBeFocused();
+    await page.keyboard.type("Bold after upload");
+    await expect(body.locator("b").filter({ hasText: "Bold after upload" })).toHaveCount(1);
+  } finally {
+    respond.resolve();
+  }
+});

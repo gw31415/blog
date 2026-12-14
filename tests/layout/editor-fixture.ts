@@ -28,3 +28,17 @@ export async function openEditorFixture(page: Page, baseURL: string | undefined)
   });
   await page.goto("/blog/" + draft.id + "?edit=1");
 }
+
+export async function insertControl(page: Page, label: string) {
+  const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+  await expect(toolbar).toBeVisible({ timeout: 45_000 });
+  const toggle = toolbar.getByRole("button", { name: "挿入", exact: true });
+  if (await toggle.isVisible()) {
+    await toggle.click();
+    return page.getByRole("group", { name: "挿入", exact: true }).getByRole("button", {
+      name: label,
+      exact: true,
+    });
+  }
+  return toolbar.getByRole("button", { name: label, exact: true });
+}
