@@ -139,12 +139,13 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
           action &&
           getComputedStyle(root).getPropertyValue("--article-topbar-inactive-actions").trim() ===
             "hidden"
-            ? root.querySelector<HTMLButtonElement>(
+            ? root.querySelector<HTMLElement>(
                 `[data-scroll-actions="${nextPlacement}"] [data-scroll-action="${CSS.escape(action)}"]`,
               )
             : null;
         root.toggleAttribute("data-scrolled", scrolled);
-        if (target && !target.disabled) target.focus({ preventScroll: true });
+        if (target && !(target instanceof HTMLButtonElement && target.disabled))
+          target.focus({ preventScroll: true });
       };
       const scroller = internalScroll ? root : window;
       syncScroll();
@@ -158,7 +159,8 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
       const isIOS =
         /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      if (!internalScroll || !isIOS || !visualViewport) return;
+      if (!visualViewport) return;
+      const trackKeyboard = internalScroll && isIOS;
 
       let previousHeight: number | undefined;
       let previousOffsetTop: number | undefined;
@@ -174,25 +176,57 @@ export const VirtualKeyboardViewport = component$((props: { internalScroll: bool
           animationFrame = 0;
           const wasResized = resized;
           resized = false;
-          const height = visualViewport.height * visualViewport.scale;
+          const actualHeight = visualViewport.height;
+          const height = actualHeight * visualViewport.scale;
           const offsetTop = visualViewport.offsetTop;
           const keyboardOpen = height + 10 < document.documentElement.clientHeight;
-          if (previousHeight !== height) {
-            previousHeight = height;
-            root.style.setProperty("--virtual-keyboard-svh", `${height * 0.01}px`);
+          const focused = root.ownerDocument.activeElement;
+          const notice = focused?.closest(".editor-error");
+          for (const [property, size] of [
+            ["--visual-viewport-height", actualHeight],
+            ["--visual-viewport-notice-top", offsetTop],
+            ["--visual-viewport-width", visualViewport.width],
+            ["--visual-viewport-offset-left", visualViewport.offsetLeft],
+          ] as const) {
+            const value = `${size}px`;
+            if (root.style.getPropertyValue(property) !== value)
+              root.style.setProperty(property, value);
+          }
+          if (trackKeyboard) {
+            if (previousHeight !== height) {
+              previousHeight = height;
+              root.style.setProperty("--virtual-keyboard-svh", `${height * 0.01}px`);
+            }
+
+            if (previousOffsetTop !== offsetTop) {
+              const scrollOffset = offsetTop - (previousOffsetTop ?? offsetTop);
+              previousOffsetTop = offsetTop;
+              if (wasResized && scrollOffset) root.scrollBy(0, scrollOffset);
+              root.style.setProperty("--visual-viewport-offset-top", `${offsetTop}px`);
+            }
+
+            if (keyboardOpen) {
+              root.setAttribute("data-virtual-keyboard-open", "");
+            } else {
+              root.removeAttribute("data-virtual-keyboard-open");
+            }
           }
 
-          if (previousOffsetTop !== offsetTop) {
-            const scrollOffset = offsetTop - (previousOffsetTop ?? offsetTop);
-            previousOffsetTop = offsetTop;
-            if (wasResized && scrollOffset) root.scrollBy(0, scrollOffset);
-            root.style.setProperty("--visual-viewport-offset-top", `${offsetTop}px`);
-          }
-
-          if (keyboardOpen) {
-            root.setAttribute("data-virtual-keyboard-open", "");
-          } else {
-            root.removeAttribute("data-virtual-keyboard-open");
+          if (
+            notice &&
+            root.contains(notice) &&
+            getComputedStyle(notice).display === "none" &&
+            (root.ownerDocument.activeElement === focused ||
+              root.ownerDocument.activeElement === root.ownerDocument.body)
+          ) {
+            const placement = root.hasAttribute("data-scrolled") ? "sticky" : "inline";
+            const row = root.querySelector(`[data-scroll-actions="${placement}"]`);
+            const target = row?.querySelector<HTMLElement>(
+              row.querySelector("[data-save-login]")
+                ? "[data-save-login]"
+                : '[data-scroll-action="retry"]',
+            );
+            target?.focus({ preventScroll: true });
           }
         });
       };

@@ -95,7 +95,7 @@ const editorChromeStyles = css`
        エラー通知
        ───────────────────────────── */
 
-  & .editor-error {
+  & .editor-error-space {
     z-index: 45;
     --editor-error-clearance: calc(
       max(
@@ -104,17 +104,35 @@ const editorChromeStyles = css`
         ) +
         6px
     );
+    --editor-error-top: max(
+      var(--visual-viewport-notice-top, 0px) + 6px,
+      var(--virtual-keyboard-origin, 0px) + var(--editor-error-clearance)
+    );
     position: fixed;
-    top: calc(var(--virtual-keyboard-origin, 0px) + var(--editor-error-clearance));
+    top: var(--editor-error-top);
+    left: max(env(safe-area-inset-left), var(--visual-viewport-offset-left, 0px) + 14px);
+    right: max(
+      env(safe-area-inset-right),
+      100vw - var(--visual-viewport-offset-left, 0px) - var(--visual-viewport-width, 100vw) + 14px
+    );
+    block-size: max(
+      0px,
+      var(--visual-viewport-notice-top, 0px) + var(--visual-viewport-height, 100svh) -
+        var(--editor-error-top) - var(--virtual-keyboard-bottom-height, 0px) - 6px
+    );
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+    container: save-notice / size;
+    font: var(--small-size) / 1.5 var(--sans);
+    pointer-events: none;
+  }
+  & .editor-error {
     display: flex;
     flex-direction: column;
-    max-block-size: max(
-      0px,
-      100 * var(--virtual-keyboard-svh, 1svh) - var(--editor-error-clearance) -
-        var(--virtual-keyboard-bottom-height, 0px) - 6px
-    );
-    right: max(14px, env(safe-area-inset-right));
-    max-width: min(360px, calc(100vw - 28px));
+    max-block-size: 100%;
+    max-inline-size: min(360px, 100%);
+    pointer-events: auto;
     margin: 0;
     padding: 9px 12px;
     color: var(--ink);
@@ -124,6 +142,14 @@ const editorChromeStyles = css`
     box-shadow: 4px 4px 0 var(--chrome-shadow);
     font: var(--small-size) / 1.5 var(--sans);
     text-align: start;
+  }
+
+  /* Below one reachable footer, leave the status and recovery actions in the header. */
+  @container save-notice (block-size < calc(max(44px, 1.5em) + 24px)) or
+    (inline-size < calc(3em + 48px)) {
+    & .editor-error {
+      display: none;
+    }
   }
 
   & .editor-error > p {

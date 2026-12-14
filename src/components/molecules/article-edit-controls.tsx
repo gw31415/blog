@@ -65,6 +65,19 @@ export const ArticleEditControls = component$(
                           ? "要ログイン"
                           : "下書き保存済み"}
               </span>
+              {props.saveState === "auth" && (
+                // ページと入力を残したままログインし、戻って再試行できる。
+                <a
+                  class="article-draft-action"
+                  data-save-login
+                  data-scroll-action="login"
+                  href="/auth/login"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  ログイン
+                </a>
+              )}
               {retry && (
                 <button
                   type="button"
@@ -163,7 +176,7 @@ const styles = css`
     white-space: nowrap;
   }
   /* The error label itself is also the retry target; the icon does not add a row. */
-  & > .article-save-state:has(.article-save-retry) {
+  & > .article-save-state:has(.article-save-retry):not(:has([data-save-login])) {
     padding-inline-end: 1.35em;
   }
   & > .article-save-state > .article-save-retry {
@@ -175,6 +188,30 @@ const styles = css`
     padding: 0;
   }
 
+  & > .article-save-state:has([data-save-login]) {
+    & > [data-save-status] {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & > [data-save-login] {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: var(--article-topbar-touch-size);
+      padding: 0;
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+    }
+    & > .article-save-retry {
+      position: relative;
+      inset: auto;
+      min-inline-size: var(--article-topbar-touch-size);
+      justify-content: center;
+    }
+  }
   & > .article-save-state::after {
     content: "";
     position: absolute;

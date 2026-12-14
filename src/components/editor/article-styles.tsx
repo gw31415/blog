@@ -140,6 +140,9 @@ const articleShellStyles = css`
       --article-topbar-inactive-actions: hidden;
       --article-topbar-active-actions: visible;
     }
+    &:has([data-save-login]):not(:has([data-restore-backup] ~ .article-save-state)) {
+      --article-topbar-action-gap: 0.75em;
+    }
     &:has([data-restore-backup] ~ .article-save-state) {
       --article-topbar-wrap: wrap;
       --article-topbar-brand-basis: 100%;

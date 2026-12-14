@@ -332,12 +332,15 @@ for (const width of [1280, 390, 320]) {
         });
       }
       let failedSaves = 0;
+      let failureStatus = 500;
       const firstError = deferred();
+      const keyboardRetryError = deferred();
       await page.route(`**/api/posts/${id}`, async (route) => {
         failedSaves++;
         if (failedSaves === 1) await firstError.promise;
+        if (width === 390 && failedSaves === 3) await keyboardRetryError.promise;
         return route.fulfill({
-          status: 500,
+          status: failureStatus,
           contentType: "application/json",
           body: JSON.stringify({
             message:
@@ -377,19 +380,42 @@ for (const width of [1280, 390, 320]) {
           await expectAlertJustBelowInlineTargets(page, enlargedHitBottom);
           await page.screenshot({ path: `.cache/draft-inline-long-error-${viewportWidth}.png` });
         }
+        const inlineRetry = page.locator(".article-topbar").getByRole("button", { name: "再試行" });
+        const lowerTarget = (await inlineRetry.boundingBox())!;
+        await page.touchscreen.tap(
+          lowerTarget.x + lowerTarget.width / 2,
+          lowerTarget.y + lowerTarget.height / 2 + 21,
+        );
+        await expect.poll(() => failedSaves).toBe(2);
+        await expect(state).toHaveText("保存失敗");
+
         const scroller = page.locator("[data-internal-scroll]");
         await scroller.evaluate((element) => {
           element.scrollTop = 20;
         });
         const sticky = page.locator("[data-site-header]");
+        const stickyState = sticky.locator("[data-save-status]");
+        const stickyRetry = sticky.getByRole("button", { name: "再試行" });
+        const publish = page.getByRole("button", { name: "公開に反映する前に確認" });
         await expect(sticky).toHaveCSS("opacity", "1");
         await expect(page.getByRole("button", { name: "再試行" })).toHaveCount(1);
+        await expect(publish).toHaveCount(1);
         await expectHeaderActionsUnobstructed(page, true, false);
-        await scroller.evaluate((element) => {
-          element.scrollTop = 0;
-        });
-        await expect(sticky).toHaveCSS("opacity", "0");
-        await expectHeaderActionsUnobstructed(page, false, false);
+        await stickyRetry.focus();
+        await page.keyboard.press("Enter");
+        try {
+          await expect(stickyState).toHaveText("保存中…");
+          await expect(stickyRetry).toBeFocused();
+          await expect(stickyRetry).toHaveAttribute("aria-disabled", "true");
+          await expect(publish).toHaveCount(1);
+          await page.keyboard.press("Enter");
+          await expect.poll(() => failedSaves).toBe(3);
+        } finally {
+          keyboardRetryError.resolve();
+        }
+        await expect(stickyState).toHaveText("保存失敗");
+        await expect(stickyRetry).toBeFocused();
+        await expect(publish).toHaveCount(1);
       }
       if (width === 320) {
         const notice = page.locator(".editor-error");
@@ -429,17 +455,26 @@ for (const width of [1280, 390, 320]) {
         const viewportSize = await page.evaluate(() => window.visualViewport!.height);
         const field = page.locator('[data-article-field="title"]');
         await field.evaluate((element) => element.focus({ preventScroll: true }));
-        const setViewport = async (height: number, top: number) => {
+        const setViewport = async (
+          height: number,
+          top: number,
+          visualWidth = 320,
+          left = 0,
+          scale = 1,
+        ) => {
           await page.evaluate(
-            ([viewportHeight, viewportTop]) => {
+            ([vvHeight, vvTop, vvWidth, vvLeft, vvScale]) => {
               const viewport = window.visualViewport!;
               Object.defineProperties(viewport, {
-                height: { configurable: true, get: () => viewportHeight },
-                offsetTop: { configurable: true, get: () => viewportTop },
+                height: { configurable: true, get: () => vvHeight },
+                offsetTop: { configurable: true, get: () => vvTop },
+                width: { configurable: true, get: () => vvWidth },
+                offsetLeft: { configurable: true, get: () => vvLeft },
+                scale: { configurable: true, get: () => vvScale },
               });
               viewport.dispatchEvent(new Event("resize"));
             },
-            [height, top],
+            [height, top, visualWidth, left, scale],
           );
         };
         await setViewport(260, 100);
@@ -469,6 +504,42 @@ for (const width of [1280, 390, 320]) {
         await expect.poll(() => failedSaves).toBe(2);
         await expect(sticky.locator("[data-save-status]")).toHaveText("保存失敗");
         await expect(notice).toBeVisible();
+
+        // The scroller uses normalized CSS size, but the notice must fit the actual panned view.
+        await setViewport(250, 100, 230, 60, 1.5);
+        await expect.poll(async () => (await scroller.boundingBox())!.height).toBe(375);
+        const panned = (await notice.boundingBox())!;
+        expect(panned.x).toBeGreaterThanOrEqual(60);
+        expect(panned.x + panned.width).toBeLessThanOrEqual(290);
+        expect(panned.y).toBeGreaterThanOrEqual(100);
+        expect(panned.y + panned.height).toBeLessThanOrEqual(350);
+        await close.focus();
+        await setViewport(150, 100, 230, 60, 1.5);
+        await expect(notice).toBeHidden();
+        await expect(retry).toBeFocused();
+        failureStatus = 401;
+        await page.keyboard.press("Enter");
+        await expect(sticky.locator("[data-save-status]")).toHaveText("要ログイン");
+        await expect(notice).toBeHidden();
+        const login = sticky.getByRole("link", { name: "ログイン" });
+        await expect(login).toHaveAttribute("href", "/auth/login");
+        await expect(login).toHaveAttribute("target", "_blank");
+        await expect(login).toBeVisible();
+        expect(
+          await login.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(
+              el.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2),
+            );
+          }),
+        ).toBe(true);
+
+        await setViewport(260, 100);
+        await expect(notice).toBeVisible();
+        failureStatus = 500;
+        await retry.tap();
+        await expect.poll(() => failedSaves).toBe(4);
+        await expect(sticky.locator("[data-save-status]")).toHaveText("保存失敗");
         await setViewport(viewportSize, 0);
         await expect(scroller).not.toHaveAttribute("data-virtual-keyboard-open");
         await expect.poll(async () => (await notice.boundingBox())!.y).toBe(ordinaryNoticeTop);
@@ -490,21 +561,33 @@ for (const width of [1280, 390, 320]) {
         await retryResponse.promise;
         await route.continue();
       });
-      const retry = page.locator(".article-topbar").getByRole("button", { name: "再試行" });
-      if (width === 390) {
-        // Exercise the lower edge of the actual touch target while the long error is visible.
-        const box = (await retry.boundingBox())!;
-        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2 + 21);
-      } else if (width === 320) await retry.tap();
-      else await retry.click();
+      const activeBar = page.locator(width === 390 ? "[data-site-header]" : ".article-topbar");
+      const retry = activeBar.getByRole("button", { name: "再試行" });
+      const activeState = activeBar.locator("[data-save-status]");
+      const publish = page.getByRole("button", { name: "公開に反映する前に確認" });
+      if (width <= 390) {
+        await retry.focus();
+        await page.keyboard.press("Enter");
+      } else await retry.click();
       try {
-        await expect(state).toHaveAttribute("data-save-state", "saving");
+        await expect(activeState).toHaveAttribute("data-save-state", "saving");
         sameLayout(failedLayout, await layout(page));
+        if (width <= 390) {
+          await expect(retry).toBeFocused();
+          await expect(publish).toHaveCount(1);
+        }
+        if (width === 390) await publish.focus();
       } finally {
         retryResponse.resolve();
       }
-      await expect(state).toHaveText("下書き保存済み");
+      await expect(activeState).toHaveText("下書き保存済み");
       sameLayout(failedLayout, await layout(page));
+      if (width === 320)
+        await expect(activeBar.getByRole("button", { name: "完了" })).toBeFocused();
+      if (width === 390) {
+        await expect(publish).toHaveCount(1);
+        await expect(publish).toBeFocused();
+      }
       await page.unroute(routePattern);
       expect((await editorState(page)).dirty).toBe(false);
       const savedDraft = await remote("get_post", { identifier: id });

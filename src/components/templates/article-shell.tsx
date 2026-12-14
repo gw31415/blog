@@ -933,23 +933,19 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           />
         )}
         {ui.error && ui.error !== ui.dismissedError && (
-          <div q:slot="overlay" class="editor-error" role="alert">
-            <p tabIndex={0}>{ui.error}</p>
-            <div class="editor-error-actions">
-              {ui.saveState === "auth" && (
-                // 入力を残したまま別のタブでログインし、戻って「再試行」を押す。
-                <a href="/auth/login" target="_blank" rel="noopener">
-                  ログイン
-                </a>
-              )}
-              <button
-                type="button"
-                onClick$={() => {
-                  ui.dismissedError = ui.error;
-                }}
-              >
-                閉じる
-              </button>
+          <div q:slot="overlay" class="editor-error-space">
+            <div class="editor-error" role="alert">
+              <p tabIndex={0}>{ui.error}</p>
+              <div class="editor-error-actions">
+                <button
+                  type="button"
+                  onClick$={() => {
+                    ui.dismissedError = ui.error;
+                  }}
+                >
+                  閉じる
+                </button>
+              </div>
             </div>
           </div>
         )}
