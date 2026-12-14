@@ -997,28 +997,29 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         },
       );
     }
+    const mediaTarget = id === "edit-element" ? ancestor(editor, ["image", "figure"]) : null;
     if (
       id === "image" ||
       id === "figure" ||
-      (id === "edit-element" && ["image", "figure"].includes(selected?.node.type.name ?? ""))
+      mediaTarget
     ) {
-      const figure = id === "figure" || selected?.node.type.name === "figure";
+      const figure = id === "figure" || mediaTarget?.node.type.name === "figure";
       fields(
         figure ? "図" : "画像",
         [
-          { name: "src", label: "画像URL", value: String(selected?.node.attrs.src ?? "") },
+          { name: "src", label: "画像URL", value: String(mediaTarget?.node.attrs.src ?? "") },
           {
             name: "alt",
             label: "alt（空欄は明示的な空文字）",
-            value: String(selected?.node.attrs.alt ?? ""),
+            value: String(mediaTarget?.node.attrs.alt ?? ""),
           },
           ...(figure
             ? [
                 {
                   name: "caption",
                   label: "キャプション（インラインMarkdown）",
-                  value: selected
-                    ? documentMarkdown({ type: "doc", content: selected.node.toJSON().content })
+                  value: mediaTarget
+                    ? documentMarkdown({ type: "doc", content: mediaTarget.node.toJSON().content })
                     : "",
                 },
               ]
@@ -1026,18 +1027,18 @@ export function createCommandPalette(editor: Editor, postId?: string) {
                 {
                   name: "title",
                   label: "画像title",
-                  value: String(selected?.node.attrs.title ?? ""),
+                  value: String(mediaTarget?.node.attrs.title ?? ""),
                 },
                 {
                   name: "href",
                   label: "外側リンクURL",
-                  value: selected?.node.marks.find((m) => m.type.name === "link")?.attrs.href ?? "",
+                  value: mediaTarget?.node.marks.find((m) => m.type.name === "link")?.attrs.href ?? "",
                 },
                 {
                   name: "linkTitle",
                   label: "外側リンクtitle",
                   value:
-                    selected?.node.marks.find((m) => m.type.name === "link")?.attrs.title ?? "",
+                    mediaTarget?.node.marks.find((m) => m.type.name === "link")?.attrs.title ?? "",
                 },
               ]),
         ],
@@ -1064,23 +1065,30 @@ export function createCommandPalette(editor: Editor, postId?: string) {
             : {
                 type: "image",
                 attrs: { src: v.src, alt: v.alt, title: v.title || null },
-                marks: v.href
-                  ? [{ type: "link", attrs: { href: v.href, title: v.linkTitle || null } }]
-                  : [],
+                marks: [
+                  ...(mediaTarget?.node.marks
+                    .filter((mark) => mark.type.name !== "link")
+                    .map((mark) => mark.toJSON()) ?? []),
+                  ...(v.href
+                    ? [{ type: "link", attrs: { href: v.href, title: v.linkTitle || null } }]
+                    : []),
+                ],
               };
-          return selected
+          return mediaTarget
             ? editor.commands.insertContentAt(
-                { from: selected.pos, to: selected.pos + selected.node.nodeSize },
+                { from: mediaTarget.pos, to: mediaTarget.pos + mediaTarget.node.nodeSize },
                 node,
               )
-            : insert(node);
+            : editor.state.selection instanceof NodeSelection
+              ? editor.commands.insertContentAt(editor.state.selection.to, node)
+              : insert(node);
         },
       );
-      if (selected) {
+      if (mediaTarget) {
         const replaceButton = document.createElement("button");
         replaceButton.type = "button";
         replaceButton.textContent = "画像ファイルを差し替え";
-        replaceButton.addEventListener("click", () => chooseImage(selected.pos));
+        replaceButton.addEventListener("click", () => chooseImage(mediaTarget.pos));
         dialog?.querySelector("form")?.appendChild(replaceButton);
       }
       return;
