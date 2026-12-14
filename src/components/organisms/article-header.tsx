@@ -146,6 +146,7 @@ export function BlogHeader(props: BlogHeaderProps) {
                 <button
                   type="button"
                   class="publication-status-button"
+                  aria-haspopup={props.editable ? "dialog" : undefined}
                   disabled={!props.editable}
                   aria-label={
                     props.editable

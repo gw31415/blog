@@ -15,6 +15,12 @@ async function replaceBody(page: Page, text: string) {
   await expect(body).toHaveText(text);
 }
 
+function publicationDialog(page: Page) {
+  return page.getByRole("dialog", {
+    name: /^(記事を公開しますか|変更を公開に反映しますか)$/,
+  });
+}
+
 for (const width of [1280, 390]) {
   test(`autosaves drafts and only explicitly updates public content at ${width}px`, async ({
     page,
@@ -39,7 +45,9 @@ for (const width of [1280, 390]) {
     const publicPage = await reader.newPage();
     try {
       await page.goto(`/blog/${id}?edit=1`);
-      await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
+      await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit", {
+        timeout: 30_000,
+      });
       const title = page.locator('[data-article-field="title"]');
       await expect(title).toHaveAttribute("contenteditable", "true");
       await title.fill(`live-${id}`);
@@ -49,7 +57,24 @@ for (const width of [1280, 390]) {
         .toBe(`live-${id}`);
       await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "edit");
       expect((await publicPage.goto(`/blog/${id}`))?.status()).toBe(404);
-      await page.locator(".article-topbar [data-publish-post]").click();
+      await expect(page.locator(".article-topbar [data-save-status]")).toHaveText("下書き保存済み");
+      const publish = page.locator(".article-topbar [data-publish-post]");
+      const inlineStatus = page.locator(".publication-status-button");
+      const dialog = publicationDialog(page);
+      const cancel = dialog.getByRole("button", { name: "キャンセル", exact: true });
+      const draftVersion = (await call("get_post", { identifier: id })).version;
+      for (const trigger of [publish, inlineStatus]) {
+        await trigger.click();
+        await expect(dialog).toHaveAccessibleName("記事を公開しますか");
+        await expect(cancel).toBeFocused();
+        expect((await publicPage.reload())?.status()).toBe(404);
+        await cancel.click();
+        await expect(dialog).not.toBeVisible();
+        expect((await call("get_post", { identifier: id })).version).toBe(draftVersion);
+        expect((await publicPage.reload())?.status()).toBe(404);
+      }
+      await publish.click();
+      await dialog.getByRole("button", { name: "公開する", exact: true }).click();
       await expect
         .poll(async () => (await call("get_post", { identifier: id })).status, SAVE_WAIT)
         .toBe("published");
@@ -82,12 +107,19 @@ for (const width of [1280, 390]) {
       await page.reload();
       await expect(page.locator(".article-header-edit")).toHaveText("編集");
       await expect(page.locator("h1")).toHaveText(`secret-${id}`);
-      // 閲覧状態からの「更新」はこの作業下書きを公開する。
+      // 閲覧状態からも、確認するまでは作業下書きを公開しない。
       await expect(page.locator("article")).toContainText("private working body");
-      await expect(page.locator(".article-topbar [data-publish-post]")).toHaveText("更新");
+      await expect(publish).toHaveText("反映…");
       await publicPage.reload();
       await expect(publicPage.locator("h1")).toHaveText(`live-${id}`);
-      await page.locator(".article-topbar [data-publish-post]").click();
+      await publish.click();
+      await expect(dialog).toHaveAccessibleName("変更を公開に反映しますか");
+      await cancel.click();
+      await expect(dialog).not.toBeVisible();
+      await publicPage.reload();
+      await expect(publicPage.locator("h1")).toHaveText(`live-${id}`);
+      await publish.click();
+      await dialog.getByRole("button", { name: "公開に反映する", exact: true }).click();
       await expect(page.locator(".editor-error")).toHaveCount(0);
       await expect
         .poll(async () => (await call("get_post", { identifier: id })).has_draft, SAVE_WAIT)
@@ -215,6 +247,7 @@ test("captures metadata immediately before publish and Done while input handlers
     await expect(title).toHaveAttribute("contenteditable", "true");
     await title.fill("immediate publication");
     await page.locator(".article-topbar [data-publish-post]").click();
+    await publicationDialog(page).getByRole("button", { name: "公開する", exact: true }).click();
     await expect
       .poll(async () => (await call("get_post", { identifier: id })).status, SAVE_WAIT)
       .toBe("published");

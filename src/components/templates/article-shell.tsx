@@ -543,6 +543,9 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
   const editorMount = useSignal<HTMLElement>();
   const formattingToolbar = useSignal<HTMLElement>();
   const history = useSignal({ undo: false, redo: false });
+  const publishDialog = useSignal<HTMLDialogElement>();
+  const publishError = useSignal("");
+  const publishIntent = useSignal<"draft" | "published">();
   const unpublishDialog = useSignal<HTMLDialogElement>();
   const unpublishError = useSignal("");
   const restoreDialog = useSignal<HTMLDialogElement>();
@@ -639,14 +642,32 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
       if (beforeCapture) throw error;
     }
   });
+  const openPublish$ = $(async () => {
+    const canOpen = () => !ui.publishing && ui.mode !== "loading" && !publishDialog.value?.open;
+    if (!canOpen()) return;
+    const intent = ui.status;
+    publishIntent.value = intent;
+    publishError.value = "";
+    // showModal immediately announces the dialog's name; let the intent-specific copy render first.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    if (!canOpen() || ui.status !== intent) return;
+    publishDialog.value?.showModal();
+  });
   const publish$ = $(async () => {
-    if (ui.publishing || ui.mode === "loading") return;
+    if (ui.publishing || ui.mode === "loading" || !publishDialog.value?.open) return;
+    publishError.value = "";
+    if (publishIntent.value !== ui.status) {
+      publishError.value = "公開状態が変わりました。キャンセルして、もう一度お試しください。";
+      return;
+    }
     ui.publishing = true;
     try {
       await saveDraft$("publish");
     } finally {
       ui.publishing = false;
     }
+    if (ui.error) publishError.value = ui.error;
+    else publishDialog.value?.close();
   });
   const openRestore$ = $(() => restoreDialog.value?.showModal());
   const restoreBackup$ = $(async () => {
@@ -713,7 +734,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               hasDraft={ui.hasDraft}
               saveState={ui.saveState}
               restorable={ui.restorable}
-              onPublish$={publish$}
+              onPublish$={openPublish$}
               onRetry$={$(() => saveDraft$())}
               onRestore$={openRestore$}
               onEditIntent$={preloadEditor$}
@@ -741,7 +762,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
                 hasDraft={ui.hasDraft}
                 saveState={ui.saveState}
                 restorable={ui.restorable}
-                onPublish$={publish$}
+                onPublish$={openPublish$}
                 onRetry$={$(() => saveDraft$())}
                 onRestore$={openRestore$}
                 onEditIntent$={preloadEditor$}
@@ -767,7 +788,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
               if (ui.status === "published") {
                 unpublishError.value = "";
                 unpublishDialog.value?.showModal();
-              } else if (ui.status === "draft") await publish$();
+              } else if (ui.status === "draft") await openPublish$();
             })}
             onDateInput$={$((value) => {
               if (value) ui.publishedAt = value;
@@ -858,6 +879,25 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
           error=""
           onConfirm$={restoreBackup$}
           onSecondary$={discardBackup$}
+        />
+      )}
+      {props.canEdit !== false && (
+        <ConfirmationDialog
+          id="publish"
+          dialog={publishDialog}
+          title={
+            publishIntent.value === "published" ? "変更を公開に反映しますか" : "記事を公開しますか"
+          }
+          subject={ui.title || "無題"}
+          description={
+            publishIntent.value === "published"
+              ? "読者に見える記事を、現在の編集内容に置き換えます。"
+              : "記事が読者から見えるようになります。"
+          }
+          confirmLabel={publishIntent.value === "published" ? "公開に反映する" : "公開する"}
+          busy={ui.publishing}
+          error={publishError.value}
+          onConfirm$={publish$}
         />
       )}
       {props.canEdit !== false && (

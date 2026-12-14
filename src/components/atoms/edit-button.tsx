@@ -38,12 +38,12 @@ const editButtonStyles = css`
   align-items: center;
   justify-content: center;
   flex: none;
-  color: var(--muted);
+  color: var(--ink);
   border: 0;
   background: transparent;
   font-family: inherit;
   font-size: inherit;
-  font-weight: inherit;
+  font-weight: 600;
   line-height: inherit;
   cursor: pointer;
   touch-action: manipulation;
