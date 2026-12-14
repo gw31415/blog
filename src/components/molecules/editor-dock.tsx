@@ -118,8 +118,14 @@ export const EditorDock = component$(
           fitMenu();
           if (focusFirst) focusItem(items[0]);
         };
+        const article = dock.closest("[data-qstyle-boundary]");
         const inside = (target: EventTarget | null) =>
-          target instanceof Node && (insert.contains(target) || toggle.contains(target));
+          target instanceof Node &&
+          (insert.contains(target) ||
+            toggle.contains(target) ||
+            (target instanceof Element &&
+              !!target.closest(".document-upload-status") &&
+              !!article?.contains(target)));
         const paletteOpening = () => close();
         const clickToggle = (event: MouseEvent) => {
           if (insert.hidden) open(event.detail === 0);

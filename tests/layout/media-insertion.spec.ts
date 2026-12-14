@@ -150,7 +150,29 @@ for (const width of [1280, 390]) {
       await (await retryPicker).setFiles([]);
       await expect(menu).toBeHidden();
       await expect(close).toBeVisible();
-      await close.click();
+
+      await paragraph.click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("/heading-3");
+      await expect(page.getByRole("listbox", { name: "本文コマンド" })).toBeVisible();
+      await page.route("**/api/images", (route) =>
+        route.fulfill({ json: { url: "/test-retried.png" } }),
+      );
+      await page.route("**/test-retried.png", (route) =>
+        route.fulfill({ contentType: "image/png", body: Buffer.from(imageBase64, "base64") }),
+      );
+      const validRetry = page.waitForEvent("filechooser");
+      await retry.click();
+      await (
+        await validRetry
+      ).setFiles({
+        name: "retried.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(imageBase64, "base64"),
+      });
+      await expect(body.locator('img[src="/test-retried.png"]')).toHaveCount(1);
+      await expect(body).toContainText("/heading-3");
       await expect(page.locator(".document-upload-status")).toHaveCount(0);
     }
     await expect(figures).toHaveCount(2);
@@ -225,4 +247,45 @@ test("a pending image upload does not take over a later command or keyboard focu
   } finally {
     respond.resolve();
   }
+});
+
+test("file selection cannot insert into a different draft revision", async ({ page, baseURL }) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 4;
+    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const data = { name: "stale.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };
+  let requests = 0;
+  await page.route("**/api/images", (route) => {
+    requests++;
+    return route.fulfill({ json: { url: "/test-fresh.png" } });
+  });
+  await page.route("**/test-fresh.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }),
+  );
+  await body.locator("p").last().click();
+  const stale = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  const stalePicker = await stale;
+  // Model an edit on the document while the browser's chooser is pending.
+  await body.fill("A shorter draft");
+  await stalePicker.setFiles(data);
+  await expect(
+    page.getByRole("status").filter({ hasText: "ファイル選択中に本文が変わりました" }),
+  ).toBeVisible();
+  await expect(body).toHaveText("A shorter draft");
+  expect(requests).toBe(0);
+
+  const fresh = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  await (await fresh).setFiles(data);
+  await expect(body.locator('img[src="/test-fresh.png"]')).toHaveCount(1);
+  expect(requests).toBe(1);
 });

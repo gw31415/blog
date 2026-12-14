@@ -605,11 +605,15 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   retryUpload.dataset.uploadPrimary = "";
   retryUpload.textContent = "画像を選び直す";
   let retrySelection: (() => void) | undefined;
-  retryUpload.addEventListener("click", () => retrySelection?.());
+  retryUpload.addEventListener("click", () => {
+    editingViewport?.dispatchEvent(new Event(EDITOR_PALETTE_OPEN));
+    retrySelection?.();
+  });
   const dismissUpload = document.createElement("button");
   dismissUpload.type = "button";
   dismissUpload.textContent = "閉じる";
   dismissUpload.addEventListener("click", () => {
+    editingViewport?.dispatchEvent(new Event(EDITOR_PALETTE_OPEN));
     clearUploadNotice();
     editor.view.dom.focus({ preventScroll: true });
   });
@@ -626,11 +630,15 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       return;
     }
     showUploadNotice();
+    if (position < 0 || position > editor.state.doc.content.size) {
+      uploadStatus.textContent = "画像を入れる位置が変わりました。本文で位置を選び直してください";
+      uploadActions.appendChild(dismissUpload);
+      return;
+    }
     if (!postId) {
       uploadStatus.textContent = "記事を作成してから画像を追加してください";
       return;
     }
-    uploading = true;
     // The upload owns only the slash already associated with its picker.
     let uploadSlash = requestedSlash;
     const uploadSlashText = requestedSlash
@@ -665,6 +673,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       }
     };
     editor.on("transaction", mapPosition);
+    uploading = true;
     retryUpload.remove();
     dismissUpload.remove();
     retrySelection = undefined;
@@ -675,7 +684,16 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           uploadStatus.textContent = message;
         });
         if (editor.isDestroyed) return;
+        if (editor.view.composing) {
+          uploadStatus.textContent = "入力の確定後に画像を挿入します…";
+          const deadline = Date.now() + 15_000;
+          while (!editor.isDestroyed && editor.view.composing && Date.now() < deadline)
+            await new Promise<void>((resolve) => setTimeout(resolve, 50));
+          if (editor.isDestroyed) return;
+          if (editor.view.composing) throw new Error("変換を確定してから画像を選び直してください");
+        }
         resumeCursor = editor.state.selection.getBookmark();
+        const storedMarks = editor.state.storedMarks;
         try {
           editor.view.dispatch(
             closeHistory(editor.state.tr.setSelection(bookmark.resolve(editor.state.doc))),
@@ -720,8 +738,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           if (resumeCursor && !editor.isDestroyed) {
             const selection = resumeCursor.resolve(editor.state.doc);
             resumeCursor = undefined;
-            if (!selection.eq(editor.state.selection))
-              editor.view.dispatch(editor.state.tr.setSelection(selection));
+            if (!selection.eq(editor.state.selection) || editor.state.storedMarks !== storedMarks)
+              editor.view.dispatch(
+                editor.state.tr.setSelection(selection).setStoredMarks(storedMarks),
+              );
           }
         }
       }
@@ -768,9 +788,12 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     slash = null;
     void uploadImages(files, editor.state.selection.from);
   };
-  const chooseImage = (replacePosition?: number, insertionPosition = saved.from) => {
+  const chooseImage = (
+    replacePosition?: number,
+    insertionPosition = saved.from,
+    requestedSlash: typeof slash = null,
+  ) => {
     const origin = editor.state.doc;
-    const requestedSlash = slash;
     slash = null;
     close();
     const input = document.createElement("input");
@@ -779,13 +802,21 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     input.multiple = replacePosition === undefined;
     input.addEventListener("change", () => {
       const files = Array.from(input.files ?? []);
-      if (files.length)
-        void uploadImages(
-          files,
-          replacePosition ?? insertionPosition,
-          replacePosition !== undefined,
-          editor.state.doc === origin ? requestedSlash : null,
-        );
+      if (!files.length || editor.isDestroyed) return;
+      if (editor.state.doc !== origin) {
+        showUploadNotice();
+        uploadStatus.textContent =
+          "ファイル選択中に本文が変わりました。本文で位置を決めて選び直してください";
+        retryUpload.remove();
+        uploadActions.appendChild(dismissUpload);
+        return;
+      }
+      void uploadImages(
+        files,
+        replacePosition ?? insertionPosition,
+        replacePosition !== undefined,
+        requestedSlash,
+      );
     });
     input.click();
   };
@@ -1162,7 +1193,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       return;
     }
     if (id === "upload-image") {
-      chooseImage();
+      chooseImage(undefined, saved.from, slash);
       return;
     }
     commit(() => {
