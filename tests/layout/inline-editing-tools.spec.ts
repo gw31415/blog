@@ -101,3 +101,48 @@ for (const width of [1280, 390]) {
     await expect(page.getByText("未確定のまま下書き保存", { exact: true })).toHaveCount(0);
   });
 }
+
+test("canceling a link update leaves the caret inside the formatted link", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  await body.fill("abcdef");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("ControlOrMeta+b");
+  const form = page.getByRole("dialog", { name: "リンクを挿入" });
+  await (await insertControl(page, "リンクを挿入")).click();
+  const href = "https://example.com/caret-link";
+  await form.getByLabel("URL").fill(href);
+  await form.getByRole("button", { name: "適用", exact: true }).click();
+
+  const link = body.locator(`a[href="${href}"]`);
+  await expect(link).toHaveText("abcdef");
+  await expect(body.locator("b")).toHaveText("abcdef");
+  const setCaret = async (offset: number) => {
+    await page.keyboard.press("Home");
+    for (let i = 0; i < offset; i++) await page.keyboard.press("ArrowRight");
+  };
+  await setCaret(3);
+  await (await insertControl(page, "リンクを挿入")).click();
+  await expect(form.getByLabel("文章")).toHaveValue("abcdef");
+  await form.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText("X");
+  await expect(link).toHaveText("abcXdef");
+  await expect(body.locator("b")).toHaveText("abcXdef");
+
+  await setCaret(2);
+  await (await insertControl(page, "リンクを挿入")).click();
+  await expect(form.getByLabel("文章")).toHaveValue("abcXdef");
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText("Y");
+  await expect(link).toHaveText("abYcXdef");
+  await expect(body.locator("b")).toHaveText("abYcXdef");
+});

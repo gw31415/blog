@@ -6,7 +6,7 @@ import { createRenderSourceDialog } from "./render-source-dialog";
 import { closeHistory } from "@tiptap/pm/history";
 import { documentMarkdown } from "./document-markdown";
 import { parseArticleMarkdown } from "./markdown";
-import { Extension, type Editor, type JSONContent } from "@tiptap/core";
+import { Extension, getMarkRange, type Editor, type JSONContent } from "@tiptap/core";
 import { Plugin, TextSelection, NodeSelection } from "@tiptap/pm/state";
 import { CONTENT_SCHEMA_VERSION, normalizeDocument, safeUrl } from "../../content/document";
 
@@ -966,13 +966,16 @@ export function createCommandPalette(editor: Editor, postId?: string) {
               }),
       );
     if (id === "link") {
-      if (!restore()) return;
-      if (editor.state.selection.empty && editor.isActive("link")) {
-        editor.commands.extendMarkRange("link");
-        saved = editor.state.selection;
-      }
-      const originalText = editor.state.doc.textBetween(saved.from, saved.to, " ");
+      const { doc, schema } = editor.state;
+      if (saved.$from.doc !== doc) return;
       const existing = editor.getAttributes("link");
+      const markRange =
+        saved.empty && editor.isActive("link")
+          ? getMarkRange(saved.$from, schema.marks.link)
+          : undefined;
+      // Prefill the existing link without replacing the real caret on Cancel or Escape.
+      if (markRange) saved = TextSelection.create(doc, markRange.from, markRange.to);
+      const originalText = doc.textBetween(saved.from, saved.to, " ");
       return fields(
         "リンクを挿入",
         [
