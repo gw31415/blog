@@ -307,10 +307,14 @@ test("file selection cannot insert into a different draft revision", async ({ pa
   const oldEdit = page.waitForEvent("filechooser");
   await (await insertControl(page, "画像をアップロード")).click();
   const oldEditPicker = await oldEdit;
-  await page.locator(".article-header-edit").click();
+  const modeButton = page
+    .locator(".article-header-edit:visible, .article-sticky-edit:visible")
+    .first();
+  await expect(modeButton).toHaveText("完了");
+  await modeButton.click();
   await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "view");
-  await expect(page.locator(".article-header-edit")).toHaveText("編集");
-  await page.locator(".article-header-edit").click();
+  await expect(modeButton).toHaveText("編集");
+  await modeButton.click();
   await expect(body).toBeVisible();
   await oldEditPicker.setFiles(data);
   await expect(

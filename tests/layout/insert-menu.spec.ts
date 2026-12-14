@@ -315,3 +315,33 @@ test("open link form follows a smaller shifted visual viewport without losing ed
   await expect(body.locator('a[href="https://example.com/not-applied"]')).toHaveCount(0);
   await expect(body).toBeFocused();
 });
+
+test("a stale link form keeps its draft fields instead of editing a different passage", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(70_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  await body.locator("p").first().click();
+  await page.getByRole("button", { name: "挿入", exact: true }).tap();
+  await page.getByRole("button", { name: "リンクを挿入", exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: "リンクを挿入" });
+  const label = dialog.getByLabel("文章");
+  const url = dialog.getByLabel("URL", { exact: true });
+  await label.fill("Keep this pending text");
+  await url.fill("https://example.com/stale-target");
+  // Programmatic focus models keyboard navigation without an outside pointer dismissal.
+  await body.focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.type("New body text ");
+  await expect(body).toContainText("New body text");
+  await dialog.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("本文が変わりました");
+  await expect(label).toHaveValue("Keep this pending text");
+  await expect(url).toHaveValue("https://example.com/stale-target");
+  await expect(body.locator('a[href="https://example.com/stale-target"]')).toHaveCount(0);
+  await expect(body).toContainText("New body text");
+});

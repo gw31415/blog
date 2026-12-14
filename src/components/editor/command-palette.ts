@@ -210,14 +210,17 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     dialog = null;
   };
   const restore = () => {
+    if (editor.state.doc !== saved.$from.doc) return false;
     // Dispatching an identical selection still clears ProseMirror's pending typing marks.
     if (!editor.state.selection.eq(saved))
       editor.view.dispatch(editor.state.tr.setSelection(saved));
+    return true;
   };
   const commit = (operation: () => boolean) => {
-    restore();
     const original = editor.state;
     try {
+      if (!restore())
+        throw new Error("本文が変わりました。入力を控えてからフォームを開き直してください");
       if (!choosingSlash) editor.view.dispatch(closeHistory(editor.state.tr));
       if (slash) editor.commands.deleteRange(slash);
       if (!operation()) throw new Error("この位置では実行できません");
@@ -261,9 +264,9 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       close();
       editor.view.focus();
     } catch (error) {
-      editor.view.updateState(original);
+      if (editor.state !== original) editor.view.updateState(original);
       const message = dialog?.querySelector("[role=alert]");
-      if (message) message.textContent = String(error);
+      if (message) message.textContent = error instanceof Error ? error.message : String(error);
     }
   };
   const form = (
@@ -961,7 +964,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
               }),
       );
     if (id === "link") {
-      restore();
+      if (!restore()) return;
       if (editor.state.selection.empty && editor.isActive("link")) {
         editor.commands.extendMarkRange("link");
         saved = editor.state.selection;
