@@ -1,5 +1,5 @@
 import { css } from "@qstyle/qwik";
-import { component$, type QRL, type Signal } from "@qwik.dev/core";
+import { component$, sync$, type QRL, type Signal } from "@qwik.dev/core";
 import { PostActions } from "../atoms/action-surface";
 
 export const ConfirmationDialog = component$<{
@@ -23,9 +23,10 @@ export const ConfirmationDialog = component$<{
       class="delete-dialog"
       aria-labelledby={`${props.id}-title`}
       aria-describedby={`${props.id}-description`}
-      onCancel$={(event) => {
-        if (props.busy) event.preventDefault();
-      }}
+      data-confirmation-busy={props.busy ? "" : undefined}
+      onCancel$={sync$((event, dialog) => {
+        if (dialog.hasAttribute("data-confirmation-busy")) event.preventDefault();
+      })}
     >
       <h2 id={`${props.id}-title`}>{props.title}</h2>
       <p class="delete-name">{props.subject}</p>
@@ -36,7 +37,10 @@ export const ConfirmationDialog = component$<{
           type="button"
           autoFocus
           disabled={props.busy}
-          onClick$={() => props.dialog.value?.close()}
+          onClick$={() => {
+            const dialog = props.dialog.value;
+            if (dialog && !dialog.hasAttribute("data-confirmation-busy")) dialog.close();
+          }}
         >
           キャンセル
         </button>

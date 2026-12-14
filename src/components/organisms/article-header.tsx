@@ -18,7 +18,7 @@ interface BlogHeaderProps {
   reader?: boolean;
   onTagsChange$?: QRL<(tags: string[]) => void>;
   onDateInput$?: QRL<(value: string) => void>;
-  onPublicationToggle$?: QRL<() => void>;
+  onPublicationToggle$?: QRL<(trigger: HTMLButtonElement) => void>;
   onTitleInput$?: QRL<(value: string) => void>;
   onSubtitleInput$?: QRL<(value: string) => void>;
   onDescriptionInput$?: QRL<(value: string) => void>;
@@ -155,7 +155,7 @@ export function BlogHeader(props: BlogHeaderProps) {
                         ? "公開"
                         : "非公開"
                   }
-                  onClick$={props.onPublicationToggle$}
+                  onClick$={(_, trigger) => props.onPublicationToggle$?.(trigger)}
                 >
                   {props.publicationStatus === "published" ? "（公開）" : "（非公開）"}
                 </button>

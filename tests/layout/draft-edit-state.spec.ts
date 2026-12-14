@@ -149,7 +149,7 @@ for (const width of [1280, 390]) {
         const inkSample = document.createElement("span");
         inkSample.hidden = true;
         inkSample.style.color = "var(--ink)";
-        button.append(inkSample);
+        button.appendChild(inkSample);
         const ink = getComputedStyle(inkSample).color;
         inkSample.remove();
         return {

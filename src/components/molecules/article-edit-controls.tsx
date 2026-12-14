@@ -17,7 +17,7 @@ export const ArticleEditControls = component$(
     onEditIntent$: QRL<() => void>;
     onEditRequest$: QRL<() => void>;
     onDoneRequest$: QRL<() => void>;
-    onPublish$: QRL<() => void>;
+    onPublish$: QRL<(trigger: HTMLButtonElement) => void>;
     onRetry$: QRL<() => void>;
     /** 写しの復元・破棄を選ぶダイアログを開く。 */
     onRestore$?: QRL<() => void>;
@@ -69,7 +69,7 @@ export const ArticleEditControls = component$(
               aria-haspopup="dialog"
               aria-label={props.published ? "公開に反映する前に確認" : "公開する前に確認"}
               disabled={props.busy || props.publishing}
-              onClick$={props.onPublish$}
+              onClick$={(_, trigger) => props.onPublish$(trigger)}
             >
               {props.publishing ? "…" : props.published ? "反映…" : "公開…"}
             </button>
