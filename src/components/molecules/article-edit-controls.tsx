@@ -22,6 +22,7 @@ export const ArticleEditControls = component$(
     /** 写しの復元・破棄を選ぶダイアログを開く。 */
     onRestore$?: QRL<() => void>;
   }) => {
+    const retry = props.saveState === "error" || props.saveState === "auth";
     return (
       <div
         css={styles}
@@ -44,34 +45,45 @@ export const ArticleEditControls = component$(
         )}
         {(props.editable || props.hasDraft || props.publishing) && (
           <>
-            <span
-              role="status"
-              aria-live="polite"
-              data-save-status
-              data-save-state={props.saveState}
-            >
-              {props.saveState === "saving"
-                ? "保存中…"
-                : props.saveState === "pending"
-                  ? "未保存"
-                  : props.saveState === "blocked"
-                    ? "入力確定待ち"
-                    : props.saveState === "error"
-                      ? "保存失敗"
-                      : props.saveState === "auth"
-                        ? "要ログイン"
-                        : "下書き保存済み"}
-            </span>
-            {(props.saveState === "error" || props.saveState === "auth") && (
-              <button
-                type="button"
-                class="article-draft-action"
-                data-scroll-action="retry"
-                onClick$={props.onRetry$}
+            <span class="article-save-state">
+              <span
+                role="status"
+                aria-live="polite"
+                data-save-status
+                data-save-state={props.saveState}
               >
-                再試行
-              </button>
-            )}
+                {props.saveState === "saving"
+                  ? "保存中…"
+                  : props.saveState === "pending"
+                    ? "未保存"
+                    : props.saveState === "blocked"
+                      ? "入力確定待ち"
+                      : props.saveState === "error"
+                        ? "保存失敗"
+                        : props.saveState === "auth"
+                          ? "要ログイン"
+                          : "下書き保存済み"}
+              </span>
+              {retry && (
+                <button
+                  type="button"
+                  class="article-draft-action article-save-retry"
+                  data-scroll-action="retry"
+                  aria-label="再試行"
+                  title="再試行"
+                  onClick$={props.onRetry$}
+                >
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16">
+                    <path
+                      d="M13 7.5a5 5 0 1 0-1.2 3.5M13 3.5v4H9"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    />
+                  </svg>
+                </button>
+              )}
+            </span>
             <button
               type="button"
               class="article-draft-action"
@@ -108,7 +120,7 @@ const styles = css`
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
-  & > .article-draft-action {
+  & .article-draft-action {
     min-inline-size: var(--article-topbar-second-row, 0px);
     position: relative;
     border: 0;
@@ -124,30 +136,44 @@ const styles = css`
     color: var(--muted);
   }
   /* 文字ボタンではなく当たり判定を広げ、隣の要素を動かさない。 */
-  & > .article-draft-action::after {
+  & .article-draft-action::after {
     content: "";
     position: absolute;
     inset-block: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
     inset-inline: min(0px, calc((100% - var(--article-topbar-touch-size)) / 2));
   }
   /* 押下中はツールバーと同じく色を付ける。型セレクターでhoverの指定より優先する。 */
-  & > button.article-draft-action:not(:disabled):active {
+  & button.article-draft-action:not(:disabled):active {
     color: var(--link-hover);
     background: var(--highlight);
   }
-  & > .article-draft-action:disabled {
+  & .article-draft-action:disabled {
     opacity: 0.58;
     cursor: wait;
   }
-  & > .article-draft-action:focus-visible {
+  & .article-draft-action:focus-visible {
     outline: 1px solid var(--red);
   }
-  & > [data-save-status] {
+  & > .article-save-state {
+    display: flex;
+    align-items: center;
     position: relative;
     white-space: nowrap;
   }
+  /* The error label itself is also the retry target; the icon does not add a row. */
+  & > .article-save-state:has(.article-save-retry) {
+    padding-inline-end: 1.35em;
+  }
+  & > .article-save-state > .article-save-retry {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0;
+  }
 
-  & > [data-save-status]::after {
+  & > .article-save-state::after {
     content: "";
     position: absolute;
     inset-block: 0.2em;
@@ -157,7 +183,7 @@ const styles = css`
   }
 
   &
-    > [data-save-status]:is(
+    [data-save-status]:is(
       [data-save-state="pending"],
       [data-save-state="error"],
       [data-save-state="auth"]
@@ -166,7 +192,7 @@ const styles = css`
     font-weight: 600;
   }
   @media (hover: hover) {
-    & > .article-draft-action:not(:disabled):hover {
+    & .article-draft-action:not(:disabled):hover {
       color: var(--link-hover);
       text-decoration: underline;
       text-underline-offset: 0.2em;

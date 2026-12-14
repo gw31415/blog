@@ -96,15 +96,22 @@ const editorChromeStyles = css`
        ───────────────────────────── */
 
   & .editor-error {
-    position: fixed;
     z-index: 45;
-    top: calc(
-      var(--virtual-keyboard-origin, 0px) +
-        max(
+    --editor-error-clearance: calc(
+      max(
           var(--site-header-height) + var(--article-topbar-second-row, 0px),
           var(--article-mobile-paper-top, 0px) + var(--article-topbar-inline-hit-end, 0px)
         ) +
         6px
+    );
+    position: fixed;
+    top: calc(var(--virtual-keyboard-origin, 0px) + var(--editor-error-clearance));
+    display: flex;
+    flex-direction: column;
+    max-block-size: max(
+      0px,
+      100 * var(--virtual-keyboard-svh, 1svh) - var(--editor-error-clearance) -
+        var(--virtual-keyboard-bottom-height, 0px) - 6px
     );
     right: max(14px, env(safe-area-inset-right));
     max-width: min(360px, calc(100vw - 28px));
@@ -120,12 +127,21 @@ const editorChromeStyles = css`
   }
 
   & .editor-error > p {
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
     margin: 0;
+  }
+  & .editor-error > p:focus-visible {
+    outline: 1px solid var(--red);
+    outline-offset: -1px;
   }
 
   /* 閉じれば本文を覆わない（WCAG 2.2 2.4.11）。状態は見出しの「保存失敗」等に残る。 */
   & .editor-error-actions {
     display: flex;
+    flex: none;
     justify-content: flex-end;
     gap: 4px;
     margin-top: 4px;

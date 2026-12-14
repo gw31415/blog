@@ -906,7 +906,7 @@ export const ArticleShell = component$((props: ArticleShellProps) => {
         )}
         {ui.error && ui.error !== ui.dismissedError && (
           <div q:slot="overlay" class="editor-error" role="alert">
-            <p>{ui.error}</p>
+            <p tabIndex={0}>{ui.error}</p>
             <div class="editor-error-actions">
               {ui.saveState === "auth" && (
                 // 入力を残したまま別のタブでログインし、戻って「再試行」を押す。
