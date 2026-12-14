@@ -547,6 +547,51 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   };
   const uploadNotice = document.createElement("div");
   uploadNotice.className = "document-upload-status";
+  let releaseUploadPosition: (() => void) | undefined;
+  const clearUploadNotice = () => {
+    releaseUploadPosition?.();
+    releaseUploadPosition = undefined;
+    uploadNotice.remove();
+  };
+  const showUploadNotice = () => {
+    if (uploadNotice.isConnected) return;
+    dialogHost.appendChild(uploadNotice);
+    const visual = window.visualViewport;
+    const dock = editingViewport?.querySelector(".editor-dock");
+    const place = () => {
+      const gap = 8;
+      const top = (visual?.offsetTop ?? 0) + gap;
+      const bottom = top + (visual?.height ?? window.innerHeight) - gap * 2;
+      const dockTop = dock?.getBoundingClientRect().top ?? bottom;
+      uploadNotice.style.bottom = "auto";
+      uploadNotice.style.maxHeight = `${Math.max(0, bottom - top)}px`;
+      const height = uploadNotice.getBoundingClientRect().height;
+      uploadNotice.style.top = `${Math.max(top, Math.min(bottom, dockTop - gap) - height)}px`;
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
+    const resize = new ResizeObserver(schedule);
+    resize.observe(uploadNotice);
+    if (dock) resize.observe(dock);
+    if (editingViewport) resize.observe(editingViewport);
+    visual?.addEventListener("resize", schedule);
+    visual?.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    releaseUploadPosition = () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      visual?.removeEventListener("resize", schedule);
+      visual?.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+    place();
+  };
   const uploadStatus = document.createElement("span");
   uploadNotice.appendChild(uploadStatus);
   const uploadActions = document.createElement("div");
@@ -562,22 +607,33 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   dismissUpload.type = "button";
   dismissUpload.textContent = "閉じる";
   dismissUpload.addEventListener("click", () => {
-    uploadNotice.remove();
+    clearUploadNotice();
     editor.view.dom.focus({ preventScroll: true });
   });
   uploadStatus.setAttribute("role", "status");
   let uploading = false;
-  const uploadImages = async (files: File[], position = saved.from, replace = false) => {
+  const uploadImages = async (
+    files: File[],
+    position = saved.from,
+    replace = false,
+    requestedSlash: typeof slash = null,
+  ) => {
     if (uploading) {
       uploadStatus.textContent = "別の画像を処理中です。完了後にもう一度追加してください";
       return;
     }
-    dialogHost.appendChild(uploadNotice);
+    showUploadNotice();
     if (!postId) {
       uploadStatus.textContent = "記事を作成してから画像を追加してください";
       return;
     }
     uploading = true;
+    // The upload owns only the slash already associated with its picker.
+    let uploadSlash = requestedSlash;
+    const uploadSlashText = requestedSlash
+      ? editor.state.doc.textBetween(requestedSlash.from, requestedSlash.to)
+      : null;
+    let resumeCursor: import("@tiptap/pm/state").SelectionBookmark | undefined;
     let replacementPosition = position;
     let replacementDeleted = false;
     const originalNode = replace ? editor.state.doc.nodeAt(position) : null;
@@ -592,6 +648,13 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       transaction: import("@tiptap/pm/state").Transaction;
     }) => {
       bookmark = bookmark.map(transaction.mapping);
+      resumeCursor = resumeCursor?.map(transaction.mapping);
+      if (uploadSlash && transaction.docChanged) {
+        const from = transaction.mapping.mapResult(uploadSlash.from, 1);
+        const to = transaction.mapping.mapResult(uploadSlash.to, -1);
+        uploadSlash =
+          from.deleted || to.deleted || from.pos >= to.pos ? null : { from: from.pos, to: to.pos };
+      }
       if (replace) {
         const mapped = transaction.mapping.mapResult(replacementPosition);
         replacementPosition = mapped.pos;
@@ -599,7 +662,6 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       }
     };
     editor.on("transaction", mapPosition);
-    dialogHost.appendChild(uploadNotice);
     retryUpload.remove();
     dismissUpload.remove();
     retrySelection = undefined;
@@ -610,46 +672,57 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           uploadStatus.textContent = message;
         });
         if (editor.isDestroyed) return;
-        editor.view.dispatch(
-          closeHistory(editor.state.tr.setSelection(bookmark.resolve(editor.state.doc))),
-        );
-        if (replace) {
-          const node = editor.state.doc.nodeAt(replacementPosition);
-          if (
-            replacementDeleted ||
-            !node ||
-            node.type !== originalNode?.type ||
-            node.attrs.src !== originalNode.attrs.src
-          )
-            throw new Error("差し替え対象が変更されました。画像は管理画面から確認できます");
+        resumeCursor = editor.state.selection.getBookmark();
+        try {
           editor.view.dispatch(
-            editor.state.tr.setNodeMarkup(
-              replacementPosition,
-              undefined,
-              { ...node.attrs, src: url },
-              node.marks,
-            ),
+            closeHistory(editor.state.tr.setSelection(bookmark.resolve(editor.state.doc))),
           );
+          if (replace) {
+            const node = editor.state.doc.nodeAt(replacementPosition);
+            if (
+              replacementDeleted ||
+              !node ||
+              node.type !== originalNode?.type ||
+              node.attrs.src !== originalNode.attrs.src
+            )
+              throw new Error("差し替え対象が変更されました。画像は管理画面から確認できます");
+            editor.view.dispatch(
+              editor.state.tr.setNodeMarkup(
+                replacementPosition,
+                undefined,
+                { ...node.attrs, src: url },
+                node.marks,
+              ),
+            );
+            editor.view.dispatch(closeHistory(editor.state.tr));
+            continue;
+          }
+          if (uploadSlash) {
+            const chosen = uploadSlash;
+            uploadSlash = null;
+            if (editor.state.doc.textBetween(chosen.from, chosen.to) === uploadSlashText)
+              editor.commands.deleteRange(chosen);
+          }
+          if (
+            !insert({
+              type: "figure",
+              attrs: { src: url, alt: "" },
+              content: [{ type: "paragraph" }],
+            })
+          )
+            throw new Error("この位置には画像を挿入できません");
           editor.view.dispatch(closeHistory(editor.state.tr));
-          continue;
+          bookmark = editor.state.selection.getBookmark();
+        } finally {
+          if (resumeCursor && !editor.isDestroyed) {
+            const selection = resumeCursor.resolve(editor.state.doc);
+            resumeCursor = undefined;
+            if (!selection.eq(editor.state.selection))
+              editor.view.dispatch(editor.state.tr.setSelection(selection));
+          }
         }
-        if (slash) {
-          editor.commands.deleteRange(slash);
-          slash = null;
-        }
-        if (
-          !insert({
-            type: "figure",
-            attrs: { src: url, alt: "" },
-            content: [{ type: "paragraph" }],
-          })
-        )
-          throw new Error("この位置には画像を挿入できません");
-        editor.view.dispatch(closeHistory(editor.state.tr));
-        bookmark = editor.state.selection.getBookmark();
       }
-      uploadNotice.remove();
-      editor.view.focus();
+      clearUploadNotice();
     } catch (error) {
       uploadStatus.textContent = error instanceof Error ? error.message : String(error);
       if (!replace && editor.isEditable && !editor.isDestroyed) {
@@ -693,6 +766,9 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     void uploadImages(files, editor.state.selection.from);
   };
   const chooseImage = (replacePosition?: number, insertionPosition = saved.from) => {
+    const origin = editor.state.doc;
+    const requestedSlash = slash;
+    slash = null;
     close();
     const input = document.createElement("input");
     input.type = "file";
@@ -705,6 +781,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           files,
           replacePosition ?? insertionPosition,
           replacePosition !== undefined,
+          editor.state.doc === origin ? requestedSlash : null,
         );
     });
     input.click();
@@ -1205,6 +1282,10 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     direct?: string,
     initial: Record<string, string> = {},
   ) => {
+    if (uploading) {
+      uploadStatus.textContent = "画像を処理中です。完了後にもう一度お試しください";
+      return;
+    }
     slash = range ?? null;
     saved = editor.state.selection;
     close();
@@ -1419,7 +1500,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     destroy() {
       editingViewport?.removeEventListener("click", toolbarInsert);
       close();
-      uploadNotice.remove();
+      clearUploadNotice();
       editor.view.dom.removeEventListener("paste", paste, true);
       editor.view.dom.removeEventListener("drop", drop, true);
       editor.view.dom.removeEventListener("dragover", dragover);
@@ -1590,6 +1671,7 @@ export function paletteExtension(
             handleTextInput: (view, from, to, text) => {
               if (
                 text !== "/" ||
+                getPalette()?.isUploading() ||
                 view.composing ||
                 view.state.selection.$from.parent.type.name !== "paragraph"
               )

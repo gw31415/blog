@@ -237,7 +237,7 @@ test("keyboard keeps the focused item visible in a short insert panel", async ({
   await expect(menu).toBeHidden();
   // A two-row sticky alert may leave less vertical room than one touch target.
   const sticky = viewport.locator("[data-scroll-header]");
-  await sticky.evaluate((header) => header.style.setProperty("padding-bottom", "44px"));
+  await sticky.evaluate((header) => header.style.setProperty("--sticky-header-height", "96px"));
   await expect
     .poll(() =>
       viewport.evaluate((root) =>

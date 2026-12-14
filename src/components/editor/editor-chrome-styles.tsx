@@ -660,6 +660,8 @@ const editorChromeStyles = css`
     max-inline-size: calc(100vw - 2rem);
     margin: 0;
     padding: 8px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     color: var(--ink);
     border: 1px solid var(--line-strong);
     background: var(--paper);

@@ -105,6 +105,32 @@ for (const width of [1280, 390]) {
     const retry = page.getByRole("button", { name: "画像を選び直す" });
     await expect(retry).toBeVisible();
     if (width <= 600) {
+      const notice = page.locator(".document-upload-status");
+      const originalNotice = (await notice.boundingBox())!;
+      await page.evaluate(() => {
+        const visual = window.visualViewport!;
+        Object.defineProperties(visual, {
+          height: { value: 325, configurable: true },
+          offsetTop: { value: 90, configurable: true },
+        });
+        visual.dispatchEvent(new Event("resize"));
+      });
+      await expect
+        .poll(async () => {
+          const current = (await notice.boundingBox())!;
+          return (
+            current.y >= 97 && current.y + current.height <= 408 && current.y < originalNotice.y
+          );
+        })
+        .toBe(true);
+      await expect(retry).toBeVisible();
+      await page.evaluate(() => {
+        const visual = window.visualViewport!;
+        Reflect.deleteProperty(visual, "height");
+        Reflect.deleteProperty(visual, "offsetTop");
+        visual.dispatchEvent(new Event("scroll"));
+      });
+      await expect.poll(async () => (await notice.boundingBox())!.y).toBe(originalNotice.y);
       const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
       await toolbar.getByRole("button", { name: "挿入", exact: true }).click();
       const menu = page.getByRole("group", { name: "挿入", exact: true });
@@ -131,3 +157,72 @@ for (const width of [1280, 390]) {
     await expect(page.locator(".document-command-dialog")).toHaveCount(0);
   });
 }
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test("a pending image upload does not take over a later command or keyboard focus", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(75_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditorFixture(page, baseURL);
+  const body = page.locator("article .ProseMirror[contenteditable=true]");
+  await expect(body).toBeVisible({ timeout: 45_000 });
+  const imageBase64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 4;
+    canvas.height = 4;
+    canvas.getContext("2d")!.fillRect(0, 0, 4, 4);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const pending = deferred();
+  const respond = deferred();
+  await page.route("**/api/images", async (route) => {
+    pending.resolve();
+    await respond.promise;
+    await route.fulfill({ json: { url: "/test-deferred.png" } });
+  });
+  await page.route("**/test-deferred.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from(imageBase64, "base64") }),
+  );
+  const chooser = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "pending.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(imageBase64, "base64"),
+  });
+  try {
+    await pending.promise;
+    await body.locator("p").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/heading-3");
+    await expect(page.getByRole("listbox", { name: "本文コマンド" })).toHaveCount(0);
+    await expect(body).toContainText("/heading-3");
+
+    await (await insertControl(page, "リンクを挿入")).click();
+    await expect(page.getByRole("dialog", { name: "リンクを挿入" })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "画像を処理中です" })).toBeVisible();
+
+    const undo = page.getByRole("button", { name: "元に戻す" });
+    await undo.focus();
+    respond.resolve();
+    await expect(body.locator('img[src="/test-deferred.png"]')).toHaveCount(1);
+    await expect(body).toContainText("/heading-3");
+    await expect(undo).toBeFocused();
+    await (await insertControl(page, "リンクを挿入")).click();
+    await expect(page.getByRole("dialog", { name: "リンクを挿入" })).toBeVisible();
+  } finally {
+    respond.resolve();
+  }
+});
