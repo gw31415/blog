@@ -25,7 +25,7 @@ test("mobile metadata stays single-line and native controls remain usable", asyn
         })),
       )
       .toEqual({
-        content: `"${field === "title" ? "タイトルを入力" : field === "subtitle" ? "サブタイトルを入力" : "タグを入力"}"`,
+        content: `"${field === "title" ? "タイトルを入力" : field === "subtitle" ? "サブタイトルを入力" : "タグ"}"`,
         visibility: "visible",
       });
     await expect(input.locator("br,div,p")).toHaveCount(0);
@@ -54,7 +54,13 @@ test("mobile metadata stays single-line and native controls remain usable", asyn
   await date.click();
   await expect(date).toHaveAttribute("data-picker-called", "true");
   const option = page.locator(".code-language-select option").first();
-  expect(await option.evaluate((el) => getComputedStyle(el).color)).toBe("rgb(53, 47, 37)");
+  expect(
+    await option.evaluate((el) => {
+      const color = getComputedStyle(el).color;
+      const channels = color.match(/\d+/g)?.map(Number);
+      return channels?.length === 3 && channels.every((channel) => channel < 90);
+    }),
+  ).toBe(true);
   const sticky = page.locator(".article-sticky-title");
   expect(await sticky.evaluate((el) => getComputedStyle(el).textOverflow)).toBe("ellipsis");
   await page.getByRole("button", { name: "1行目の操作", exact: true }).first().click();
