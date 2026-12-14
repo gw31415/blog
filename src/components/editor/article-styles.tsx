@@ -107,7 +107,6 @@ const articleShellStyles = css`
   --article-topbar-single-row: calc(
     var(--article-topbar-site-size) * var(--article-topbar-leading)
   );
-  --article-topbar-touch-size: 32px;
   --article-topbar-paper-block-size: max(
     var(--article-topbar-single-row),
     2 * var(--article-topbar-second-row, 0px)
@@ -117,6 +116,9 @@ const articleShellStyles = css`
     var(--article-topbar-paper-block-size),
     (var(--article-topbar-single-row) + var(--article-topbar-touch-size)) / 2
   );
+  @media (pointer: fine), (pointer: none) {
+    --article-topbar-touch-size: 32px;
+  }
   @media (pointer: coarse) {
     --article-topbar-touch-size: 44px;
   }
