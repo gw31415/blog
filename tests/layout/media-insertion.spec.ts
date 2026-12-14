@@ -304,6 +304,21 @@ test("file selection cannot insert into a different draft revision", async ({ pa
   await expect(body).toHaveText("A shorter draft");
   expect(requests).toBe(0);
 
+  const oldEdit = page.waitForEvent("filechooser");
+  await (await insertControl(page, "画像をアップロード")).click();
+  const oldEditPicker = await oldEdit;
+  await page.locator(".article-header-edit").click();
+  await expect(page.locator("article")).toHaveAttribute("data-editor-mode", "view");
+  await expect(page.locator(".article-header-edit")).toHaveText("編集");
+  await page.locator(".article-header-edit").click();
+  await expect(body).toBeVisible();
+  await oldEditPicker.setFiles(data);
+  await expect(
+    page.getByRole("status").filter({ hasText: "ファイル選択中に編集を終了しました" }),
+  ).toBeVisible();
+  expect(requests).toBe(0);
+  await expect(body).toHaveText("A shorter draft");
+
   const fresh = page.waitForEvent("filechooser");
   await (await insertControl(page, "画像をアップロード")).click();
   await (await fresh).setFiles(data);

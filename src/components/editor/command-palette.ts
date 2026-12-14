@@ -627,12 +627,15 @@ export function createCommandPalette(editor: Editor, postId?: string) {
   });
   uploadStatus.setAttribute("role", "status");
   let uploading = false;
+  let editGeneration = 0;
   const uploadImages = async (
     files: File[],
     position = saved.from,
     replace = false,
     requestedSlash: typeof slash = null,
   ) => {
+    if (!editor.isEditable || editor.isDestroyed) return;
+    const generation = editGeneration;
     if (uploading) {
       uploadStatus.textContent = "別の画像を処理中です。完了後にもう一度追加してください";
       return;
@@ -700,6 +703,8 @@ export function createCommandPalette(editor: Editor, postId?: string) {
           if (editor.isDestroyed) return;
           if (editor.view.composing) throw new Error("変換を確定してから画像を選び直してください");
         }
+        if (!editor.isEditable || generation !== editGeneration)
+          throw new Error("編集を終了したため、画像を本文には挿入しませんでした");
         resumeCursor = editor.state.selection.getBookmark();
         const storedMarks = editor.state.storedMarks;
         try {
@@ -802,6 +807,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     requestedSlash: typeof slash = null,
   ) => {
     const origin = editor.state.doc;
+    const generation = editGeneration;
     slash = null;
     close();
     const input = document.createElement("input");
@@ -811,10 +817,12 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     input.addEventListener("change", () => {
       const files = Array.from(input.files ?? []);
       if (!files.length || editor.isDestroyed) return;
-      if (editor.state.doc !== origin) {
+      if (!editor.isEditable || generation !== editGeneration || editor.state.doc !== origin) {
         showUploadNotice();
         uploadStatus.textContent =
-          "ファイル選択中に本文が変わりました。本文で位置を決めて選び直してください";
+          !editor.isEditable || generation !== editGeneration
+            ? "ファイル選択中に編集を終了しました。編集を開いて位置を決めて選び直してください"
+            : "ファイル選択中に本文が変わりました。本文で位置を決めて選び直してください";
         retryUpload.remove();
         uploadActions.appendChild(dismissUpload);
         return;
@@ -1539,6 +1547,9 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     open,
     close,
     isUploading: () => uploading,
+    invalidateImagePicker() {
+      editGeneration++;
+    },
     destroy() {
       editingViewport?.removeEventListener("click", toolbarInsert);
       close();
