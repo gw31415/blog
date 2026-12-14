@@ -207,13 +207,7 @@ const articleSurfaceStyles = css`
     min-inline-size: max(44px, 5em);
     max-inline-size: 100%;
     block-size: max(44px, 1.8em);
-  }
-
-  &
-    [data-editor-mode="edit"]
-    pre[data-blog-surface="code"]:not([data-blog-role="source-code"])
-    > [data-blog-role="language-control"] {
-    border-color: transparent;
+    border: 0;
   }
 
   &
