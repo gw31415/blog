@@ -100,7 +100,9 @@ for (const width of [390, 1280]) {
       expect(bodyGap).toBeLessThan(27);
     } else {
       expect(titleGap).toBeGreaterThan(75);
+      expect(titleGap).toBeLessThan(100);
       expect(bodyGap).toBeGreaterThan(30);
+      expect(bodyGap).toBeLessThan(46);
     }
     console.log(
       JSON.stringify({ width, titleToMeta: my - sy - sh, metaToBody: ay - my - mh, bodyY: ay }),
@@ -120,9 +122,10 @@ for (const width of [390, 1280]) {
         await button.click();
         await expect(title).toHaveAttribute("contenteditable", "true", { timeout: 20000 });
         if (!scroll)
-          await title.evaluate((element) =>
-            (element as HTMLElement).focus({ preventScroll: true }),
-          );
+          await title.evaluate((element) => {
+            if (!(element instanceof HTMLElement)) throw new Error("Expected an article title");
+            element.focus({ preventScroll: true });
+          });
         stable(before, await measure(page));
         if (cycle === 0) await capture(`edit-${scroll}`);
         await button.click();
@@ -132,6 +135,10 @@ for (const width of [390, 1280]) {
         // Sticky Done on a private draft already restores a different scroll offset.
         // Test document geometry here without turning that separate scroll bug into expected behavior.
         stable(before, after, Boolean(scroll));
+        if (scroll) {
+          // Permit a smaller jump (including zero), but not a regression from the observed 399 px.
+          expect(Math.abs(before.scroll - after.scroll)).toBeLessThan(405);
+        }
         if (scroll && process.env.REI_SPACING_CAPTURE) {
           console.log(
             JSON.stringify({
