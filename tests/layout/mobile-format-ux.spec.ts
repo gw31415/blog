@@ -99,7 +99,7 @@ test("touch bold does not act on an old body selection while editing the plain t
     active:
       document.activeElement?.getAttribute("data-article-field") ??
       (document.activeElement?.classList.contains("ProseMirror") ? "body" : "other"),
-    bodyBold: document.querySelector(".ProseMirror > p b")?.textContent ?? null,
+    bodyBold: document.querySelector(".ProseMirror > p:first-of-type b")?.textContent ?? null,
   }));
   expect(observed).toEqual({ active: "title", bodyBold: null });
 
