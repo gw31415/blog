@@ -86,29 +86,6 @@ export function nativeBoldComposition() {
             pending.nativeCommit = event.data ?? undefined;
           return false;
         },
-        compositionend(view, event) {
-          const intent = pending;
-          if (
-            !intent ||
-            !(event instanceof CompositionEvent) ||
-            !event.isTrusted ||
-            !event.data ||
-            event.data !== intent.nativeCommit
-          )
-            return clear();
-
-          // WebKit replaces preedit during confirmation and can discard its inline wrapper.
-          // Let it finish, then repair only a proven insertion; never manipulate the IME DOM.
-          const text = event.data;
-          view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => {
-            if (pending !== intent) return;
-            clear();
-            if (view.isDestroyed || view.composing || !view.hasFocus()) return;
-            const tr = reconcileCommittedBold(view.state, intent, text);
-            if (tr) view.dispatch(tr);
-          });
-          return false;
-        },
         blur: clear,
         pointerdown: clear,
       },
@@ -124,8 +101,41 @@ export function nativeBoldComposition() {
       else pending.composition = composition;
       return true;
     },
-    view() {
-      return { destroy: clear };
+    view(view) {
+      const finish = (event: CompositionEvent) => {
+        const intent = pending;
+        const text = event.data;
+        if (!intent || !event.isTrusted || !text || text !== intent.nativeCommit) {
+          clear();
+          return;
+        }
+        const reconcile = () => {
+          if (pending !== intent || view.isDestroyed || view.composing || !view.hasFocus())
+            return false;
+          const tr = reconcileCommittedBold(view.state, intent, text);
+          if (!tr) return false;
+          clear();
+          view.dispatch(tr);
+          return true;
+        };
+
+        // Registered after ProseMirror's native end handler. Most commits are already
+        // in its model; if its observer queued a flush, give it one microtask, not a frame.
+        if (!reconcile()) {
+          queueMicrotask(() => {
+            if (pending !== intent) return;
+            reconcile();
+            if (pending === intent) clear();
+          });
+        }
+      };
+      view.dom.addEventListener("compositionend", finish);
+      return {
+        destroy() {
+          clear();
+          view.dom.removeEventListener("compositionend", finish);
+        },
+      };
     },
   });
 }

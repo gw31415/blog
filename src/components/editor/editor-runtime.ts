@@ -332,6 +332,7 @@ export async function mountArticleEditor(
       return insertValidatedImage(editor, image, validate);
     },
     run(command) {
+      if (editor.view.composing) return false;
       if (command.type === "palette") {
         palette?.open(undefined, command.command);
         return true;

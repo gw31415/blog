@@ -24,4 +24,6 @@ export const TOOLBAR_COMMANDS = new Set<string>([
   ...MOBILE_INSERT_TOOLS.map(({ command }) => command),
 ]);
 
-export const BODY_TOOL_CONTEXT_REASON = "本文をタップしてから使えます";
+export const BODY_TOOL_CONTEXT_REASON = "本文に戻ると使えます";
+
+export const BODY_TOOL_COMPOSITION_REASON = "変換を確定してから使えます";

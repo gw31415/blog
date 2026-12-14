@@ -106,7 +106,7 @@ test("touch bold does not act on an old body selection while editing the plain t
   await expect(bold).toHaveAttribute("aria-disabled", "true");
   await expect(bold).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".editor-dock-context-status")).toHaveText(
-    "本文をタップしてから使えます",
+    "本文に戻ると使えます",
   );
   for (const name of ["書式", "挿入", "元に戻す", "やり直す"]) {
     const control = page.getByRole("button", { name, exact: true });

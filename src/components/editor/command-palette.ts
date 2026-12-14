@@ -5,7 +5,7 @@ import {
 } from "./editor-events";
 import { IMAGE_ACCEPT } from "../../content/image-policy";
 import { uploadImage } from "./image-upload";
-import { BODY_TOOL_CONTEXT_REASON, TOOLBAR_COMMANDS } from "./mobile-editor-tools";
+import { BODY_TOOL_COMPOSITION_REASON, TOOLBAR_COMMANDS } from "./mobile-editor-tools";
 import { formatCommands } from "./inline-format-contract";
 import { createRenderSourceDialog } from "./render-source-dialog";
 import { closeHistory } from "@tiptap/pm/history";
@@ -1596,10 +1596,11 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     return true;
   };
   // These change text marks, not the insertion parent's schema or structure.
-  const editingMetadata = () =>
-    !!editingViewport?.querySelector(".editor-dock[data-metadata-focus]");
+  const bodyToolBlock = () =>
+    editingViewport?.querySelector(".editor-dock")?.getAttribute("data-body-tool-block");
   const toolbarUnavailable = (command: PaletteCommand) =>
-    (editingMetadata() ? BODY_TOOL_CONTEXT_REASON : "") ||
+    (editor.view.composing ? BODY_TOOL_COMPOSITION_REASON : "") ||
+    bodyToolBlock() ||
     reason(editor, command) ||
     (uploading && !canFormatDuringUpload(command.id) ? "画像を処理中です。完了後に使えます" : "");
   const updateToolbar = () => {
@@ -1635,7 +1636,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       if (command.id === "bold")
         control.setAttribute(
           "aria-pressed",
-          !unavailable && marked && unmarked ? "mixed" : String(!unavailable && marked),
+          marked && unmarked ? "mixed" : String(marked),
         );
     }
   };

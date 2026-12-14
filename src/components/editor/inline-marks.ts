@@ -78,6 +78,7 @@ export const InlineFormatting = Extension.create({
   },
   addKeyboardShortcuts() {
     const toggle = (mark: string) => () =>
+      this.editor.view.composing ||
       this.editor.isActive("codeBlock") ||
       this.editor
         .chain()

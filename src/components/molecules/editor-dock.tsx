@@ -16,6 +16,7 @@ import {
 } from "../editor/editor-events";
 
 import {
+  BODY_TOOL_COMPOSITION_REASON,
   BODY_TOOL_CONTEXT_REASON,
   MOBILE_FORMAT_TOOLS,
   MOBILE_INSERT_TOOLS,
@@ -83,7 +84,7 @@ export const EditorDock = component$(
     const formatRef = useSignal<HTMLElement>();
     const formatToggleRef = useSignal<HTMLButtonElement>();
     const contextStatus = useSignal<HTMLElement>();
-    const metadataActive = useSignal(false);
+    const bodyToolBlock = useSignal("");
 
     // The dock exists only while editing; use native listeners so a pointer action does
     // not move editor focus between the disclosure click and the editor's insert handler.
@@ -253,24 +254,38 @@ export const EditorDock = component$(
         };
         let focusedDockButton: HTMLButtonElement | undefined;
         const visible = (button: HTMLElement) => button.getClientRects().length > 0;
+        const setBodyToolBlock = (reason: string) => {
+          if (reason === bodyToolBlock.value) return;
+          bodyToolBlock.value = reason;
+          if (reason) dock.setAttribute("data-body-tool-block", reason);
+          else dock.removeAttribute("data-body-tool-block");
+          if (contextStatus.value) contextStatus.value.textContent = "";
+          close();
+          viewport?.dispatchEvent(new Event(EDITOR_BODY_TOOL_STATUS));
+        };
+        const bodyHost = (target: EventTarget | null) =>
+          target instanceof Element && target.closest('.ProseMirror[contenteditable="true"]');
+        const compositionStarted = (event: Event) => {
+          if (bodyHost(event.target)) setBodyToolBlock(BODY_TOOL_COMPOSITION_REASON);
+        };
+        const compositionEnded = (event: Event) => {
+          if (bodyHost(event.target) && bodyToolBlock.value === BODY_TOOL_COMPOSITION_REASON)
+            setBodyToolBlock("");
+        };
         const trackWritingContext = (target: EventTarget | null) => {
           if (!(target instanceof Element) || !viewport?.contains(target)) return;
           const isMetadata = !!target.closest(
             '[data-article-field][contenteditable="true"], .article-date-input',
           );
-          if (!isMetadata && !target.closest('.ProseMirror[contenteditable="true"]')) return;
-          if (isMetadata === metadataActive.value) return;
-          metadataActive.value = isMetadata;
-          dock.toggleAttribute("data-metadata-focus", isMetadata);
-          if (contextStatus.value) contextStatus.value.textContent = "";
-          close();
-          viewport.dispatchEvent(new Event(EDITOR_BODY_TOOL_STATUS));
+          if (isMetadata) setBodyToolBlock(BODY_TOOL_CONTEXT_REASON);
+          else if (bodyHost(target) && bodyToolBlock.value !== BODY_TOOL_COMPOSITION_REASON)
+            setBodyToolBlock("");
         };
-        const blockMetadataAction = (event: Event) => {
-          if (!metadataActive.value || !(event.target instanceof Element)) return;
+        const blockBodyAction = (event: Event) => {
+          if (!bodyToolBlock.value || !(event.target instanceof Element)) return;
           const control = event.target.closest("button");
           if (!control?.closest(".editor-formatting, .editor-insert-menu")) return;
-          if (contextStatus.value) contextStatus.value.textContent = BODY_TOOL_CONTEXT_REASON;
+          if (contextStatus.value) contextStatus.value.textContent = bodyToolBlock.value;
           event.preventDefault();
           event.stopImmediatePropagation();
         };
@@ -363,13 +378,16 @@ export const EditorDock = component$(
           element.addEventListener("mousedown", preserveSelection);
         document.addEventListener("pointerdown", dismissOutside);
         document.addEventListener("focusin", focusEntered);
-        dock.addEventListener("click", blockMetadataAction, true);
+        dock.addEventListener("click", blockBodyAction, true);
         trackWritingContext(document.activeElement);
+        viewport?.addEventListener("compositionstart", compositionStarted, true);
+        viewport?.addEventListener("compositionend", compositionEnded);
+        viewport?.addEventListener("focusout", compositionEnded);
         dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
         const recoveryMoved = () => {
-          if (metadataActive.value) return;
+          if (bodyToolBlock.value) return;
           if (insert.hidden) {
             insertToggle.removeAttribute("aria-description");
             formatToggle.removeAttribute("aria-description");
@@ -400,7 +418,10 @@ export const EditorDock = component$(
             element.removeEventListener("mousedown", preserveSelection);
           document.removeEventListener("pointerdown", dismissOutside);
           document.removeEventListener("focusin", focusEntered);
-          dock.removeEventListener("click", blockMetadataAction, true);
+          dock.removeEventListener("click", blockBodyAction, true);
+          viewport?.removeEventListener("compositionstart", compositionStarted, true);
+          viewport?.removeEventListener("compositionend", compositionEnded);
+          viewport?.removeEventListener("focusout", compositionEnded);
           dock.removeEventListener("focusout", focusLeft);
           document.removeEventListener("keydown", keydown, true);
           narrow.removeEventListener("change", changeWidth);
@@ -435,16 +456,13 @@ export const EditorDock = component$(
                 !props.history.value[tool.icon] ? tool.unavailable : undefined
               }
               aria-description={
-                metadataActive.value
-                  ? BODY_TOOL_CONTEXT_REASON
-                  : !props.history.value[tool.icon]
-                    ? tool.unavailable
-                    : undefined
+                bodyToolBlock.value ||
+                (!props.history.value[tool.icon] ? tool.unavailable : undefined)
               }
-              aria-disabled={metadataActive.value || !props.history.value[tool.icon]}
+              aria-disabled={!!bodyToolBlock.value || !props.history.value[tool.icon]}
               tabIndex={index === 0 ? 0 : -1}
               onClick$={() => {
-                if (!metadataActive.value && props.history.value[tool.icon])
+                if (!bodyToolBlock.value && props.history.value[tool.icon])
                   return props.onCommand$({ type: tool.icon });
               }}
             >
@@ -480,8 +498,8 @@ export const EditorDock = component$(
             class="editor-insert-toggle editor-format-toggle"
             aria-expanded="false"
             aria-controls="editor-format-actions"
-            aria-disabled={metadataActive.value}
-            aria-description={metadataActive.value ? BODY_TOOL_CONTEXT_REASON : undefined}
+            aria-disabled={!!bodyToolBlock.value}
+            aria-description={bodyToolBlock.value || undefined}
             tabIndex={-1}
           >
             書式
@@ -492,8 +510,8 @@ export const EditorDock = component$(
             class="editor-insert-toggle"
             aria-expanded="false"
             aria-controls="editor-insert-actions"
-            aria-disabled={metadataActive.value}
-            aria-description={metadataActive.value ? BODY_TOOL_CONTEXT_REASON : undefined}
+            aria-disabled={!!bodyToolBlock.value}
+            aria-description={bodyToolBlock.value || undefined}
             data-toolbar-insert-anchor
             tabIndex={-1}
           >
@@ -580,7 +598,7 @@ const editorDockStyles = css`
     pointer-events: none;
   }
 
-  &:not([data-metadata-focus]):has(
+  &:not([data-body-tool-block]):has(
       .editor-formatting > button[data-unavailable-reason]:focus-visible
     )::before {
     position: absolute;
@@ -595,13 +613,13 @@ const editorDockStyles = css`
     pointer-events: none;
   }
 
-  &:not([data-metadata-focus]):has(
+  &:not([data-body-tool-block]):has(
       .editor-formatting > button:first-child[aria-disabled="true"]:focus-visible
     )::before {
     content: "元に戻せる変更はありません";
   }
 
-  &:not([data-metadata-focus]):has(
+  &:not([data-body-tool-block]):has(
       .editor-formatting > button:nth-child(2)[aria-disabled="true"]:focus-visible
     )::before {
     content: "やり直せる変更はありません";
