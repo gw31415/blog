@@ -18,6 +18,7 @@ import { css } from "@qstyle/qwik";
  */
 const editorChromeStyles = css`
   display: contents;
+  --compact-insert-menu-size: min(11rem, 45vw);
 
   & .editor-error,
   & .document-command-dialog,
@@ -664,6 +665,28 @@ const editorChromeStyles = css`
     background: var(--paper);
     box-shadow: 4px 4px 0 var(--chrome-shadow);
     font: var(--small-size) / 1.5 var(--sans);
+  }
+
+  /* Keep compact recovery opposite the menu even during a press that closes Insert. */
+  @media (max-width: 600px) {
+    & .document-upload-status {
+      left: 8px;
+      transform: none;
+      max-inline-size: calc(100vw - var(--compact-insert-menu-size) - 3.5rem);
+      max-block-size: calc(100svh - 80px);
+      overflow-y: auto;
+      overflow-wrap: anywhere;
+      overscroll-behavior: contain;
+    }
+    &:has(.editor-insert-toggle[aria-expanded="true"])
+      .document-upload-status
+      .document-command-actions {
+      flex-wrap: wrap;
+    }
+    & .document-upload-status button {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
   }
 
   & .document-upload-status .document-command-actions:empty {

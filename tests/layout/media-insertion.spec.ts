@@ -102,7 +102,31 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("status").filter({ hasText: "画像の形式が不正です" })).toHaveText(
       "画像の形式が不正です",
     );
-    await expect(page.getByRole("button", { name: "画像を選び直す" })).toBeVisible();
+    const retry = page.getByRole("button", { name: "画像を選び直す" });
+    await expect(retry).toBeVisible();
+    if (width <= 600) {
+      const toolbar = page.getByRole("toolbar", { name: "本文の書式" });
+      await toolbar.getByRole("button", { name: "挿入", exact: true }).click();
+      const menu = page.getByRole("group", { name: "挿入", exact: true });
+      await expect(menu.getByRole("button")).toHaveCount(3);
+      const close = page.locator(".document-upload-status").getByRole("button", { name: "閉じる" });
+      for (const control of [...(await menu.getByRole("button").all()), retry, close]) {
+        const hit = await control.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+          );
+        });
+        expect(hit).toBe(true);
+      }
+      const retryPicker = page.waitForEvent("filechooser");
+      await retry.click();
+      await (await retryPicker).setFiles([]);
+      await expect(menu).toBeHidden();
+      await expect(close).toBeVisible();
+      await close.click();
+      await expect(page.locator(".document-upload-status")).toHaveCount(0);
+    }
     await expect(figures).toHaveCount(2);
     await expect(page.locator(".document-command-dialog")).toHaveCount(0);
   });

@@ -424,7 +424,7 @@ const editorDockStyles = css`
     z-index: 2;
     inset-block-end: calc(100% + 8px);
     inset-inline-end: var(--paper-inset);
-    min-inline-size: min(11rem, calc(100% - 2 * var(--paper-inset)));
+    inline-size: var(--compact-insert-menu-size);
     max-inline-size: calc(100% - 2 * var(--paper-inset));
     box-sizing: border-box;
     max-block-size: max(
