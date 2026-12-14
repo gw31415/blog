@@ -127,7 +127,37 @@ function ancestor(editor: Editor, names: string[]) {
       return { node: $from.node(d), pos: $from.before(d) };
   return null;
 }
+const structuralFormat = new Set([
+  "paragraph",
+  "blockquote",
+  "bullet-list",
+  "ordered-list",
+  "task-list",
+]);
+function figureBoundaryReason(editor: Editor): string {
+  const { selection, doc } = editor.state;
+  const { $from, $to, from, to } = selection;
+  // A block conversion can lift out of a fixed-content parent even when can() succeeds.
+  for (const endpoint of [$from, $to]) {
+    for (let depth = endpoint.depth; depth > 0; depth--) {
+      const type = endpoint.node(depth).type.name;
+      if (type === "figure") return "図の説明は段落のまま編集してください";
+    }
+  }
+  let crossesContainer = false;
+  if (from < to)
+    doc.nodesBetween(from, to, (node) => {
+      if (node.type.name === "figure") crossesContainer = true;
+      return !crossesContainer;
+    });
+  return crossesContainer ? "段落の種類を変える範囲から図を外してください" : "";
+}
+function structuralFormatReason(editor: Editor, id: string): string {
+  return id.startsWith("heading-") || structuralFormat.has(id) ? figureBoundaryReason(editor) : "";
+}
 function reason(editor: Editor, c: PaletteCommand): string {
+  const structural = structuralFormatReason(editor, c.id);
+  if (structural) return structural;
   const source = editor.isActive("codeBlock");
   const cell = editor.isActive("table");
   if (
@@ -861,6 +891,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
     apply: (v: Record<string, string>) => boolean,
   ) => form(label, definitions, apply);
   const run = (id: string, query = "") => {
+    if (structuralFormatReason(editor, id)) return;
     currentCommand = id;
     if (id === "import-markdown" || id === "import-json") {
       return fields(
@@ -1413,6 +1444,7 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       panel.style.top = `${useBelow ? rect.bottom + 4 : Math.max(top + 4, rect.top - panel.offsetHeight - 4)}px`;
     };
     const choose = (command: PaletteCommand) => {
+      if (structuralFormatReason(editor, command.id)) return;
       releaseSuggestions?.();
       releaseSuggestions = undefined;
       panel.remove();
@@ -1681,6 +1713,15 @@ export function paletteExtension(
     addKeyboardShortcuts() {
       const editor = this.editor;
       return {
+        ...Object.fromEntries(
+          [0, 2, 3, 4, 5, 6, "c"].map((key) => [
+            `Mod-Alt-${key}`,
+            () => !!figureBoundaryReason(editor),
+          ]),
+        ),
+        ...Object.fromEntries(
+          ["b", 7, 8, 9].map((key) => [`Mod-Shift-${key}`, () => !!figureBoundaryReason(editor)]),
+        ),
         "Mod-/": () => getPalette()?.open() ?? false,
         "Mod-k": () => {
           if (editor.isActive("codeBlock")) return true;
@@ -1704,6 +1745,11 @@ export function paletteExtension(
           const { $from } = editor.state.selection;
           if ($from.parent.type.name !== "paragraph") return false;
           const raw = $from.parent.textContent;
+          if (
+            ancestor(editor, ["figure"]) &&
+            /^(?:---|```[^\s`~]*|\$\$|:::\{(?:note|warning|dropdown|figure)\}(?: .*)?)$/.test(raw)
+          )
+            return !editor.state.selection.empty || editor.commands.setHardBreak();
           const range = { from: $from.start(), to: $from.end() };
           if (/(?:\\| {2})$/.test(raw))
             return editor
