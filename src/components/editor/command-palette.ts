@@ -468,6 +468,15 @@ export function createCommandPalette(editor: Editor, postId?: string) {
         )
           close();
       };
+      const dismissForInsertMenu = (event: MouseEvent) => {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          dialogHost.contains(target) &&
+          target.closest("[data-toolbar-insert-anchor]")
+        )
+          close();
+      };
       const escape = (event: KeyboardEvent) => {
         if (event.key === "Escape") {
           close();
@@ -479,12 +488,14 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       const resize = new ResizeObserver(position);
       resize.observe(popup);
       document.addEventListener("pointerdown", dismiss);
+      document.addEventListener("click", dismissForInsertMenu, true);
       document.addEventListener("keydown", escape);
       window.addEventListener("resize", position);
       window.addEventListener("scroll", position, true);
       releasePopover = () => {
         resize.disconnect();
         document.removeEventListener("pointerdown", dismiss);
+        document.removeEventListener("click", dismissForInsertMenu, true);
         document.removeEventListener("keydown", escape);
         window.removeEventListener("resize", position);
         window.removeEventListener("scroll", position, true);

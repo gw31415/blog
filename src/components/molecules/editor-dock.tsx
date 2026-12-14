@@ -102,7 +102,25 @@ export const EditorDock = component$(
             return;
           close(insert.contains(document.activeElement));
         };
-        const dismissOutside = (event: Event) => {
+        let focusedDockButton: HTMLButtonElement | undefined;
+        const visible = (button: HTMLElement) => button.getClientRects().length > 0;
+        const focusEntered = (event: FocusEvent) => {
+          const target = event.target;
+          if (target instanceof HTMLButtonElement && dock.contains(target))
+            focusedDockButton = target;
+          else if (target !== document.body || !focusedDockButton || visible(focusedDockButton))
+            focusedDockButton = undefined;
+          if (!inside(target)) close();
+        };
+        const focusLeft = (event: FocusEvent) => {
+          // Browsers can blur an element hidden by the new CSS before matchMedia fires.
+          // Keep that button as a repair target, but forget a deliberate blur.
+          if (focusedDockButton && event.target === focusedDockButton && visible(focusedDockButton))
+            focusedDockButton = undefined;
+        };
+        const dismissOutside = (event: PointerEvent) => {
+          if (!(event.target instanceof Node) || !dock.contains(event.target))
+            focusedDockButton = undefined;
           if (!inside(event.target)) close();
         };
         const keydown = (event: KeyboardEvent) => {
@@ -127,25 +145,39 @@ export const EditorDock = component$(
         const preserveSelection = (event: MouseEvent) => event.preventDefault();
         const narrow = window.matchMedia("(max-width: 600px)");
         const changeWidth = () => {
-          const keyboardWasInMenu = insert.contains(document.activeElement);
+          const active = document.activeElement;
+          const losing =
+            active === document.body || (active && dock.contains(active))
+              ? focusedDockButton
+              : undefined;
+          const choice = losing?.dataset.toolbarInsert;
+          const lostInMenu = !!losing && insert.contains(losing);
           close();
           const buttons = [
             ...(props.toolbarRef.value?.querySelectorAll<HTMLButtonElement>(":scope > button") ??
               []),
           ];
-          const stop = buttons.find(
-            (button) => button.tabIndex === 0 && button.getClientRects().length,
+          const usable = buttons.filter(visible);
+          const insertButtons = usable.filter((button) =>
+            button.hasAttribute("data-toolbar-insert"),
           );
-          if (stop && !keyboardWasInMenu) return;
-          const first = buttons.find((button) => button.getClientRects().length);
-          for (const button of buttons) button.tabIndex = button === first ? 0 : -1;
-          if (keyboardWasInMenu) first?.focus({ preventScroll: true });
+          const counterpart =
+            losing &&
+            (lostInMenu || !visible(losing)) &&
+            (narrow.matches
+              ? usable.find((button) => button === toggle)
+              : (insertButtons.find((button) => button.dataset.toolbarInsert === choice) ??
+                insertButtons[0]));
+          const stop = counterpart || usable.find((button) => button.tabIndex === 0) || usable[0];
+          for (const button of buttons) button.tabIndex = button === stop ? 0 : -1;
+          if (counterpart) counterpart.focus({ preventScroll: true });
         };
         toggle.addEventListener("click", clickToggle);
         insert.addEventListener("click", clickItem);
         insert.addEventListener("mousedown", preserveSelection);
         document.addEventListener("pointerdown", dismissOutside);
-        document.addEventListener("focusin", dismissOutside);
+        document.addEventListener("focusin", focusEntered);
+        dock.addEventListener("focusout", focusLeft);
         document.addEventListener("keydown", keydown, true);
         narrow.addEventListener("change", changeWidth);
         cleanup(() => {
@@ -153,7 +185,8 @@ export const EditorDock = component$(
           insert.removeEventListener("click", clickItem);
           insert.removeEventListener("mousedown", preserveSelection);
           document.removeEventListener("pointerdown", dismissOutside);
-          document.removeEventListener("focusin", dismissOutside);
+          document.removeEventListener("focusin", focusEntered);
+          dock.removeEventListener("focusout", focusLeft);
           document.removeEventListener("keydown", keydown, true);
           narrow.removeEventListener("change", changeWidth);
         });

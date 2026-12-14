@@ -110,6 +110,44 @@ test("compact insert actions keep the selected text and the touch file picker", 
   await expect(toggle).toBeVisible();
   await expect.poll(() => positionGap(toggle)).toBeLessThan(2);
   await expect(columns).toBeFocused();
-  await page.keyboard.press("Escape");
+  const tableCount = await body.locator("table").count();
+  await columns.fill("17");
+  await toggle.tap();
   await expect(tableForm).toBeHidden();
+  await expect(group).toBeVisible();
+  await expect(body.locator("table")).toHaveCount(tableCount);
+  await table.tap();
+  await expect(columns).toHaveValue("2");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(tableForm).toBeHidden();
+  await expect(table).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(group).toBeHidden();
+
+  const tabStop = toolbar.locator('button:visible[tabindex="0"]');
+  await toggle.focus();
+  await page.setViewportSize({ width: 601, height: 800 });
+  await expect(desktopTable).toBeFocused();
+  await expect(tabStop).toHaveCount(1);
+  await expect(tabStop).toHaveAccessibleName("表を挿入");
+  await page.keyboard.press("End");
+  await expect(toolbar.getByRole("button", { name: "リンクを挿入" })).toBeFocused();
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(toggle).toBeFocused();
+  await expect(tabStop).toHaveCount(1);
+  await expect(tabStop).toHaveAccessibleName("挿入");
+
+  await page.keyboard.press("Enter");
+  await expect(table).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(image).toBeFocused();
+  await page.setViewportSize({ width: 601, height: 800 });
+  await expect(group).toBeHidden();
+  await expect(toolbar.getByRole("button", { name: "画像をアップロード" })).toBeFocused();
+
+  await body.focus();
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(body).toBeFocused();
+  await expect(tabStop).toHaveCount(1);
 });
