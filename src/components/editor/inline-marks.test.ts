@@ -6,6 +6,26 @@ import { parseArticleMarkdown, serializeArticleMarkdown } from "./markdown";
 import { normalizeDocument } from "../../content/document";
 import { inlineTags } from "./inline-marks";
 import { COMMANDS } from "./command-palette";
+import { restoredRanges } from "./palette-session";
+
+describe("palette recovery", () => {
+  const selection = { from: 3, to: 3 };
+  it("accepts a caret at the end and an optional trigger", () => {
+    expect(restoredRanges(selection, null, 3)).toEqual({ selection, slash: undefined });
+    const slash = { from: 1, to: 3 };
+    expect(restoredRanges(selection, slash, 3)).toEqual({ selection, slash });
+  });
+  it.each([
+    { from: -1, to: 1 },
+    { from: 2, to: 1 },
+    { from: 1, to: 4 },
+    { from: 1.5, to: 2 },
+    { from: 1, to: NaN },
+  ])("rejects the whole command on an invalid range %o", (bad) => {
+    expect(restoredRanges(bad, null, 3)).toBeUndefined();
+    expect(restoredRanges(selection, bad, 3)).toBeUndefined();
+  });
+});
 
 describe("semantic inline marks", () => {
   it.each(Object.entries(inlineTags))(

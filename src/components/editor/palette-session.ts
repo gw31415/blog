@@ -3,6 +3,32 @@ import { closeHistory } from "@tiptap/pm/history";
 import { normalizeDocument } from "../../content/document";
 import { formatCommands } from "./inline-format-contract";
 
+const restoredRange = (value: unknown, size: number) => {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("from" in value) ||
+    !("to" in value) ||
+    typeof value.from !== "number" ||
+    typeof value.to !== "number" ||
+    !Number.isSafeInteger(value.from) ||
+    !Number.isSafeInteger(value.to) ||
+    value.from < 0 ||
+    value.from > value.to ||
+    value.to > size
+  )
+    return undefined;
+  return { from: value.from, to: value.to };
+};
+
+// Validate both positions before changing the selection or starting a command.
+export function restoredRanges(selection: unknown, slash: unknown, size: number) {
+  const saved = restoredRange(selection, size);
+  const trigger = restoredRange(slash, size);
+  if ((selection != null && !saved) || (slash != null && !trigger)) return;
+  return { selection: saved, slash: trigger };
+}
+
 export class PaletteSession {
   readonly editor: Editor;
   readonly dialogHost: Element;

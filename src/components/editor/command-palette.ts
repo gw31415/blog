@@ -4,23 +4,10 @@ import { ancestor, figureBoundaryReason } from "./palette-catalog";
 import { createPaletteRunner } from "./palette-commands";
 import { attachPaletteImages } from "./palette-images";
 import { createPaletteMenu } from "./palette-menu";
-import { PaletteSession } from "./palette-session";
+import { PaletteSession, restoredRanges } from "./palette-session";
 import { createPaletteToolbar } from "./palette-toolbar";
 
 export { COMMANDS, searchCommands, type PaletteCommand } from "./palette-catalog";
-
-const restoredRange = (value: unknown) => {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    !("from" in value) ||
-    !("to" in value) ||
-    typeof value.from !== "number" ||
-    typeof value.to !== "number"
-  )
-    return undefined;
-  return { from: value.from, to: value.to };
-};
 
 export function createCommandPalette(editor: Editor, postId?: string) {
   const palette = new PaletteSession(editor);
@@ -78,15 +65,16 @@ export function createCommandPalette(editor: Editor, postId?: string) {
       const selection = "selection" in state ? state.selection : undefined;
       const savedSlash = "slash" in state ? state.slash : undefined;
 
-      const restored = restoredRange(selection);
-      if (restored) editor.commands.setTextSelection(restored);
+      const ranges = restoredRanges(selection, savedSlash, editor.state.doc.content.size);
+      if (!ranges) return;
+      if (ranges.selection) editor.commands.setTextSelection(ranges.selection);
       const values: Record<string, string> = {};
       if ("values" in state && state.values && typeof state.values === "object") {
         for (const [key, value] of Object.entries(state.values))
           if (typeof value === "string") values[key] = value;
       }
       if ("command" in state && typeof state.command === "string")
-        open(restoredRange(savedSlash), state.command, values);
+        open(ranges.slash, state.command, values);
     },
   };
 }
