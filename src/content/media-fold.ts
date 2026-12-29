@@ -46,77 +46,108 @@ function advance(text: string): number {
   }
   return n;
 }
+
+// Only the resulting column width affects wrapping and scaled media.
+function contentWidths(font: number) {
+  const widths = new Set<number>();
+  for (const width of [
+    320,
+    360,
+    390,
+    430,
+    504,
+    505,
+    600,
+    601,
+    640,
+    672,
+    768,
+    1024,
+    1440,
+    3840,
+    31.5 * font,
+    31.5 * font + 1,
+  ]) {
+    const inset =
+      width <= 600 ? 1.5 * font : Math.max(1.5 * font, Math.min(0.05 * width, 3 * font));
+    const available = Math.max(1, Math.min(width, 48 * font) - 2 * inset);
+    widths.add(width <= 600 ? available : Math.min(36 * font, available));
+  }
+  return widths;
+}
+
+function lineAdvances(node: JSONContent) {
+  if (
+    (node.type !== "paragraph" && node.type !== "heading") ||
+    node.content?.some((n) => n.type === "image")
+  )
+    return [];
+  return (node.content ?? [])
+    .map((n) =>
+      n.type === "text"
+        ? (n.text ?? "")
+        : n.type === "hardBreak" || n.type === "softBreak"
+          ? "\n"
+          : "",
+    )
+    .join("")
+    .split("\n")
+    .map(advance);
+}
+
 /** Fixed arithmetic only. Unknown container heights are deliberately zero. */
 export function classifyMedia(
   body: JSONContent,
   sizes: Map<string, MediaSize> = new Map(),
 ): MediaOccurrence[] {
   const out = mediaOccurrences(body);
-  const byPath = new Map(out.map((o) => [o.path, o]));
-  for (const font of [12, 16, 20])
-    for (const width of new Set([
-      320,
-      360,
-      390,
-      430,
-      504,
-      505,
-      600,
-      601,
-      640,
-      672,
-      768,
-      1024,
-      1440,
-      3840,
-      31.5 * font,
-      31.5 * font + 1,
-    ]))
-      for (const height of [568, 960, 1440, 1920, 2160, 2560])
+  if (!out.length) return out;
+
+  // Descendants share their top-level block's starting y. Walk their paths and
+  // measure the text just once, independently of screen size and font.
+  // The last occurrence is in the last block whose starting position matters.
+  const last = Number.parseInt(out[out.length - 1].path, 10);
+  const blocks = (body.content ?? []).slice(0, last + 1).map((node, i) => {
+    const size = sizes.get(String(i));
+    const scaled =
+      node.type === "figure" || node.type === "image" || node.type === "codeBlock"
+        ? size
+        : undefined;
+    const em = node.type === "blockMath" ? (size?.heightEm ?? 0) : 0;
+    const media: MediaOccurrence[] = [];
+    return { scaled, em, advances: i === last ? [] : lineAdvances(node), media };
+  });
+  for (const item of out) blocks[Number.parseInt(item.path, 10)]?.media.push(item);
+
+  let remaining = out.length;
+  for (const font of [12, 16, 20]) {
+    for (const content of contentWidths(font)) {
+      const heights = blocks.map(({ scaled, em, advances }) => {
+        if (scaled) return (Math.min(scaled.width, content) * scaled.height) / scaled.width;
+        if (!advances.length) return em * font;
+        const lines = advances.reduce(
+          (n, width) => n + Math.max(1, Math.floor((width * font) / content)),
+          0,
+        );
+        return Math.max(0, (lines - 2) * BODY_LINE_HEIGHT * font);
+      });
+
+      for (const height of [568, 960, 1440, 1920, 2160, 2560]) {
+        const limit = height + Math.max(2 * BODY_LINE_HEIGHT * font, 0.1 * height);
         for (const sv of [0.75, 1]) {
-          const inset =
-            width <= 600 ? 1.5 * font : Math.max(1.5 * font, Math.min(0.05 * width, 3 * font));
-          const available = Math.max(1, Math.min(width, 48 * font) - 2 * inset);
-          const content = width <= 600 ? available : Math.min(36 * font, available);
           let y = 0;
-          const mark = (node: JSONContent, path: string) => {
-            const o = byPath.get(path);
-            if (o && y <= height + Math.max(2 * BODY_LINE_HEIGHT * font, 0.1 * height))
-              o.embed = true;
-            node.content?.forEach((n, i) => mark(n, `${path}.${i}`));
-          };
-          body.content?.forEach((node, i) => {
-            const path = String(i);
-            mark(node, path);
-            const size = sizes.get(path);
-            if (
-              size &&
-              (node.type === "figure" || node.type === "image" || node.type === "codeBlock")
-            )
-              y += Math.min(
-                (Math.min(size.width, content) * size.height) / size.width,
-                0.8 * height * sv,
-              );
-            else if (size && node.type === "blockMath") y += (size.heightEm ?? 0) * font;
-            else if (
-              (node.type === "paragraph" || node.type === "heading") &&
-              !node.content?.some((n) => n.type === "image")
-            ) {
-              const text = (node.content ?? [])
-                .map((n) =>
-                  n.type === "text"
-                    ? (n.text ?? "")
-                    : n.type === "hardBreak" || n.type === "softBreak"
-                      ? "\n"
-                      : "",
-                )
-                .join("");
-              const lines = text
-                .split("\n")
-                .reduce((n, t) => n + Math.max(1, Math.floor((advance(t) * font) / content)), 0);
-              y += Math.max(0, (lines - 2) * BODY_LINE_HEIGHT * font);
+          for (let i = 0; i < blocks.length; i++) {
+            const { scaled, media } = blocks[i];
+            if (y <= limit && media.length && !media[0].embed) {
+              for (const item of media) item.embed = true;
+              remaining -= media.length;
+              if (!remaining) return out;
             }
-          });
+            y += scaled ? Math.min(heights[i], 0.8 * height * sv) : heights[i];
+          }
         }
+      }
+    }
+  }
   return out;
 }
